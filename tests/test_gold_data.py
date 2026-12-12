@@ -129,8 +129,36 @@ def test_starters_are_five_per_team_or_unknown(gold):
 def test_box_scores_have_no_impossible_values(gold):
     for table in ("fact_player_game", "fact_team_game", "fact_team_season"):
         n = q(gold, f"""SELECT COUNT(*) FROM {table}
-                        WHERE fg > fga OR fg3 > fg3a OR ft > fta OR fg3 > fg OR orb + drb <> trb""")[0][0]
+                        WHERE fg > fga OR fg3 > fg3a OR ft > fta OR fg3 > fg OR fg3a > fga OR orb + drb <> trb
+                           OR fg - fg3 > fga - fg3a OR 2 * fg + fg3 + ft <> pts""")[0][0]
         assert n == 0, f"{table}: {n} filas imposibles"
+
+
+def test_cleaning_keeps_valid_values(gold):
+    """Regresiones de la 2ª revisión: la limpieza no debe borrar datos válidos ni actuaciones reales."""
+    # O'Bannon 1996: sus 65 rebotes ofensivos se conservan; defensivos y total vienen a 0 en origen -> desconocidos
+    # (los partidos 0/0/0 son coherentes entre sí y se conservan: no se distinguen de un partido sin rebotes)
+    reb = q(gold, """SELECT SUM(orb), COUNT(trb) FILTER (WHERE orb > 0), COUNT(drb) FILTER (WHERE orb > 0)
+                     FROM fact_player_game
+                     WHERE player_name = 'Ed O''Bannon' AND season = 1996 AND season_type = 'regular'""")[0]
+    assert reb == (65, 0, 0)
+    # Prosper, playoffs 2024: 53 s en pista con 0 minutos redondeados y +/- −2
+    assert q(gold, "SELECT COUNT(*) FROM fact_player_game WHERE game_id = '0042300171' AND player_name LIKE '%Prosper'")[0][0] == 1
+    # SEA 1983: el 0 de 0 en triples del equipo era "no registrado" (sus jugadores intentaron 6)
+    assert q(gold, "SELECT COUNT(*) FROM fact_team_game WHERE season BETWEEN 1982 AND 1985 AND fg3a = 0 AND fg3 = 0 "
+                   "AND game_id IN (SELECT game_id FROM fact_player_game WHERE fg3a > 0)")[0][0] < 2207
+
+
+def test_draft_alternative_key_unique_and_not_null(gold):
+    bad = q(gold, """SELECT COUNT(*) FROM (
+                       SELECT season, overall_pick, COALESCE(round, -1) r, CASE WHEN overall_pick IS NULL THEN player_name END n
+                       FROM fact_draft_pick GROUP BY ALL HAVING COUNT(*) > 1)""")[0][0]
+    nulls = q(gold, "SELECT COUNT(*) FROM fact_draft_pick WHERE overall_pick IS NULL AND player_name IS NULL")[0][0]
+    assert bad == 0 and nulls == 0
+
+
+def test_playoff_only_player_is_crossed_to_nba_id(gold):
+    assert q(gold, "SELECT nba_person_id FROM dim_player WHERE player_id = 'vildolu01'")[0][0] == 1630492
 
 
 def test_game_minutes_are_regulation_plus_overtimes(gold):

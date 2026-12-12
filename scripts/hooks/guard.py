@@ -14,21 +14,40 @@ import re
 import sys
 
 PROTECTED_DATA = re.compile(r"(^|[\\/\s\"'=:])data[\\/](bronze|silver|gold)([\\/]|$)", re.I)
-SECRETS = re.compile(r"(^|[\\/\s\"'=:])(\.env(\.[\w-]+)?|secrets[\\/])(\s|$|[\"'])", re.I)
+# .env, .env.local… y cualquier ruta bajo secrets/ (antes "secrets/clave.json" se escapaba)
+SECRETS = re.compile(r"(^|[\\/\s\"'=:])(\.env(\.[\w.-]+)?(?=$|[\s\"'])|secrets(?=[\\/]|$|[\s\"']))", re.I)
 PUSH_MAIN = re.compile(r"\bgit\s+push\b[^\n;|&]*\b(main|master)\b", re.I)
 PUSH_FORCE = re.compile(r"\bgit\s+push\b[^\n;|&]*(--force\b|-f\b)", re.I)
-# Verbos que borran o sobrescriben (con sus alias de PowerShell). Solo cuentan en posición de comando: la palabra
-# "del" de un texto en español ("el Python del entorno ... data/gold") no es el comando del de Windows.
-DESTRUCTIVE_VERBS = {
-    "rm", "rmdir", "rd", "ri", "del", "erase", "remove-item", "mv", "move", "mi", "move-item",
-    "clear-content", "clc", "set-content", "sc", "add-content", "ac", "out-file", "tee", "tee-object", "truncate", "shred",
-}
-COMMAND_PREFIXES = {"sudo", "&", ".", "call", "cmd", "cmd.exe", "/c", "/k", "xargs", "command", "exec", "nohup"}
-PROTECTED_IN_TEXT = re.compile(r"data[\\/](bronze|silver|gold)", re.I)
-HERE_STRING = re.compile(r"@(['\"])\r?\n.*?\r?\n\1@|<<-?\s*['\"]?(\w+)['\"]?\n.*?\n\2\b", re.S)
-EXECUTED_HERE_STRING = re.compile(r"\|\s*(iex|invoke-expression|powershell|pwsh|bash|sh|zsh|cmd)(\.exe)?\b", re.I)
-STATEMENT_SPLIT = re.compile(r"\r?\n|;|&&|\|\||\||(?<![<>&])&(?![>&])")
-REDIRECT_INTO_DATA = re.compile(r"(?<![-\w])\d?>{1,2}\s*[\"']?[^\s\"']*data[\\/](bronze|silver|gold)", re.I)
+
+# Shell. Criterio conservador: un verbo destructivo en CUALQUIER posición de un segmento (también dentro de
+# if {…}, bash -c "…", heredocs…) junto a una ruta protegida bloquea. Lo único que se ignora es el texto de un
+# here-string de PowerShell que no se ejecuta (prompts para otras IAs, mensajes): de ahí venía el falso positivo
+# del español "el Python del entorno … data/gold".
+_P = r"data[\\/](bronze|silver|gold)"
+SEGMENT = r"[^\n;|&]*"
+DESTRUCTIVE = re.compile(
+    r"(?<![\w-])(rm|rmdir|rd|ri|del|erase|remove-item|mv|move|mi|move-item|rename-item|rni|ren|clear-content|clc|"
+    r"set-content|sc|add-content|ac|out-file|tee|tee-object|new-item|ni|touch|truncate|shred|"
+    r"rmtree|unlink|remove|to_csv|to_parquet|write_text|write_bytes)(?![\w-])" + SEGMENT + _P,
+    re.I,
+)
+COPY = re.compile(r"(?<![\w-])(cp|copy|copy-item|cpi|xcopy|robocopy|rsync|scp|install)(?![\w-])(" + SEGMENT + ")", re.I)
+REDIRECT_INTO_DATA = re.compile(r"(?<![-=<])\d?>{1,2}\s*[\"']?[^\s\"'|;&]*" + _P, re.I)
+PS_HERE_STRING = re.compile(r"@(['\"])\r?\n.*?\r?\n\1@", re.S)
+# si el comando ejecuta texto (iex, -Command, bash -c…), un here-string puede ser código: no se ignora nada
+_SHELLS = r"(powershell|pwsh|bash|sh|zsh|cmd|python\d?)(\.exe)?"
+EXECUTES_TEXT = re.compile(
+    r"(?<![\w-])(iex|invoke-expression|invoke-command|icm|start-process|scriptblock)(?![\w-])"
+    r"|(?<![\w-])" + _SHELLS + r"\b[^\n;|&]*?\s[-/](c|k|command|encodedcommand)\b"  # bash -c, cmd /c, pwsh -Command
+    r"|\|\s*" + _SHELLS + r"\b"                                                      # … | bash
+    r"|<<",                                                                          # heredoc: siempre es código
+    re.I,
+)
+READ_SECRETS = re.compile(
+    r"(?<![\w-])(cat|type|get-content|gc|more|less|head|tail|select-string|sls|grep|rg|findstr|cp|copy|copy-item|"
+    r"open)(?![\w-])" + SEGMENT + r"(\.env\b|secrets[\\/])",
+    re.I,
+)
 
 WRITE_TOOLS = re.compile(r"edit|write|patch|create|replace|notebook|save", re.I)
 READ_TOOLS = re.compile(r"read|view|open|cat", re.I)
@@ -68,26 +87,24 @@ def target_paths(obj) -> list[str]:
     return found
 
 
-def _first_command(statement: str) -> str:
-    """Primer token de una instrucción de shell, saltando prefijos como sudo, & o cmd /c."""
-    tokens = statement.strip().lstrip("({").split()
-    while tokens and tokens[0].lower().strip("\"'") in COMMAND_PREFIXES:
-        tokens = tokens[1:]
-    if not tokens:
-        return ""
-    return re.split(r"[\\/]", tokens[0].strip("\"'"))[-1].lower()
+def _copy_destination(args: str) -> str:
+    """Destino de cp/Copy-Item…: el valor de -Destination/-t o el último argumento que no es una opción."""
+    tokens = [t.strip("\"'") for t in args.split()]
+    for i, tok in enumerate(tokens[:-1]):
+        if tok.lower() in ("-destination", "-destinationpath", "-t", "--target-directory"):
+            return tokens[i + 1]
+    # opciones: -x, --xx y las de Windows tipo /E o /MIR (una ruta como /tmp/ no es una opción)
+    plain = [t for t in tokens if t and not t.startswith("-") and not re.fullmatch(r"/[A-Za-z]{1,4}(:\S*)?", t)]
+    return plain[-1] if plain else ""
 
 
 def shell_writes_protected_data(cmd: str) -> bool:
-    """¿Borra o sobrescribe data/bronze|silver|gold? Se ignora el texto de here-strings (prompts, mensajes)."""
-    # un here-string que se ejecuta como código (| iex, | bash...) sí cuenta
-    code = cmd if EXECUTED_HERE_STRING.search(cmd) else HERE_STRING.sub(" ", cmd)
-    for statement in STATEMENT_SPLIT.split(code):
-        if not PROTECTED_IN_TEXT.search(statement):
-            continue
-        if _first_command(statement) in DESTRUCTIVE_VERBS or REDIRECT_INTO_DATA.search(statement):
-            return True
-    return False
+    """¿Borra, mueve, sobrescribe o copia encima de data/bronze|silver|gold?"""
+    code = cmd if EXECUTES_TEXT.search(cmd) else PS_HERE_STRING.sub(" ", cmd)
+    if DESTRUCTIVE.search(code) or REDIRECT_INTO_DATA.search(code):
+        return True
+    # copiar DESDE data/ está permitido (exportar resultados); copiar HACIA data/ no
+    return any(re.search(_P, _copy_destination(m.group(2)), re.I) for m in COPY.finditer(code))
 
 
 def decide(event: dict) -> str | None:
@@ -106,8 +123,8 @@ def decide(event: dict) -> str | None:
             return "Push forzado bloqueado."
         if shell_writes_protected_data(cmd):
             return "No se borra ni sobrescribe data/ desde la shell: Bronze es inmutable y Silver/Gold los genera `python -m src.pipeline`."
-        if re.search(r"\b(cat|type|Get-Content|more)\b[^\n;|&]*\.env\b", cmd, re.I):
-            return "Lectura de secretos (.env) bloqueada."
+        if READ_SECRETS.search(cmd):
+            return "Lectura de secretos (.env, secrets/) bloqueada."
         return None
 
     paths = [" " + p.strip() for p in target_paths(payload)]

@@ -31,6 +31,21 @@ spec.loader.exec_module(guard)
         {"tool_name": "PowerShell", "tool_input": {"command": "& ri data/silver/games.parquet"}},
         {"tool_name": "PowerShell", "tool_input": {"command": "python x.py *> \"data/silver/log.txt\""}},
         {"tool_name": "PowerShell", "tool_input": {"command": "@'\nRemove-Item data/silver/x\n'@ | iex"}},
+        # Regresiones señaladas por Codex en la 2ª revisión (42bacc9 las dejaba pasar)
+        {"tool_name": "PowerShell", "tool_input": {"command": "if (Test-Path x) { Remove-Item data/silver/games.parquet }"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "powershell -Command \"Remove-Item data\\gold\\x.duckdb\""}},
+        {"tool_name": "Bash", "tool_input": {"command": "bash -c 'rm -rf data/bronze/bbref'"}},
+        {"tool_name": "Bash", "tool_input": {"command": "echo x>data/silver/x.csv"}},
+        {"tool_name": "Bash", "tool_input": {"command": "bash <<'EOF'\nrm -rf data/silver\nEOF"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Copy-Item C:/tmp/x.parquet data/silver/games.parquet"}},
+        {"tool_name": "Bash", "tool_input": {"command": "cp /tmp/x.csv data/bronze/kaggle/x.csv"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Copy-Item -Destination data/gold/ -Path C:/tmp/x"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "$t = @'\nRemove-Item data/silver/x\n'@\nInvoke-Expression $t"}},
+        {"tool_name": "Bash", "tool_input": {"command": "python -c \"import shutil; shutil.rmtree('data/silver')\""}},
+        {"tool_name": "Write", "tool_input": {"file_path": "secrets/api_key.json", "content": "x"}},
+        {"tool_name": "Read", "tool_input": {"file_path": "C:/repo/secrets/token.txt"}},
+        {"tool_name": "Bash", "tool_input": {"command": "cat secrets/token.txt"}},
+        {"tool_name": "Write", "tool_input": {"file_path": ".env.local", "content": "x"}},
     ],
 )
 def test_guard_blocks(event):
@@ -50,9 +65,16 @@ def test_guard_blocks(event):
         {"tool_name": "PowerShell", "tool_input": {"command": (
             "$prompt = @'\nUsa el Python del entorno y comprueba los datos de data/gold/nba_cortex.duckdb\n'@\n"
             "$prompt | & $exe exec -s read-only -o out.md -")}},
-        {"tool_name": "PowerShell", "tool_input": {"command": "python -c \"print('borra del todo data/silver')\""}},
-        {"tool_name": "Bash", "tool_input": {"command": "git commit -m \"fix: del data/silver ya no se duplica\""}},
+        # el mismo prompt lanzado como se lanzó Codex de verdad (-c de configuración, no de ejecutar texto)
+        {"tool_name": "PowerShell", "tool_input": {"command": (
+            "$prompt = @'\nRevisa el borrado del entorno y data/silver\n'@\n"
+            "$prompt | & $exe exec -m gpt-6.3-astra -c model_reasoning_effort=high -s read-only -o out.md - *> run.log")}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "git commit -q -m @'\nfix: del data/silver ya no se duplica\n'@"}},
         {"tool_name": "PowerShell", "tool_input": {"command": "Copy-Item data/gold/exports/x.json C:/tmp/x.json; python a.py 2>&1"}},
+        {"tool_name": "Bash", "tool_input": {"command": "cp data/gold/exports/champions.json /tmp/"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": ".venv\\Scripts\\python.exe -m src.ingestion.scrape_bbref --force"}},
+        {"tool_name": "Read", "tool_input": {"file_path": "docs/secrets_policy.md"}},
+        {"tool_name": "Read", "tool_input": {"file_path": ".venv/Scripts/activate"}},
         {},
     ],
 )

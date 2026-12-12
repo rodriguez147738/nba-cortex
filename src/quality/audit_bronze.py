@@ -42,19 +42,19 @@ def audit_bronze() -> None:
                 # Conteo rápido con DuckDB sin cargar todo en RAM. Sin ignore_errors: contar filas no
                 # debe descartar en silencio las que no se pueden tipar.
                 n_rows = duckdb.execute(
-                    f"SELECT COUNT(*) FROM read_csv('{path.as_posix()}', all_varchar=true)"
+                    "SELECT COUNT(*) FROM read_csv(?, all_varchar=true)", [path.as_posix()]
                 ).fetchone()[0]
                 entry["rows"] = int(n_rows)
                 entry["columns_count"] = len(df_head.columns)
                 entry["columns_sample"] = list(df_head.columns[:12])
             elif ext == ".parquet":
                 n_rows = duckdb.execute(
-                    f"SELECT COUNT(*) FROM read_parquet('{path.as_posix()}')"
+                    "SELECT COUNT(*) FROM read_parquet(?)", [path.as_posix()]
                 ).fetchone()[0]
                 cols = [
                     r[0]
                     for r in duckdb.execute(
-                        f"DESCRIBE SELECT * FROM read_parquet('{path.as_posix()}')"
+                        "DESCRIBE SELECT * FROM read_parquet(?)", [path.as_posix()]
                     ).fetchall()
                 ]
                 entry["rows"] = int(n_rows)

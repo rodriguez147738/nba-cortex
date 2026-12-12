@@ -131,9 +131,11 @@ def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
             UNION ALL
             SELECT * FROM w WHERE game_id NOT IN (SELECT game_id FROM e)
         ), g AS (SELECT game_id, season, season_type, game_date, home_franchise_id, home_pts, away_pts FROM silver_games),
-        pm AS (  -- minutos sumados de los jugadores (respaldo para la duración del partido)
+        pm AS (  -- sumas de los jugadores: respaldo para la duración y para decidir qué dato del equipo es erróneo
             SELECT {bronze.gid('gameId')} AS game_id, CAST(playerteamId AS BIGINT) AS franchise_id,
-                   SUM(TRY_CAST(numMinutes AS DOUBLE)) AS player_minutes
+                   SUM(TRY_CAST(numMinutes AS DOUBLE)) AS player_minutes,
+                   SUM(fieldGoalsMade) AS p_fg, SUM(threePointersMade) AS p_fg3, SUM(threePointersAttempted) AS p_fg3a,
+                   SUM(freeThrowsMade) AS p_ft, SUM(reboundsOffensive) AS p_orb, SUM(reboundsDefensive) AS p_drb
             FROM {bronze.eoin('PlayerStatistics')} GROUP BY ALL
         )
         -- el marcador y la victoria salen siempre de silver.games (ya corregido), no del box score de equipo
@@ -143,7 +145,8 @@ def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
                CASE WHEN u.franchise_id = g.home_franchise_id THEN g.home_pts ELSE g.away_pts END AS pts,
                CASE WHEN u.franchise_id = g.home_franchise_id THEN g.away_pts ELSE g.home_pts END AS opp_pts,
                u.team_minutes, pm.player_minutes,
-               {', '.join(f'CAST(u.{c} AS INTEGER) AS {c}' for c in _BOX)}, u.source
+               {', '.join(f'CAST(u.{c} AS INTEGER) AS {c}' for c in _BOX)}, u.source,
+               {', '.join(f'CAST(pm.{c} AS INTEGER) AS {c}' for c in _PLAYER_SUMS)}
         FROM u JOIN g USING (game_id)
         LEFT JOIN pm ON pm.game_id = u.game_id AND pm.franchise_id = u.franchise_id
         LEFT JOIN xref_teams t ON t.season = g.season AND t.franchise_id = u.franchise_id
@@ -152,10 +155,11 @@ def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         """
     ).df()
     df["game_minutes"] = resolve_game_minutes(df)
-    df = df.drop(columns=["team_minutes", "player_minutes"])
+    df = reconcile_team_with_players(clean_box_zeros(df))
+    df = df.drop(columns=["team_minutes", "player_minutes", *_PLAYER_SUMS])
     cols = list(df.columns)
     cols.insert(cols.index("fg"), cols.pop(cols.index("game_minutes")))
-    return clean_impossible(clean_box_zeros(df[cols]))
+    return clean_impossible(df[cols], rebounds="null_split")
 
 
 def _snap_minutes(m: pd.Series, tolerance: float) -> pd.Series:
@@ -194,25 +198,71 @@ def clean_box_zeros(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def clean_impossible(df: pd.DataFrame) -> pd.DataFrame:
-    """Vale para equipos y jugadores: lo matemáticamente imposible es un dato no registrado (NULL).
+_PLAYER_SUMS = ["p_fg", "p_fg3", "p_fg3a", "p_ft", "p_orb", "p_drb"]
 
-    - más aciertos que intentos (p. ej. 21 triples de 0 intentados): el intento no se registró;
-    - más triples que tiros de campo: el desglose de triples es erróneo;
-    - rebotes ofensivos + defensivos ≠ totales: el desglose no se registró (antes de 1974 viene como 0 + 0)."""
+
+def _mask(cond: pd.Series) -> pd.Series:
+    return cond.fillna(False).astype(bool)
+
+
+def reconcile_team_with_players(df: pd.DataFrame) -> pd.DataFrame:
+    """Cuando el box de equipo es incoherente, la suma de sus jugadores (columnas p_*) dice qué dato es el erróneo.
+
+    - Rebotes: si los jugadores corroboran ofensivos y defensivos, el total erróneo se recalcula (orb + drb).
+    - Triples de 1982-85: 0 intentados en el equipo con intentos en sus jugadores = no registrado (NULL).
+    - Puntos ≠ 2·FG + 3P + FT: si las canastas sumadas de los jugadores sí cuadran con el marcador, se toman de ellos."""
     df = df.copy()
-    for col in _BOX:
-        df[col] = df[col].astype("Int64")
-    for made, att in _MADE_ATTEMPTED:
-        df.loc[(df[made] > df[att]).fillna(False), att] = pd.NA
-    df.loc[(df["fg3"] > df["fg"]).fillna(False), ["fg3", "fg3a"]] = pd.NA
-    df.loc[(df["orb"] + df["drb"] != df["trb"]).fillna(False), ["orb", "drb"]] = pd.NA
+    split = df["orb"] + df["drb"]
+    fix_trb = _mask((split > 0) & (split != df["trb"]) & (df["p_orb"] == df["orb"]) & (df["p_drb"] == df["drb"]))
+    df.loc[fix_trb, "trb"] = split[fix_trb]
+    unrecorded_3 = _mask((df["fg3a"] == 0) & (df["p_fg3a"] > 0))
+    df.loc[unrecorded_3, ["fg3", "fg3a"]] = pd.NA
+    wrong_pts = _mask(2 * df["fg"] + df["fg3"] + df["ft"] != df["pts"])
+    players_ok = _mask(2 * df["p_fg"] + df["p_fg3"] + df["p_ft"] == df["pts"])
+    for c in ("fg", "fg3", "ft"):
+        df.loc[wrong_pts & players_ok, c] = df.loc[wrong_pts & players_ok, f"p_{c}"]
     return df
 
 
-# Ha jugado si tiene minutos o cualquier estadística (hay minutos redondeados a 0 con un robo o un tapón)
+def clean_impossible(df: pd.DataFrame, rebounds: str = "trust_split") -> pd.DataFrame:
+    """Vale para equipos y jugadores: lo matemáticamente imposible es un dato no registrado (NULL).
+
+    - más aciertos que intentos (p. ej. 21 triples de 0 intentados): el intento no se registró;
+    - más triples que canastas, o más canastas de 2 que intentos de 2: el desglose de tiro es erróneo;
+    - puntos ≠ 2·FG + 3P + FT: las canastas son erróneas (los puntos cuadran con el marcador);
+    - rebotes: 0 + 0 con total conocido = desglose no registrado (antes de 1974). Con desglose registrado y total
+      menor que el desglose, el total es seguro erróneo: `trust_split` (jugadores) lo anula y anula también el
+      componente a 0, que en origen suele ser "no registrado" (O'Bannon 1996: ofensivos bien, defensivos y total a 0
+      en todos sus partidos); el componente positivo se conserva. `null_split` (equipos, ya reconciliados con sus
+      jugadores) anula el desglose y conserva el total."""
+    df = df.copy()
+    for col in [*_BOX, "pts"]:
+        if col in df.columns:
+            df[col] = df[col].astype("Int64")
+    for made, att in _MADE_ATTEMPTED:
+        df.loc[_mask(df[made] > df[att]), att] = pd.NA
+    df.loc[_mask(df["fg3"] > df["fg"]), ["fg3", "fg3a"]] = pd.NA
+    df.loc[_mask(df["fg"] - df["fg3"] > df["fga"] - df["fg3a"]), ["fga", "fg3a"]] = pd.NA
+    if "pts" in df.columns:
+        df.loc[_mask(2 * df["fg"] + df["fg3"] + df["ft"] != df["pts"]), ["fg", "fg3", "ft"]] = pd.NA
+    split = df["orb"] + df["drb"]
+    no_split = _mask((split == 0) & (df["trb"] > 0))
+    df.loc[no_split, ["orb", "drb"]] = pd.NA
+    mismatch = _mask((split > 0) & (split != df["trb"]))
+    if rebounds == "trust_split":
+        low_total = mismatch & _mask(df["trb"] < split)
+        df.loc[low_total, "trb"] = pd.NA
+        for c in ("orb", "drb"):
+            df.loc[low_total & _mask(df[c] == 0), c] = pd.NA
+        mismatch &= ~low_total
+    df.loc[mismatch, ["orb", "drb"]] = pd.NA
+    return df
+
+
+# Ha jugado si tiene minutos, cualquier estadística o un +/- distinto de 0 (hay minutos redondeados a 0 con un robo,
+# un tapón o solo unos segundos en pista: Prosper, 0042300171, 53 s y +/- −2)
 PLAYED_SQL = (
-    "COALESCE(minutes, 0) > 0 OR "
+    "COALESCE(minutes, 0) > 0 OR COALESCE(plus_minus, 0) <> 0 OR "
     + " + ".join(f"COALESCE({c}, 0)" for c in ["pts", "fga", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"])
     + " > 0"
 )

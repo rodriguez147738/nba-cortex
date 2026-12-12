@@ -8,7 +8,17 @@ import pandas as pd
 import pytest
 
 from src.common.bronze import sql_path
-from src.silver.games import PLAYED_SQL, clean_box_zeros, clean_impossible, resolve_game_minutes, validate_starters
+from src.ingestion import scrape_bbref
+from src.ingestion.scrape_bbref import safe_write
+from src.quality.coverage_report import _ranges
+from src.silver.games import (
+    PLAYED_SQL,
+    clean_box_zeros,
+    clean_impossible,
+    reconcile_team_with_players,
+    resolve_game_minutes,
+    validate_starters,
+)
 from src.silver.player_seasons import _per100_rename
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
@@ -100,6 +110,76 @@ def test_clean_impossible_nulls_unrecorded_attempts_and_rebound_split():
     assert pd.isna(out.loc[3, "fg3"]) and pd.isna(out.loc[3, "fg3a"]) and out.loc[3, "fg"] == 40
 
 
+def test_clean_impossible_trusts_rebound_split_when_total_is_lower():
+    """O'Bannon 1996 (0029500012): 1 ofensivo, 0 defensivos, total 0. El total es seguro erróneo y el 0 defensivo
+    no es fiable (en origen está a 0 en todos sus partidos): se conserva solo el ofensivo."""
+    row = {c: 0 for c in BOX} | {"orb": 1, "drb": 0, "trb": 0}
+    player = clean_impossible(pd.DataFrame([row]))
+    assert player.loc[0, "orb"] == 1 and pd.isna(player.loc[0, "drb"]) and pd.isna(player.loc[0, "trb"])
+    both = clean_impossible(pd.DataFrame([row | {"orb": 2, "drb": 3, "trb": 4}]))
+    assert (both.loc[0, "orb"], both.loc[0, "drb"]) == (2, 3) and pd.isna(both.loc[0, "trb"])
+    team = clean_impossible(pd.DataFrame([row]), rebounds="null_split")
+    assert pd.isna(team.loc[0, "orb"]) and team.loc[0, "trb"] == 0
+
+
+def test_clean_impossible_two_point_and_points_invariants():
+    base = {"fg": 5, "fga": 10, "fg3": 1, "fg3a": 3, "ft": 2, "fta": 2, "orb": 1, "drb": 2, "trb": 3,
+            "ast": 0, "stl": 0, "blk": 0, "tov": 0, "pf": 0}
+    df = pd.DataFrame([
+        {**base, "pts": 13},                                         # 2·5 + 1 + 2: correcto
+        {**base, "fg": 0, "fga": 0, "fg3": 0, "fg3a": 2, "pts": 2},   # Spud Webb: 2 triples intentados y 0 tiros
+        {**base, "fg": 1, "fga": 1, "fg3": 0, "fg3a": 1, "pts": 4},   # Lance Blanks: canasta de 2 sin intento de 2
+        {**base, "pts": 20},                                         # puntos que no cuadran con las canastas
+    ])
+    out = clean_impossible(df)
+    assert out.loc[0, ["fg", "fga", "fg3", "fg3a", "ft"]].notna().all()
+    assert pd.isna(out.loc[1, "fga"]) and pd.isna(out.loc[1, "fg3a"])
+    assert pd.isna(out.loc[2, "fga"]) and pd.isna(out.loc[2, "fg3a"])
+    assert out.loc[3, ["fg", "fg3", "ft"]].isna().all() and out.loc[3, "pts"] == 20 and out.loc[3, "fga"] == 10
+
+
+def test_reconcile_team_with_players_decides_which_value_is_wrong():
+    base = {"fg": 40, "fga": 85, "fg3": 5, "fg3a": 15, "ft": 15, "fta": 20, "orb": 10, "drb": 30, "trb": 40,
+            "ast": 20, "stl": 5, "blk": 4, "tov": 12, "pf": 20, "pts": 100,
+            "p_fg": 40, "p_fg3": 5, "p_fg3a": 15, "p_ft": 15, "p_orb": 10, "p_drb": 30}
+    df = pd.DataFrame([
+        {**base, "trb": 38},                                      # total erróneo; los jugadores corroboran el desglose
+        {**base, "fg3": 0, "fg3a": 0, "p_fg3": 2, "p_fg3a": 6, "fg": 42, "pts": 99},  # SEA 1983: 0 de 0 no registrado
+        {**base, "fg": 12, "p_fg": 40},                           # MNL 1952: 12 canastas; los jugadores suman 40
+    ]).astype({c: "Int64" for c in base})
+    out = reconcile_team_with_players(df)
+    assert out.loc[0, "trb"] == 40
+    assert pd.isna(out.loc[1, "fg3"]) and pd.isna(out.loc[1, "fg3a"])
+    assert out.loc[2, "fg"] == 40
+
+
+def test_ranges_compacts_seasons():
+    assert _ranges([1997, 1998, 1999, 2003, 2020, 2021]) == "1997–1999, 2003, 2020–2021"
+    assert _ranges([]) == "ninguna"
+
+
+def test_safe_write_never_loses_data(tmp_path):
+    target = tmp_path / "2026.csv"
+    full = pd.DataFrame({"season": 2026, "team": ["BOS", "NYK", "LAL"], "salary": [1, 2, 3]})
+    assert safe_write(full, target, group_col="team")
+    assert not safe_write(full.iloc[:1], target, group_col="team")             # una sola plantilla
+    assert not safe_write(full.iloc[0:0], target)                              # tabla vacía
+    assert not safe_write(full.drop(columns="salary"), target)                 # pierde una columna
+    assert len(pd.read_csv(target)) == 3 and not list(tmp_path.glob("*.tmp"))
+    assert safe_write(pd.concat([full, full.iloc[:1]]), target, group_col="team")  # más filas: sí
+    assert len(pd.read_csv(target)) == 4
+
+
+def test_fetch_cache_only_makes_no_request(monkeypatch, tmp_path):
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path)
+
+    def no_network(*_a, **_k):
+        raise AssertionError("petición HTTP en modo solo caché")
+
+    monkeypatch.setattr(scrape_bbref.requests, "get", no_network)
+    assert scrape_bbref.fetch("/teams/BOS/2026.html", cache_only=True) is None
+
+
 def test_game_minutes_regulation_overtime_and_fallback():
     df = pd.DataFrame({
         "game_id": ["A", "A", "B", "B", "C", "C", "D", "D"],
@@ -126,16 +206,18 @@ def test_starters_only_kept_when_exactly_five():
 
 def test_played_filter_keeps_zero_minute_steals():
     con = duckdb.connect()
-    stats = ["minutes", "pts", "fga", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
+    stats = ["minutes", "pts", "fga", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf", "plus_minus"]
     rows = pd.DataFrame([
         {**dict.fromkeys(stats, 0), "name": "dnp"},
         {**dict.fromkeys(stats, 0), "stl": 1, "name": "robo"},
         {**dict.fromkeys(stats, 0), "blk": 1, "name": "tapón"},
         {**dict.fromkeys(stats, 0), "minutes": 0.4, "name": "segundos"},
+        {**dict.fromkeys(stats, 0), "plus_minus": -2, "name": "prosper"},   # 53 s en pista, +/- −2
+        {**dict.fromkeys(stats, 0), "plus_minus": 3, "name": "positivo"},
     ])
     con.register("p", rows)
     kept = {r[0] for r in con.execute(f"SELECT name FROM p WHERE {PLAYED_SQL}").fetchall()}
-    assert kept == {"robo", "tapón", "segundos"}
+    assert kept == {"robo", "tapón", "segundos", "prosper", "positivo"}
 
 
 def test_per100_rename_keeps_ratings_separate():

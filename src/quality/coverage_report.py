@@ -70,6 +70,32 @@ def _fmt(v) -> str:
     return str(v)
 
 
+def _ranges(seasons: list[int]) -> str:
+    """[1997, 1998, 1999, 2003] -> '1997–1999, 2003'."""
+    out, start, prev = [], None, None
+    for s in sorted(seasons):
+        if start is None:
+            start = prev = s
+        elif s == prev + 1:
+            prev = s
+        else:
+            out.append(f"{start}–{prev}" if prev > start else f"{start}")
+            start = prev = s
+    if start is not None:
+        out.append(f"{start}–{prev}" if prev > start else f"{start}")
+    return ", ".join(out) or "ninguna"
+
+
+STARTER_COVERAGE = """
+SELECT season, AVG(CASE WHEN starter IS NOT NULL THEN 1 ELSE 0 END) AS share
+FROM fact_player_game WHERE season_type = 'regular' GROUP BY season
+"""
+GS_COVERAGE = """
+SELECT season, AVG(CASE WHEN gs IS NOT NULL THEN 1 ELSE 0 END) AS share
+FROM fact_player_season WHERE season_type = 'regular' AND is_season_total GROUP BY season
+"""
+
+
 def build_report() -> str:
     con = duckdb.connect(str(paths.GOLD_DB), read_only=True)
     df = con.execute(PER_SEASON).df()
@@ -80,7 +106,11 @@ def build_report() -> str:
         "SELECT COUNT(*) FILTER (WHERE champion_abbr IS NOT NULL), COUNT(*), COUNT(*) FILTER (WHERE champion_verified), "
         "LIST(season ORDER BY season) FILTER (WHERE champion_verified IS NULL) FROM dim_season WHERE season_complete"
     ).fetchone()
+    starters = con.execute(STARTER_COVERAGE).df()
+    gs = con.execute(GS_COVERAGE).df()
     con.close()
+    starter_seasons = _ranges(starters.loc[starters["share"] >= 0.95, "season"].astype(int).tolist())
+    gs_seasons = _ranges(gs.loc[gs["share"] >= 0.99, "season"].astype(int).tolist())
 
     complete = df[df["season_complete"]]
     rs_gap = complete[complete["rs_games_diff"].fillna(-1) != 0]
@@ -111,8 +141,9 @@ def build_report() -> str:
         "- Salarios: desde 1991. Votaciones MVP desde 1956; DPOY/6º hombre desde 1983; MIP desde 1986; Clutch desde 2023.",
         "- Playoffs de 1954: la primera fase fue una liguilla (round robin); se guarda como series `stage = round_robin`, "
         "aparte de las eliminatorias.",
-        "- Titulares partido a partido (`fact_player_game.starter`): solo fiables desde 2020 (salvo 2022); antes, nulos. "
-        "Las titularidades por temporada (`gs`) sí están completas.",
+        f"- Titulares partido a partido (`fact_player_game.starter`, ≥ 95 % de filas conocidas, temporada regular): "
+        f"{starter_seasons}. En el resto la marca es nula salvo en los equipos-partido con exactamente 5 titulares.",
+        f"- Titularidades por temporada (`fact_player_season.gs`, ≥ 99 % conocidas, temporada regular): {gs_seasons}.",
         "- Diferencias de ±2 partidos en 1948, 1950, 1956 y 1957: desempates de división que llevan ID de temporada regular "
         "pero no cuentan en los balances oficiales. En 1954 falta 1 partido de temporada regular en todas las fuentes.",
         "",

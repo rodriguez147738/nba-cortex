@@ -14,14 +14,15 @@ NONNEG_FLOAT = Column(float, Check.ge(0), nullable=True)
 
 
 def _box_consistent(d) -> bool:
-    """Aciertos ≤ intentos, triples ≤ tiros de campo y orb + drb = trb (cuando ambos lados se conocen)."""
-    ok = True
-    for made, att in (("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta"), ("fg3", "fg")):
-        ok &= not (d[made] > d[att]).fillna(False).any()
-    return ok and not (d["orb"] + d["drb"] != d["trb"]).fillna(False).any()
+    """Invariantes del box score cuando todos sus términos se conocen: aciertos ≤ intentos, triples ≤ canastas,
+    canastas de 2 ≤ intentos de 2, orb + drb = trb y pts = 2·FG + 3P + FT."""
+    bad = [d[made] > d[att] for made, att in (("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta"), ("fg3", "fg"), ("fg3a", "fga"))]
+    bad += [d["fg"] - d["fg3"] > d["fga"] - d["fg3a"], d["orb"] + d["drb"] != d["trb"],
+            2 * d["fg"] + d["fg3"] + d["ft"] != d["pts"]]
+    return not any(b.fillna(False).astype(bool).any() for b in bad)
 
 
-BOX_CONSISTENT = Check(_box_consistent, error="box score imposible (aciertos > intentos o rebotes que no suman)")
+BOX_CONSISTENT = Check(_box_consistent, error="box score imposible (aciertos > intentos, rebotes o puntos que no suman)")
 
 TEAM_SEASONS_XREF = DataFrameSchema(
     {

@@ -17,7 +17,8 @@ Generado el 2026-12-12 con `python -m src.quality.coverage_report`. No editar a 
 - Métricas por 100 posesiones y BPM/VORP: desde 1974. Distribución de tiro y on/off: desde 1997.
 - Salarios: desde 1991. Votaciones MVP desde 1956; DPOY/6º hombre desde 1983; MIP desde 1986; Clutch desde 2023.
 - Playoffs de 1954: la primera fase fue una liguilla (round robin); se guarda como series `stage = round_robin`, aparte de las eliminatorias.
-- Titulares partido a partido (`fact_player_game.starter`): solo fiables desde 2020 (salvo 2022); antes, nulos. Las titularidades por temporada (`gs`) sí están completas.
+- Titulares partido a partido (`fact_player_game.starter`, ≥ 95 % de filas conocidas, temporada regular): 2018–2021, 2023–2027. En el resto la marca es nula salvo en los equipos-partido con exactamente 5 titulares.
+- Titularidades por temporada (`fact_player_season.gs`, ≥ 99 % conocidas, temporada regular): 1982–2027.
 - Diferencias de ±2 partidos en 1948, 1950, 1956 y 1957: desempates de división que llevan ID de temporada regular pero no cuentan en los balances oficiales. En 1954 falta 1 partido de temporada regular en todas las fuentes.
 
 ## Tablas Gold
@@ -34,7 +35,7 @@ Generado el 2026-12-12 con `python -m src.quality.coverage_report`. No editar a 
 | `fact_draft_pick` | 8.443 |
 | `fact_game` | 73.527 |
 | `fact_payroll` | 1.056 |
-| `fact_player_game` | 1.448.734 |
+| `fact_player_game` | 1.451.694 |
 | `fact_player_season` | 43.925 |
 | `fact_player_season_pbp` | 18.744 |
 | `fact_player_season_shooting` | 18.744 |

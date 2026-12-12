@@ -11,12 +11,15 @@ Descarga lo que ninguna otra fuente Bronze cubre completo:
 
 Respeta el límite de BBRef (20 peticiones/min): 1 petición cada 4 s y caché de HTML en _html_cache/
 (gzip), así que relanzar el script no vuelve a descargar nada.
-Uso:  python -m src.ingestion.scrape_bbref [--only playoffs|awards|salaries] [--from 1947] [--to 2026]
+Uso:  python -m src.ingestion.scrape_bbref [--only playoffs|awards|salaries] [--from 1947] [--to 2026] [--force]
+--force regenera los CSV existentes SOLO desde la caché (sin red) y nunca sustituye un CSV por uno con menos
+filas, columnas o equipos: Bronze es la verdad histórica y una página incompleta no debe pisarla.
 """
 from __future__ import annotations
 
 import argparse
 import gzip
+import os
 import time
 from pathlib import Path
 
@@ -33,12 +36,16 @@ DELAY_S = 4.0
 _last_request = 0.0
 
 
-def fetch(path: str) -> str | None:
-    """Descarga una página de BBRef con caché en disco y límite de ritmo. Devuelve None si es 404."""
+def fetch(path: str, cache_only: bool = False) -> str | None:
+    """Descarga una página de BBRef con caché en disco y límite de ritmo. Devuelve None si es 404
+    o, con cache_only, si la página no está en caché (entonces no se hace ninguna petición)."""
     global _last_request
     cache = CACHE_DIR / (path.strip("/").replace("/", "__") + ".gz")
     if cache.exists():
         return gzip.decompress(cache.read_bytes()).decode("utf-8")
+    if cache_only:
+        print(f"  -- {path}: no está en caché (modo solo caché, sin petición)")
+        return None
     for attempt in range(4):
         wait = DELAY_S - (time.time() - _last_request)
         if wait > 0:
@@ -96,6 +103,26 @@ def league_prefix(season: int) -> str:
     return "BAA" if season <= 1949 else "NBA"
 
 
+def safe_write(df: pd.DataFrame, target: Path, group_col: str | None = None) -> bool:
+    """Escribe el CSV de forma atómica. Si ya existe, solo lo sustituye si el nuevo no pierde filas, columnas ni
+    grupos (p. ej. equipos de una temporada de salarios). Devuelve False si se niega a escribir."""
+    if df.empty:
+        print(f"  !! {target.name}: tabla vacía, no se escribe")
+        return False
+    if target.exists():
+        old = pd.read_csv(target)
+        lost_cols = set(old.columns) - set(df.columns)
+        lost_groups = group_col is not None and df[group_col].nunique() < old[group_col].nunique()
+        if lost_cols or len(df) < len(old) or lost_groups:
+            print(f"  !! {target.name}: el nuevo CSV pierde datos ({len(old)} -> {len(df)} filas, "
+                  f"columnas perdidas {sorted(lost_cols)}); se conserva el existente")
+            return False
+    tmp = target.with_name(target.name + ".tmp")
+    df.to_csv(tmp, index=False)
+    os.replace(tmp, target)
+    return True
+
+
 def scrape_playoffs(first: int, last: int, force: bool = False) -> None:
     kinds = [("totals", "totals_stats", 1947), ("advanced", "advanced_stats", 1947), ("per_poss", "per_poss_stats", 1974)]
     for kind, table_id, min_season in kinds:
@@ -105,16 +132,16 @@ def scrape_playoffs(first: int, last: int, force: bool = False) -> None:
             target = out / f"{season}.csv"
             if target.exists() and not force:
                 continue
-            html = fetch(f"/playoffs/{league_prefix(season)}_{season}_{kind}.html")
+            html = fetch(f"/playoffs/{league_prefix(season)}_{season}_{kind}.html", cache_only=force)
             if html is None:
-                print(f"  -- playoffs_{kind} {season}: 404")
+                print(f"  -- playoffs_{kind} {season}: sin página")
                 continue
             df = parse_table(html, table_id)
             if df.empty:  # algunos años el id de tabla es el genérico de la página
                 df = parse_table(html, kind if kind != "totals" else "totals_stats")
             df.insert(0, "season", season)
-            df.to_csv(target, index=False)
-            print(f"  OK playoffs_{kind} {season}: {len(df)} filas")
+            if safe_write(df, target):
+                print(f"  OK playoffs_{kind} {season}: {len(df)} filas")
 
 
 AWARD_TABLES = {
@@ -123,11 +150,11 @@ AWARD_TABLES = {
 TEAM_TABLES = {"leading_all_nba": "All-NBA", "leading_all_defense": "All-Defense", "leading_all_rookie": "All-Rookie"}
 
 
-def scrape_awards(seasons: list[int]) -> None:
+def scrape_awards(seasons: list[int], force: bool = False) -> None:
     out = OUT_DIR / "awards"
     out.mkdir(parents=True, exist_ok=True)
     for season in seasons:
-        html = fetch(f"/awards/awards_{season}.html")
+        html = fetch(f"/awards/awards_{season}.html", cache_only=force)
         if html is None:
             print(f"  -- awards {season}: 404")
             continue
@@ -145,11 +172,11 @@ def scrape_awards(seasons: list[int]) -> None:
         if shares:
             s = pd.concat(shares, ignore_index=True)
             s.insert(0, "season", season)
-            s.to_csv(out / f"award_shares_{season}.csv", index=False)
+            safe_write(s, out / f"award_shares_{season}.csv", group_col="award")
         if teams:
             t = pd.concat(teams, ignore_index=True)
             t.insert(0, "season", season)
-            t.to_csv(out / f"end_of_season_teams_{season}.csv", index=False)
+            safe_write(t, out / f"end_of_season_teams_{season}.csv", group_col="type")
         print(f"  OK awards {season}: {sum(len(x) for x in shares)} votos, {sum(len(x) for x in teams)} quintetos")
 
 
@@ -164,7 +191,7 @@ def scrape_salaries(seasons: list[int], force: bool = False) -> None:
         teams = sorted(abbrev.loc[(abbrev["season"] == season) & (abbrev["lg"] == "NBA"), "abbreviation"].unique())
         frames = []
         for team in teams:
-            html = fetch(f"/teams/{team}/{season}.html")
+            html = fetch(f"/teams/{team}/{season}.html", cache_only=force)
             if html is None:
                 print(f"  -- salaries {team} {season}: 404")
                 continue
@@ -177,8 +204,8 @@ def scrape_salaries(seasons: list[int], force: bool = False) -> None:
         if frames:
             df = pd.concat(frames, ignore_index=True)
             df.insert(0, "season", season)
-            df.to_csv(target, index=False)
-            print(f"  OK salaries {season}: {len(df)} filas de {len(frames)} equipos")
+            if safe_write(df, target, group_col="team"):
+                print(f"  OK salaries {season}: {len(df)} filas de {len(frames)} equipos")
 
 
 def main() -> None:
@@ -190,7 +217,7 @@ def main() -> None:
                         help="Regenera los CSV aunque existan (desde la caché HTML: sin peticiones nuevas)")
     args = parser.parse_args()
     if args.only in (None, "awards"):
-        scrape_awards([2026])
+        scrape_awards([2026], force=args.force)
     if args.only in (None, "salaries"):
         scrape_salaries([2023, 2024, 2025, 2026], force=args.force)
     if args.only in (None, "playoffs"):

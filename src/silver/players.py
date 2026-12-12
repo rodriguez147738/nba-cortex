@@ -43,9 +43,16 @@ def match_players(bb: pd.DataFrame, nba: pd.DataFrame) -> pd.DataFrame:
 def build_player_xref(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     bb = con.execute(
         f"""
-        SELECT player_id, player, birth_date, "from" AS from_season
+        SELECT player_id, player, CAST(birth_date AS DATE) AS birth_date, "from" AS from_season
         FROM {bronze.sumitro('Player Career Info')}
         WHERE player_id IN (SELECT player_id FROM {bronze.sumitro('Player Totals')} WHERE lg IN ('NBA', 'BAA'))
+        UNION ALL
+        -- jugadores que solo disputaron playoffs (sin ficha en Sumitro): se cruzan por nombre + debut
+        SELECT player_id, ANY_VALUE(REPLACE(player, '*', '')), NULL::DATE, MIN(season)
+        FROM {bronze.bbref('playoffs_totals')}
+        WHERE player_id IS NOT NULL
+          AND player_id NOT IN (SELECT player_id FROM {bronze.sumitro('Player Career Info')})
+        GROUP BY player_id
         """
     ).df()
     # Fichas NBA (Players.csv) + jugadores que solo aparecen en box scores

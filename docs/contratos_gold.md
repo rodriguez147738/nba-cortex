@@ -14,7 +14,7 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 | `dim_player` | 1 fila por jugador NBA/BAA | `player_id` | 5,164 | Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`). |
 | `fact_game` | 1 fila por partido | `game_id` | 73,527 | Regular, playoffs y play-in 1947–2027. Marcador, local/visitante y asistencia. |
 | `fact_team_game` | 1 fila por equipo y partido | `game_id, franchise_id` | 147,054 | Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL. |
-| `fact_player_game` | 1 fila por jugador y partido jugado | `game_id, nba_person_id` | 1,448,734 | Box score individual (Eoin). `player_id` es nulo si no hay cruce. |
+| `fact_player_game` | 1 fila por jugador y partido jugado | `game_id, nba_person_id` | 1,451,694 | Box score individual (Eoin). `player_id` es nulo si no hay cruce. |
 | `fact_player_season` | 1 fila por jugador, temporada, tipo y equipo | `season, season_type, player_id, team_abbr` | 43,925 | Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa. |
 | `fact_player_season_shooting` | 1 fila por jugador, temporada y equipo (regular, 1997+) | `season, player_id, team_abbr` | 18,744 | Distribución de tiro por distancia y % asistido. |
 | `fact_player_season_pbp` | 1 fila por jugador, temporada y equipo (regular, 1997+) | `season, player_id, team_abbr` | 18,744 | Minutos por posición, on/off y tipos de pérdida o falta. |
@@ -23,7 +23,7 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 | `fact_award_vote` | 1 fila por votado, premio y temporada | `season, award, player_id` | 3,426 | MVP, ROY, DPOY, SMOY, MIP y Clutch, con cuota de voto y ganador. |
 | `fact_all_league` | 1 fila por jugador seleccionado | `season, selection_type, team_number, player_id` | 2,099 | All-NBA, All-Defense y All-Rookie (1º, 2º y 3º quinteto). |
 | `fact_all_star` | 1 fila por selección All-Star | `season, player_id` | 1,850 |  |
-| `fact_draft_pick` | 1 fila por elección del draft | `season, overall_pick (1947-1953: season, round, player_name)` | 8,443 | Antes de 1954 BBRef no numera las elecciones: `overall_pick` es NULL. |
+| `fact_draft_pick` | 1 fila por elección del draft | `season, overall_pick; si overall_pick es NULL: season, COALESCE(round, -1), player_name` | 8,443 | BBRef no numera parte de las elecciones de 1947-1949 y 1952-1953 (`overall_pick` NULL; en 17 tampoco consta la ronda). 1950 y 1951 sí están numeradas. |
 | `fact_salary` | 1 fila por contrato y temporada (1991+) | `—` | 17,517 | Antes de 2023 no hay equipo; `player_id` cruzado por nombre. |
 | `fact_payroll` | 1 fila por equipo y temporada (1991+) | `season, team_abbr` | 1,056 | Masa salarial (y ajustada por inflación hasta 2022). |
 | `obt_player_season` | 1 fila por jugador y temporada regular | `season, player_id` | 26,237 | **Tabla para ML (arquetipos)**: avanzadas, por 100 posesiones, tiro, posición, bio, premios, salario y resumen de playoffs. Filtrar con `qualified_500_min`. |
