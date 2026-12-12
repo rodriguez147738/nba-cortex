@@ -80,8 +80,9 @@ def build_playoffs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
                AVG(g.game_minutes) AS game_minutes,
                {', '.join(f'SUM(g.{c}) AS {c}' for c in BOX)},
                {', '.join(f'SUM(o.{c}) AS opp_{c}' for c in BOX)},
-               -- un box score incompleto (años antiguos) invalida las sumas de esa columna
-               {', '.join(f'COUNT(g.{c}) = COUNT(*) AND COUNT(o.{c}) = COUNT(*) AS _ok_{c}' for c in BOX)}
+               -- un box score incompleto invalida la suma de esa columna, por separado para el equipo y el rival
+               -- (que IND 1994 tenga un partido dudoso no debe borrar las estadísticas completas de su rival ATL)
+               {', '.join(f'COUNT(g.{c}) = COUNT(*) AS _ok_{c}, COUNT(o.{c}) = COUNT(*) AS _ok_opp_{c}' for c in BOX)}
         FROM silver_team_games g
         JOIN silver_team_games o ON o.game_id = g.game_id AND o.franchise_id = g.opp_franchise_id
         LEFT JOIN xref_teams x ON x.season = g.season AND x.franchise_id = g.franchise_id
@@ -90,7 +91,8 @@ def build_playoffs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         """
     ).df()
     for c in BOX:
-        df.loc[~df[f"_ok_{c}"].astype(bool), [c, f"opp_{c}"]] = pd.NA
+        df.loc[~df[f"_ok_{c}"].astype(bool), c] = pd.NA
+        df.loc[~df[f"_ok_opp_{c}"].astype(bool), f"opp_{c}"] = pd.NA
     df = df.drop(columns=[c for c in df.columns if c.startswith("_ok_")])
     df[BOX + [f"opp_{c}" for c in BOX]] = df[BOX + [f"opp_{c}" for c in BOX]].astype("Float64")
     df["mov"] = (df["pts"] - df["opp_pts"]) / df["g"]

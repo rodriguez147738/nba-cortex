@@ -9,12 +9,13 @@ import pytest
 
 from src.common.bronze import sql_path
 from src.ingestion import scrape_bbref
-from src.ingestion.scrape_bbref import safe_write
+from src.ingestion.scrape_bbref import replacement_problems, safe_write
 from src.quality.coverage_report import _ranges
 from src.silver.games import (
     PLAYED_SQL,
     clean_box_zeros,
     clean_impossible,
+    clean_player_rebounds,
     reconcile_team_with_players,
     resolve_game_minutes,
     validate_starters,
@@ -110,16 +111,33 @@ def test_clean_impossible_nulls_unrecorded_attempts_and_rebound_split():
     assert pd.isna(out.loc[3, "fg3"]) and pd.isna(out.loc[3, "fg3a"]) and out.loc[3, "fg"] == 40
 
 
-def test_clean_impossible_trusts_rebound_split_when_total_is_lower():
-    """O'Bannon 1996 (0029500012): 1 ofensivo, 0 defensivos, total 0. El total es seguro erróneo y el 0 defensivo
-    no es fiable (en origen está a 0 en todos sus partidos): se conserva solo el ofensivo."""
-    row = {c: 0 for c in BOX} | {"orb": 1, "drb": 0, "trb": 0}
-    player = clean_impossible(pd.DataFrame([row]))
-    assert player.loc[0, "orb"] == 1 and pd.isna(player.loc[0, "drb"]) and pd.isna(player.loc[0, "trb"])
-    both = clean_impossible(pd.DataFrame([row | {"orb": 2, "drb": 3, "trb": 4}]))
-    assert (both.loc[0, "orb"], both.loc[0, "drb"]) == (2, 3) and pd.isna(both.loc[0, "trb"])
-    team = clean_impossible(pd.DataFrame([row]), rebounds="null_split")
-    assert pd.isna(team.loc[0, "orb"]) and team.loc[0, "trb"] == 0
+def _player_games(person, rebounds):
+    return pd.DataFrame([{"nba_person_id": person, "season": 1996, "season_type": "regular",
+                          "orb": o, "drb": d, "trb": t} for o, d, t in rebounds])
+
+
+def test_player_rebounds_systematic_column_is_unrecorded_for_whole_season():
+    """O'Bannon 1996: defensivos y total a 0 en TODOS sus partidos (también en los 0/0/0, que ocultaban rebotes):
+    esas columnas no se registraron. Los ofensivos, que sí cuadran, se conservan."""
+    df = _player_games(709, [(1, 0, 0), (2, 0, 0), (0, 0, 0), (0, 0, 0), (3, 0, 0), (0, 0, 0)])
+    out = clean_player_rebounds(df)
+    assert out["orb"].sum() == 6
+    assert out["drb"].isna().all() and out["trb"].isna().all()
+
+
+def test_player_rebounds_isolated_row_is_fully_unknown():
+    """Peeler 1995 (0029400099): una fila aislada 3/0/0 en una temporada con rebotes normales. Eran de Anthony
+    Miller (error de atribución en origen): sin corroboración no se conserva ningún componente."""
+    df = _player_games(1, [(3, 0, 0), (1, 2, 3), (0, 4, 4), (2, 1, 3), (1, 1, 2), (0, 3, 3)])
+    out = clean_player_rebounds(df)
+    assert out.loc[0, ["orb", "drb", "trb"]].isna().all()
+    assert out.loc[1:, ["orb", "drb", "trb"]].notna().all().all() and out.loc[1:, "orb"].sum() == 4
+
+
+def test_team_rebound_mismatch_keeps_total():
+    row = {c: 0 for c in BOX} | {"fg": 30, "fga": 80, "orb": 2, "drb": 3, "trb": 4}
+    out = clean_impossible(pd.DataFrame([row]))
+    assert pd.isna(out.loc[0, "orb"]) and pd.isna(out.loc[0, "drb"]) and out.loc[0, "trb"] == 4
 
 
 def test_clean_impossible_two_point_and_points_invariants():
@@ -144,12 +162,13 @@ def test_reconcile_team_with_players_decides_which_value_is_wrong():
             "p_fg": 40, "p_fg3": 5, "p_fg3a": 15, "p_ft": 15, "p_orb": 10, "p_drb": 30}
     df = pd.DataFrame([
         {**base, "trb": 38},                                      # total erróneo; los jugadores corroboran el desglose
-        {**base, "fg3": 0, "fg3a": 0, "p_fg3": 2, "p_fg3a": 6, "fg": 42, "pts": 99},  # SEA 1983: 0 de 0 no registrado
+        # UTA 1984: 21 triples de 0 intentados; sus jugadores, 21 de 58. Intento no registrado; los 21 se conservan
+        {**base, "fg3": 21, "fg3a": 0, "p_fg3": 21, "p_fg3a": 58, "fg": 32, "p_fg": 32, "pts": 100},
         {**base, "fg": 12, "p_fg": 40},                           # MNL 1952: 12 canastas; los jugadores suman 40
     ]).astype({c: "Int64" for c in base})
     out = reconcile_team_with_players(df)
     assert out.loc[0, "trb"] == 40
-    assert pd.isna(out.loc[1, "fg3"]) and pd.isna(out.loc[1, "fg3a"])
+    assert out.loc[1, "fg3"] == 21 and pd.isna(out.loc[1, "fg3a"])
     assert out.loc[2, "fg"] == 40
 
 
@@ -168,6 +187,18 @@ def test_safe_write_never_loses_data(tmp_path):
     assert len(pd.read_csv(target)) == 3 and not list(tmp_path.glob("*.tmp"))
     assert safe_write(pd.concat([full, full.iloc[:1]]), target, group_col="team")  # más filas: sí
     assert len(pd.read_csv(target)) == 4
+    assert not safe_write(full.drop(columns="team"), target, group_col="team")    # sin columna de agrupación
+
+
+def test_replacement_problems_detects_silent_losses():
+    """3ª revisión: mismas filas, columnas y nº de equipos, pero datos perdidos."""
+    old = pd.DataFrame({"team": ["BOS", "BOS", "NYK", "LAL"], "salary": [10, 20, 30, 40]})
+    no_bos_salaries = old.assign(salary=[None, None, 30, 40])        # Boston deja de traer importes
+    swapped = old.assign(team=["BOS", "BOS", "NYK", "MIA"])           # LAL sustituido por MIA
+    assert replacement_problems(old, no_bos_salaries, "team")
+    assert replacement_problems(old, swapped, "team")
+    assert replacement_problems(old, no_bos_salaries)                  # también sin agrupación
+    assert replacement_problems(old, old, "team") == []
 
 
 def test_fetch_cache_only_makes_no_request(monkeypatch, tmp_path):

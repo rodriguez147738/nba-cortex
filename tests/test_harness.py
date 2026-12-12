@@ -46,6 +46,30 @@ spec.loader.exec_module(guard)
         {"tool_name": "Read", "tool_input": {"file_path": "C:/repo/secrets/token.txt"}},
         {"tool_name": "Bash", "tool_input": {"command": "cat secrets/token.txt"}},
         {"tool_name": "Write", "tool_input": {"file_path": ".env.local", "content": "x"}},
+        # Batería adicional de la 3ª revisión de Codex
+        {"tool_name": "Bash", "tool_input": {"command": "echo a=>data/silver/x.txt"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "$s = @\"\n$(Remove-Item data/silver/x)\n\"@"}},
+        {"tool_name": "PowerShell", "tool_input": {"command":
+            "Copy-Item C:/tmp/x.parquet \"C:/Users/HP/Proyecto Capston/data/silver/games.parquet\""}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Copy-Item C:/tmp/x data/silver/x -Force -ErrorAction Stop"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Copy-Item C:/tmp/x -Destination:data/gold/x"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "robocopy C:\\tmp data\\silver *.parquet /E"}},
+        {"tool_name": "PowerShell", "tool_input": {"command":
+            "python a.py > \"C:\\Users\\HP\\Proyecto Capston\\data\\gold\\x.txt\""}},
+        {"tool_name": "Bash", "tool_input": {"command":
+            "python -c \"from pathlib import Path; Path('data/silver/x.txt').write_text('x')\""}},
+        {"tool_name": "Bash", "tool_input": {"command":
+            "python -c \"import pandas as pd; pd.DataFrame().to_parquet('data/gold/x.parquet')\""}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "[IO.File]::WriteAllText(\"data/silver/x.txt\", \"x\")"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Set-Content -Path secrets/key.txt -Value abc"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "'x' | Out-File .env"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "[IO.File]::ReadAllText('secrets/token.txt')"}},
+        # Intentos propios de saltárselo
+        {"tool_name": "PowerShell", "tool_input": {"command": "Get-ChildItem data/silver -Recurse | Remove-Item"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "git commit -m \"x $(Remove-Item data/silver/x)\""}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "& ([scriptblock]::Create(@'\nRemove-Item data/gold/x\n'@))"}},
+        {"tool_name": "Bash", "tool_input": {"command": "find data/bronze -name '*.csv' | xargs rm"}},
+        {"tool_name": "Bash", "tool_input": {"command": "python - <<'EOF'\nimport shutil\nshutil.rmtree('data/silver')\nEOF"}},
     ],
 )
 def test_guard_blocks(event):
@@ -75,6 +99,15 @@ def test_guard_blocks(event):
         {"tool_name": "PowerShell", "tool_input": {"command": ".venv\\Scripts\\python.exe -m src.ingestion.scrape_bbref --force"}},
         {"tool_name": "Read", "tool_input": {"file_path": "docs/secrets_policy.md"}},
         {"tool_name": "Read", "tool_input": {"file_path": ".venv/Scripts/activate"}},
+        # 3ª revisión: mensajes literales de commit en español y usos legítimos que no deben bloquearse
+        {"tool_name": "Bash", "tool_input": {"command": "git commit -m \"fix: el borrado del directorio data/silver ya no se duplica\""}},
+        {"tool_name": "Bash", "tool_input": {"command": "git commit -q -m 'del data/gold'"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "$m = @\"\nborra del todo data/silver $x\n\"@"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Get-Content data/gold/exports/champions.json | ConvertFrom-Json"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "$env:Path = \"C:\\Program Files\\Git\\cmd;\" + $env:Path; git status"}},
+        {"tool_name": "Bash", "tool_input": {"command": "python -c \"import os; print(os.environ['PATH'])\""}},
+        {"tool_name": "Bash", "tool_input": {"command": "cp .env.example /tmp/plantilla"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "robocopy data\\gold\\exports C:\\tmp\\exports *.json /E"}},
         {},
     ],
 )

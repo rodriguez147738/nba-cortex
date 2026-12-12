@@ -136,25 +136,50 @@ def test_box_scores_have_no_impossible_values(gold):
 
 def test_cleaning_keeps_valid_values(gold):
     """Regresiones de la 2ª revisión: la limpieza no debe borrar datos válidos ni actuaciones reales."""
-    # O'Bannon 1996: sus 65 rebotes ofensivos se conservan; defensivos y total vienen a 0 en origen -> desconocidos
-    # (los partidos 0/0/0 son coherentes entre sí y se conservan: no se distinguen de un partido sin rebotes)
-    reb = q(gold, """SELECT SUM(orb), COUNT(trb) FILTER (WHERE orb > 0), COUNT(drb) FILTER (WHERE orb > 0)
-                     FROM fact_player_game
+    # O'Bannon 1996: defensivos y total a 0 en origen en sus 64 partidos (sistemático) -> desconocidos en TODOS,
+    # también en los 0/0/0 que ocultaban 47 rebotes; sus 65 ofensivos, que cuadran con la temporada, se conservan
+    reb = q(gold, """SELECT SUM(orb), COUNT(drb), COUNT(trb), COUNT(*) FROM fact_player_game
                      WHERE player_name = 'Ed O''Bannon' AND season = 1996 AND season_type = 'regular'""")[0]
-    assert reb == (65, 0, 0)
+    assert reb == (65, 0, 0, 64)
+    # Peeler 1995: la fila aislada 3/0/0 era de Anthony Miller -> sus ofensivos cuadran con la temporada oficial (62)
+    peeler = q(gold, """SELECT SUM(orb) FROM fact_player_game WHERE player_id = 'peelean01' AND season = 1995
+                        AND season_type = 'regular'""")[0][0]
+    assert peeler == 62
     # Prosper, playoffs 2024: 53 s en pista con 0 minutos redondeados y +/- −2
     assert q(gold, "SELECT COUNT(*) FROM fact_player_game WHERE game_id = '0042300171' AND player_name LIKE '%Prosper'")[0][0] == 1
-    # SEA 1983: el 0 de 0 en triples del equipo era "no registrado" (sus jugadores intentaron 6)
-    assert q(gold, "SELECT COUNT(*) FROM fact_team_game WHERE season BETWEEN 1982 AND 1985 AND fg3a = 0 AND fg3 = 0 "
-                   "AND game_id IN (SELECT game_id FROM fact_player_game WHERE fg3a > 0)")[0][0] < 2207
 
 
-def test_draft_alternative_key_unique_and_not_null(gold):
-    bad = q(gold, """SELECT COUNT(*) FROM (
-                       SELECT season, overall_pick, COALESCE(round, -1) r, CASE WHEN overall_pick IS NULL THEN player_name END n
-                       FROM fact_draft_pick GROUP BY ALL HAVING COUNT(*) > 1)""")[0][0]
+def test_historical_threes_kept_when_attempts_unknown(gold):
+    """3ª revisión: 0 triples intentados con intentos en sus jugadores = intento no registrado, pero los ANOTADOS se
+    conservan (cuadran con el marcador). Comprobación exacta equipo-partido, no un umbral global."""
+    unrecorded = q(gold, """
+        WITH p AS (SELECT game_id, franchise_id, SUM(fg3a) AS p_fg3a FROM fact_player_game GROUP BY ALL)
+        SELECT COUNT(*) FROM fact_team_game t JOIN p USING (game_id, franchise_id) WHERE t.fg3a = 0 AND p.p_fg3a > 0
+    """)[0][0]
+    assert unrecorded == 0
+    lost_made = q(gold, "SELECT COUNT(*) FROM fact_team_game WHERE season BETWEEN 1982 AND 1985 AND fg3 IS NULL AND fg IS NOT NULL")[0][0]
+    assert lost_made == 0
+    uta = q(gold, "SELECT fg3, fg3a FROM fact_team_season WHERE season = 1984 AND team_abbr = 'UTA' AND season_type = 'playoffs'")[0]
+    assert uta[0] == 21 and uta[1] is None
+    sea = q(gold, "SELECT fg3, fg3a FROM fact_team_season WHERE season = 1983 AND team_abbr = 'SEA' AND season_type = 'playoffs'")[0]
+    assert sea[0] is not None and sea[1] is None
+
+
+def test_opponent_gaps_do_not_erase_complete_team_stats(gold):
+    """3ª revisión: los partidos dudosos de IND 1994 y ORL 1996 no deben borrar las estadísticas completas de ATL."""
+    atl = gold.execute("""SELECT season, fg, fg3, ft, pts FROM fact_team_season
+                          WHERE team_abbr = 'ATL' AND season IN (1994, 1996) AND season_type = 'playoffs' ORDER BY season""").fetchall()
+    assert atl == [(1994, 384, 31, 195, 994), (1996, 336, 76, 179, 927)]
+
+
+def test_draft_keys_exactly_as_documented(gold):
+    """Las dos claves del contrato, comprobadas por separado y tal cual están escritas."""
+    numbered = q(gold, """SELECT COUNT(*) FROM (SELECT season, overall_pick FROM fact_draft_pick
+                          WHERE overall_pick IS NOT NULL GROUP BY ALL HAVING COUNT(*) > 1)""")[0][0]
+    unnumbered = q(gold, """SELECT COUNT(*) FROM (SELECT season, COALESCE(round, -1), player_name FROM fact_draft_pick
+                            WHERE overall_pick IS NULL GROUP BY ALL HAVING COUNT(*) > 1)""")[0][0]
     nulls = q(gold, "SELECT COUNT(*) FROM fact_draft_pick WHERE overall_pick IS NULL AND player_name IS NULL")[0][0]
-    assert bad == 0 and nulls == 0
+    assert (numbered, unnumbered, nulls) == (0, 0, 0)
 
 
 def test_playoff_only_player_is_crossed_to_nba_id(gold):

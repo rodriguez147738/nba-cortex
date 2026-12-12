@@ -40,13 +40,19 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
 - **Valores imposibles = no registrados** (equipos y jugadores). Antes de anular, se intenta saber qué dato falla:
   - Equipos: se comparan con la suma de sus jugadores. Si los jugadores corroboran el desglose de rebotes, se recalcula
     el total; si las canastas de los jugadores cuadran con el marcador y las del equipo no, se toman de los jugadores;
-    0 triples intentados con intentos en sus jugadores (1982-85) = no registrado.
+    0 triples intentados con intentos en sus jugadores (1982-85) = intento no registrado (los anotados se conservan:
+    cuadran con el marcador y con sus jugadores).
   - Más aciertos que intentos (21 triples de 0 intentados, UTA 1984): el intento pasa a nulo. Más triples que canastas,
     o más canastas de 2 que intentos de 2: el desglose de tiro pasa a nulo.
   - Puntos ≠ 2·FG + 3P + FT sin forma de reconciliar: las canastas pasan a nulo (los puntos cuadran con el marcador).
   - Rebotes 0 + 0 con total conocido: desglose no registrado. Total menor que el desglose (jugadores): el total es
-    seguro erróneo y se anula junto con el componente a 0; el componente positivo se conserva (O'Bannon 1996).
-  - Los agregados de playoffs solo suman una columna si está completa en todos los partidos.
+    seguro erróneo, y se distingue
+    - anomalía sistemática: una columna a 0 en todos los partidos de la temporada del jugador (≥ 5) = no registrada
+      en toda la temporada (O'Bannon 1996: defensivos y total; sus ofensivos se conservan);
+    - fila aislada: sin corroboración, los tres valores de rebote pasan a nulo (Peeler 1995: eran de Anthony Miller,
+      error de atribución en origen).
+  - Los agregados de playoffs solo suman una columna si está completa en todos los partidos, por separado para el
+    equipo y para su rival (un partido dudoso de IND no borra las estadísticas completas de ATL).
 - **Errores de origen corregidos**:
   - **Marcadores**: se usa Wyatt en lugar de Eoin cuando Eoin da un empate o cuando Wyatt y la suma de puntos de los
     jugadores coinciden entre sí y no con Eoin (corroboración independiente). Son 53 partidos. Con esto, las victorias

@@ -159,7 +159,7 @@ def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     df = df.drop(columns=["team_minutes", "player_minutes", *_PLAYER_SUMS])
     cols = list(df.columns)
     cols.insert(cols.index("fg"), cols.pop(cols.index("game_minutes")))
-    return clean_impossible(df[cols], rebounds="null_split")
+    return clean_impossible(df[cols])
 
 
 def _snap_minutes(m: pd.Series, tolerance: float) -> pd.Series:
@@ -209,14 +209,15 @@ def reconcile_team_with_players(df: pd.DataFrame) -> pd.DataFrame:
     """Cuando el box de equipo es incoherente, la suma de sus jugadores (columnas p_*) dice qué dato es el erróneo.
 
     - Rebotes: si los jugadores corroboran ofensivos y defensivos, el total erróneo se recalcula (orb + drb).
-    - Triples de 1982-85: 0 intentados en el equipo con intentos en sus jugadores = no registrado (NULL).
+    - Triples de 1982-85: 0 intentados en el equipo con intentos en sus jugadores = intento no registrado (NULL).
+      Los anotados se conservan: cuadran con el marcador y con sus jugadores (UTA 1984: 21).
     - Puntos ≠ 2·FG + 3P + FT: si las canastas sumadas de los jugadores sí cuadran con el marcador, se toman de ellos."""
     df = df.copy()
     split = df["orb"] + df["drb"]
     fix_trb = _mask((split > 0) & (split != df["trb"]) & (df["p_orb"] == df["orb"]) & (df["p_drb"] == df["drb"]))
     df.loc[fix_trb, "trb"] = split[fix_trb]
     unrecorded_3 = _mask((df["fg3a"] == 0) & (df["p_fg3a"] > 0))
-    df.loc[unrecorded_3, ["fg3", "fg3a"]] = pd.NA
+    df.loc[unrecorded_3, "fg3a"] = pd.NA
     wrong_pts = _mask(2 * df["fg"] + df["fg3"] + df["ft"] != df["pts"])
     players_ok = _mask(2 * df["p_fg"] + df["p_fg3"] + df["p_ft"] == df["pts"])
     for c in ("fg", "fg3", "ft"):
@@ -224,17 +225,48 @@ def reconcile_team_with_players(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def clean_impossible(df: pd.DataFrame, rebounds: str = "trust_split") -> pd.DataFrame:
+PLAYER_SEASON_KEY = ["nba_person_id", "season", "season_type"]
+MIN_GAMES_SYSTEMATIC = 5
+
+
+def clean_player_rebounds(df: pd.DataFrame) -> pd.DataFrame:
+    """Rebotes de jugador con total menor que su desglose (orb + drb > trb): el total es seguro erróneo, pero no se
+    sabe qué componente es fiable. Se distingue (2ª/3ª revisión de Codex):
+
+    - Anomalía sistemática: en la temporada del jugador (≥ 5 partidos) una columna vale 0 en TODOS sus partidos y hay
+      filas incoherentes -> esa columna no se registró: NULL en toda la temporada, también en los partidos 0/0/0
+      (O'Bannon 1996: drb y trb a 0 en los 64 partidos; sus 65 ofensivos, que sí cuadran, se conservan).
+    - Fila aislada: sin corroboración no se puede conservar ningún componente -> orb, drb y trb NULL
+      (Peeler 1995, 0029400099: los 3 ofensivos eran de Anthony Miller, error de atribución en origen)."""
+    df = df.copy()
+    for col in ("orb", "drb", "trb"):
+        df[col] = df[col].astype("Int64")
+    low = _mask((df["orb"] + df["drb"] > 0) & (df["trb"] < df["orb"] + df["drb"]))
+    if not low.any():
+        return df
+    keys = [df[k] for k in PLAYER_SEASON_KEY]
+    has_low = low.groupby(keys, dropna=False).transform("any").astype(bool)
+    big_enough = low.groupby(keys, dropna=False).transform("size") >= MIN_GAMES_SYSTEMATIC
+    explained = pd.Series(False, index=df.index)
+    for col in ("orb", "drb", "trb"):
+        nonzero = (df[col].fillna(0) != 0).astype(int)
+        all_zero = nonzero.groupby(keys, dropna=False).transform("sum") == 0
+        systematic = has_low & big_enough & all_zero
+        df.loc[systematic, col] = pd.NA
+        explained |= systematic
+    df.loc[low & ~explained, ["orb", "drb", "trb"]] = pd.NA
+    return df
+
+
+def clean_impossible(df: pd.DataFrame) -> pd.DataFrame:
     """Vale para equipos y jugadores: lo matemáticamente imposible es un dato no registrado (NULL).
 
     - más aciertos que intentos (p. ej. 21 triples de 0 intentados): el intento no se registró;
     - más triples que canastas, o más canastas de 2 que intentos de 2: el desglose de tiro es erróneo;
     - puntos ≠ 2·FG + 3P + FT: las canastas son erróneas (los puntos cuadran con el marcador);
-    - rebotes: 0 + 0 con total conocido = desglose no registrado (antes de 1974). Con desglose registrado y total
-      menor que el desglose, el total es seguro erróneo: `trust_split` (jugadores) lo anula y anula también el
-      componente a 0, que en origen suele ser "no registrado" (O'Bannon 1996: ofensivos bien, defensivos y total a 0
-      en todos sus partidos); el componente positivo se conserva. `null_split` (equipos, ya reconciliados con sus
-      jugadores) anula el desglose y conserva el total."""
+    - rebotes 0 + 0 con total conocido = desglose no registrado (antes de 1974). Cualquier otra incoherencia que
+      quede (equipos ya reconciliados con sus jugadores; jugadores ya tratados en clean_player_rebounds) anula el
+      desglose y conserva el total."""
     df = df.copy()
     for col in [*_BOX, "pts"]:
         if col in df.columns:
@@ -248,14 +280,7 @@ def clean_impossible(df: pd.DataFrame, rebounds: str = "trust_split") -> pd.Data
     split = df["orb"] + df["drb"]
     no_split = _mask((split == 0) & (df["trb"] > 0))
     df.loc[no_split, ["orb", "drb"]] = pd.NA
-    mismatch = _mask((split > 0) & (split != df["trb"]))
-    if rebounds == "trust_split":
-        low_total = mismatch & _mask(df["trb"] < split)
-        df.loc[low_total, "trb"] = pd.NA
-        for c in ("orb", "drb"):
-            df.loc[low_total & _mask(df[c] == 0), c] = pd.NA
-        mismatch &= ~low_total
-    df.loc[mismatch, ["orb", "drb"]] = pd.NA
+    df.loc[_mask((split > 0) & (split != df["trb"])), ["orb", "drb"]] = pd.NA
     return df
 
 
@@ -307,7 +332,7 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         """
     ).df()
     df["starter"] = validate_starters(df)
-    return clean_impossible(df)
+    return clean_impossible(clean_player_rebounds(df))
 
 
 def validate_starters(df: pd.DataFrame) -> pd.Series:
