@@ -16,6 +16,7 @@ from src.silver.games import (
     clean_box_zeros,
     clean_impossible,
     clean_player_rebounds,
+    clean_unrecorded_by_era,
     clean_unrecorded_minutes,
     reconcile_team_with_players,
     resolve_game_minutes,
@@ -198,6 +199,20 @@ def test_reconcile_team_with_players_decides_which_value_is_wrong():
     assert pd.isna(out.loc[4, "stl"]) and pd.isna(out.loc[4, "blk"])
     assert pd.isna(out.loc[5, "stl"]) and out.loc[5, "blk"] == 4
     assert (out.loc[6, "stl"], out.loc[6, "blk"]) == (0, 0)
+
+
+def test_unrecorded_stats_by_era_become_null():
+    """Robos de 1965, pérdidas de 1975 o +/- de 1990 valen 0 en origen porque no se contaban: NULL. Desde la temporada
+    en que se registran, el 0 es real. Los triples de antes de 1980 se quedan en 0 (no había línea de tres)."""
+    df = pd.DataFrame({"season": [1950, 1965, 1975, 1990, 1997],
+                       "ast": [3, 4, 5, 6, 7], "trb": [0, 10, 9, 8, 7], "stl": [0, 0, 2, 0, 0], "blk": [0, 0, 1, 0, 0],
+                       "tov": [0, 0, 0, 3, 0], "plus_minus": [0, 0, 0, 0, 0], "fg3": [0, 0, 0, 1, 2]})
+    out = clean_unrecorded_by_era(df)
+    assert pd.isna(out.loc[0, "trb"]) and out.loc[1, "trb"] == 10
+    assert out["stl"].isna().tolist() == [True, True, False, False, False]
+    assert out["tov"].isna().tolist() == [True, True, True, False, False]
+    assert out["plus_minus"].isna().tolist() == [True, True, True, True, False]
+    assert out["fg3"].tolist() == [0, 0, 0, 1, 2] and out["ast"].tolist() == [3, 4, 5, 6, 7]
 
 
 def test_unrecorded_player_minutes_become_null():
