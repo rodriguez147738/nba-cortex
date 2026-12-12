@@ -1,0 +1,208 @@
+"""Capa Gold: modelo dimensional + One Big Tables (OBT) en DuckDB (data/gold/nba_cortex.duckdb).
+
+- Dimensiones: dim_season, dim_franchise, dim_team_season, dim_player.
+- Hechos: fact_game, fact_team_game, fact_player_game, fact_player_season(+_shooting, +_pbp), fact_team_season,
+  fact_playoff_series, fact_award_vote, fact_all_league, fact_all_star, fact_draft_pick, fact_salary, fact_payroll.
+- OBT listas para ML y la web: obt_player_season (una fila por jugador y temporada regular) y
+  obt_team_season (una fila por equipo y temporada con su resultado en playoffs).
+- Exportaciones JSON pequeñas para el frontend en data/gold/exports/.
+Contrato documentado en docs/contratos_gold.md.
+"""
+from __future__ import annotations
+
+import json
+import time
+
+import duckdb
+
+from src.common import paths
+
+FACTS_FROM_SILVER = {
+    "fact_game": "games",
+    "fact_team_game": "team_games",
+    "fact_player_game": "player_games",
+    "fact_player_season": "player_seasons",
+    "fact_player_season_shooting": "player_season_shooting",
+    "fact_player_season_pbp": "player_season_pbp",
+    "fact_team_season": "team_seasons",
+    "fact_playoff_series": "playoff_series",
+    "fact_award_vote": "award_votes",
+    "fact_all_league": "all_league_teams",
+    "fact_all_star": "all_star_selections",
+    "fact_draft_pick": "draft_picks",
+    "fact_salary": "player_salaries",
+    "fact_payroll": "team_payrolls",
+}
+
+DIMENSIONS = {
+    "dim_player": "SELECT * FROM silver('players')",
+    "dim_team_season": "SELECT * FROM silver('team_seasons_xref')",
+    "dim_franchise": """
+        SELECT franchise_id,
+               ARG_MAX(team_abbr, season) AS current_abbr, ARG_MAX(team_name, season) AS current_name,
+               MIN(season) AS first_season, MAX(season) AS last_season,
+               COUNT(DISTINCT team_abbr) AS n_abbreviations,
+               MAX(season) >= {last} AS active
+        FROM silver('team_seasons_xref') GROUP BY franchise_id
+    """,
+    "dim_season": """
+        WITH g AS (
+            SELECT season,
+                   COUNT(*) FILTER (WHERE season_type = 'regular') AS games_regular,
+                   COUNT(*) FILTER (WHERE season_type = 'playoffs') AS games_playoffs,
+                   COUNT(*) FILTER (WHERE season_type = 'play_in') AS games_play_in
+            FROM silver('games') GROUP BY season
+        )
+        SELECT t.season, ANY_VALUE(t.lg) AS league, BOOL_AND(t.season_complete) AS season_complete,
+               COUNT(*) AS n_teams, g.games_regular, g.games_playoffs, g.games_play_in,
+               c.champion_abbr, c.runner_up_abbr, c.finals_result,
+               t.season >= 1980 AS has_three_point_line, t.season >= 1974 AS has_possession_stats
+        FROM silver('team_seasons_xref') t
+        LEFT JOIN g USING (season)
+        LEFT JOIN silver('champions') c USING (season)
+        GROUP BY t.season, g.games_regular, g.games_playoffs, g.games_play_in, c.champion_abbr, c.runner_up_abbr, c.finals_result
+        ORDER BY t.season
+    """,
+}
+
+OBT_TEAM_SEASON = """
+WITH rs AS (SELECT * FROM fact_team_season WHERE season_type = 'regular'),
+     po AS (SELECT * FROM fact_team_season WHERE season_type = 'playoffs'),
+     wins AS (
+        SELECT season, winner_franchise_id AS franchise_id, COUNT(*) FILTER (WHERE round_name <> 'Round Robin') AS series_won
+        FROM fact_playoff_series GROUP BY ALL
+     ),
+     finals AS (SELECT season, winner_franchise_id AS champ, loser_franchise_id AS runner FROM fact_playoff_series WHERE depth_from_finals = 0)
+SELECT rs.season, rs.lg, rs.team_abbr, rs.team_name, rs.franchise_id, d.season_complete,
+       rs.g, rs.w, rs.l, rs.win_pct, rs.mov, rs.srs, rs.off_rtg, rs.def_rtg, rs.net_rtg, rs.pace,
+       rs.efg_pct, rs.tov_pct, rs.orb_pct, rs.ft_per_fga, rs.opp_efg_pct, rs.opp_tov_pct, rs.drb_pct, rs.opp_ft_per_fga,
+       rs.ts_pct, rs.fg3a_rate, rs.fta_rate, rs.avg_age, rs.attendance,
+       d.made_playoffs,
+       COALESCE(wins.series_won, 0) AS playoff_series_won,
+       f.champ IS NOT NULL OR f2.runner IS NOT NULL AS reached_finals,
+       f.champ IS NOT NULL AS champion,
+       po.g AS po_g, po.w AS po_w, po.l AS po_l, po.mov AS po_mov, po.off_rtg AS po_off_rtg,
+       po.def_rtg AS po_def_rtg, po.net_rtg AS po_net_rtg, po.pace AS po_pace,
+       pay.payroll, pay.payroll_infl_adj
+FROM rs
+JOIN dim_team_season d ON d.season = rs.season AND d.team_abbr = rs.team_abbr
+LEFT JOIN po ON po.season = rs.season AND po.franchise_id = rs.franchise_id
+LEFT JOIN wins ON wins.season = rs.season AND wins.franchise_id = rs.franchise_id
+LEFT JOIN finals f ON f.season = rs.season AND f.champ = rs.franchise_id
+LEFT JOIN finals f2 ON f2.season = rs.season AND f2.runner = rs.franchise_id
+LEFT JOIN fact_payroll pay ON pay.season = rs.season AND pay.team_abbr = rs.team_abbr
+ORDER BY rs.season, rs.team_abbr
+"""
+
+OBT_PLAYER_SEASON = """
+WITH rs AS (SELECT * FROM fact_player_season WHERE season_type = 'regular' AND is_season_total),
+     main_team AS (  -- equipo con más minutos (para traspasados)
+        SELECT season, player_id, ARG_MAX(team_abbr, mp) AS main_team_abbr
+        FROM fact_player_season WHERE season_type = 'regular' AND NOT (team_abbr = 'TOT')
+        GROUP BY ALL
+     ),
+     last_team AS (  -- último equipo de la temporada = el que juega los playoffs
+        SELECT season, player_id, team_abbr AS playoff_team_abbr
+        FROM fact_player_season WHERE season_type = 'playoffs'
+     ),
+     po AS (SELECT * FROM fact_player_season WHERE season_type = 'playoffs'),
+     -- fila de temporada completa: la 'TOT' si fue traspasado, si no la única
+     shoot AS (SELECT * FROM fact_player_season_shooting
+               QUALIFY ROW_NUMBER() OVER (PARTITION BY season, player_id ORDER BY team_abbr = 'TOT' DESC) = 1),
+     pbp AS (SELECT * FROM fact_player_season_pbp
+             QUALIFY ROW_NUMBER() OVER (PARTITION BY season, player_id ORDER BY team_abbr = 'TOT' DESC) = 1),
+     aw AS (
+        SELECT season, player_id,
+               MAX(award_share) FILTER (WHERE award = 'mvp') AS mvp_share,
+               MAX(award_share) FILTER (WHERE award = 'dpoy') AS dpoy_share,
+               BOOL_OR(winner AND award = 'mvp') AS mvp,
+               BOOL_OR(winner AND award = 'dpoy') AS dpoy,
+               BOOL_OR(winner AND award = 'roy') AS roy
+        FROM fact_award_vote GROUP BY ALL
+     ),
+     al AS (
+        SELECT season, player_id,
+               MIN(team_number) FILTER (WHERE selection_type = 'All-NBA') AS all_nba_team,
+               MIN(team_number) FILTER (WHERE selection_type = 'All-Defense') AS all_defense_team
+        FROM fact_all_league GROUP BY ALL
+     ),
+     star AS (SELECT DISTINCT season, player_id, TRUE AS all_star FROM fact_all_star),
+     sal AS (SELECT season, player_id, SUM(salary) AS salary FROM fact_salary WHERE player_id IS NOT NULL GROUP BY ALL)
+SELECT rs.season, rs.player_id, rs.player_name, rs.lg, rs.n_teams, mt.main_team_abbr,
+       COALESCE(mt.main_team_abbr, rs.team_abbr) AS team_abbr,
+       rs.age, rs.pos, rs.experience, p.height_in, p.weight_lb, p.nba_person_id,
+       rs.g, rs.gs, rs.mp, rs.mp / NULLIF(rs.g, 0) AS mp_per_g,
+       rs.mp >= 500 AS qualified_500_min,
+       rs.* EXCLUDE (season, season_type, lg, player_id, player_name, team_abbr, is_season_total, n_teams,
+                     age, pos, experience, g, gs, mp),
+       sh.avg_dist_fga, sh.percent_fga_from_x0_3_range AS fga_share_0_3ft, sh.percent_fga_from_x3_10_range AS fga_share_3_10ft,
+       sh.percent_fga_from_x10_16_range AS fga_share_10_16ft, sh.percent_fga_from_x16_3p_range AS fga_share_16ft_3p,
+       sh.percent_fga_from_x3p_range AS fga_share_3p, sh.percent_assisted_x2p_fg AS assisted_fg2_share,
+       sh.percent_assisted_x3p_fg AS assisted_fg3_share, sh.percent_corner_3s_of_3pa AS corner3_share,
+       pb.pg_pct, pb.sg_pct, pb.sf_pct, pb.pf_pct, pb.c_pct,
+       pb.on_court_plus_minus_per_100_poss, pb.net_plus_minus_per_100_poss,
+       COALESCE(aw.mvp, FALSE) AS mvp, aw.mvp_share, COALESCE(aw.dpoy, FALSE) AS dpoy, aw.dpoy_share,
+       COALESCE(aw.roy, FALSE) AS roy, al.all_nba_team, al.all_defense_team, COALESCE(star.all_star, FALSE) AS all_star,
+       sal.salary,
+       lt.playoff_team_abbr, po.g AS po_g, po.mp AS po_mp, po.pts AS po_pts, po.ts_pct AS po_ts_pct,
+       po.usg_pct AS po_usg_pct, po.bpm AS po_bpm, po.ws AS po_ws, po.vorp AS po_vorp
+FROM rs
+LEFT JOIN dim_player p USING (player_id)
+LEFT JOIN main_team mt USING (season, player_id)
+LEFT JOIN last_team lt USING (season, player_id)
+LEFT JOIN po USING (season, player_id)
+LEFT JOIN shoot sh USING (season, player_id)
+LEFT JOIN pbp pb USING (season, player_id)
+LEFT JOIN aw USING (season, player_id)
+LEFT JOIN al USING (season, player_id)
+LEFT JOIN star USING (season, player_id)
+LEFT JOIN sal USING (season, player_id)
+ORDER BY rs.season, rs.player_id
+"""
+
+EXPORTS = {
+    "champions": "SELECT season, champion_abbr, runner_up_abbr, finals_result FROM dim_season WHERE champion_abbr IS NOT NULL ORDER BY season",
+    "team_seasons": "SELECT season, team_abbr, team_name, franchise_id, w, l, srs, off_rtg, def_rtg, net_rtg, pace, made_playoffs, playoff_series_won, champion FROM obt_team_season ORDER BY season, team_abbr",
+    "franchises": "SELECT * FROM dim_franchise ORDER BY current_abbr",
+}
+
+
+def _silver_macro(con: duckdb.DuckDBPyConnection) -> None:
+    con.execute(f"CREATE OR REPLACE MACRO silver(t) AS TABLE SELECT * FROM read_parquet('{paths.SILVER_DIR.as_posix()}/' || t || '.parquet')")
+
+
+def build_gold() -> dict:
+    paths.GOLD_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = paths.GOLD_DB.with_suffix(".tmp.duckdb")
+    tmp.unlink(missing_ok=True)
+    con = duckdb.connect(str(tmp))
+    _silver_macro(con)
+    report: dict[str, int] = {}
+
+    def create(name: str, sql: str) -> None:
+        start = time.time()
+        con.execute(f"CREATE OR REPLACE TABLE {name} AS {sql}")
+        n = con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+        report[name] = n
+        print(f"  OK gold.{name:<30} {n:>10,} filas  ({time.time() - start:4.1f}s)")
+
+    for name, sql in DIMENSIONS.items():
+        create(name, sql.format(last=paths.LAST_COMPLETE_SEASON))
+    for name, table in FACTS_FROM_SILVER.items():
+        create(name, f"SELECT * FROM silver('{table}')")
+    create("obt_team_season", OBT_TEAM_SEASON)
+    create("obt_player_season", OBT_PLAYER_SEASON)
+
+    con.execute("DROP MACRO TABLE silver")
+    con.execute("CHECKPOINT")
+    con.close()
+    paths.GOLD_DB.unlink(missing_ok=True)
+    tmp.rename(paths.GOLD_DB)
+
+    paths.GOLD_EXPORTS.mkdir(parents=True, exist_ok=True)
+    ro = duckdb.connect(str(paths.GOLD_DB), read_only=True)
+    for name, sql in EXPORTS.items():
+        rows = ro.execute(sql).df().to_dict(orient="records")
+        (paths.GOLD_EXPORTS / f"{name}.json").write_text(json.dumps(rows, ensure_ascii=False, default=str), encoding="utf-8")
+    ro.close()
+    return report

@@ -1,0 +1,85 @@
+"""Orquestador de la capa Silver: construye, valida (Pandera) y escribe cada tabla en data/silver/*.parquet.
+
+El orden importa: cada tabla se registra como vista DuckDB para que las siguientes puedan usarla.
+"""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Callable
+
+import duckdb
+import pandas as pd
+
+from src.common import bronze, paths
+from src.silver import awards, games, player_seasons, players, playoffs, salaries, schemas, team_seasons, teams
+
+
+@dataclass(frozen=True)
+class SilverTable:
+    name: str
+    build: Callable[[duckdb.DuckDBPyConnection], pd.DataFrame]
+    schema: object | None
+    view: str  # nombre de la vista DuckDB para las tablas siguientes
+
+
+SILVER_TABLES: list[SilverTable] = [
+    SilverTable("team_seasons_xref", teams.build_team_seasons_xref, schemas.TEAM_SEASONS_XREF, "xref_teams"),
+    SilverTable("player_xref", players.build_player_xref, schemas.PLAYER_XREF, "xref_players"),
+    SilverTable("players", lambda c: players.build_players(c, c.execute("SELECT * FROM xref_players").df()),
+                schemas.PLAYERS, "silver_players"),
+    SilverTable("games", games.build_games, schemas.GAMES, "silver_games"),
+    SilverTable("team_games", games.build_team_games, schemas.TEAM_GAMES, "silver_team_games"),
+    SilverTable("player_games", games.build_player_games, schemas.PLAYER_GAMES, "silver_player_games"),
+    SilverTable("player_seasons", player_seasons.build_player_seasons, schemas.PLAYER_SEASONS, "silver_player_seasons"),
+    SilverTable("player_season_shooting", player_seasons.build_player_season_shooting, None, "silver_player_season_shooting"),
+    SilverTable("player_season_pbp", player_seasons.build_player_season_pbp, None, "silver_player_season_pbp"),
+    SilverTable("team_seasons", team_seasons.build_team_seasons, schemas.TEAM_SEASONS, "silver_team_seasons"),
+    SilverTable("playoff_series", playoffs.build_playoff_series, schemas.PLAYOFF_SERIES, "silver_playoff_series"),
+    SilverTable("champions", lambda c: playoffs.build_champions(c.execute("SELECT * FROM silver_playoff_series").df()),
+                schemas.CHAMPIONS, "silver_champions"),
+    SilverTable("award_votes", awards.build_award_votes, schemas.AWARD_VOTES, "silver_award_votes"),
+    SilverTable("all_league_teams", awards.build_all_league_teams, schemas.ALL_LEAGUE_TEAMS, "silver_all_league_teams"),
+    SilverTable("all_star_selections", awards.build_all_star, None, "silver_all_star_selections"),
+    SilverTable("draft_picks", awards.build_draft_picks, None, "silver_draft_picks"),
+    SilverTable("player_salaries", salaries.build_player_salaries, schemas.PLAYER_SALARIES, "silver_player_salaries"),
+    SilverTable("team_payrolls", salaries.build_team_payrolls, schemas.TEAM_PAYROLLS, "silver_team_payrolls"),
+]
+
+
+def register_existing(con: duckdb.DuckDBPyConnection, upto: str | None = None) -> None:
+    """Registra como vistas las tablas Silver ya escritas (para reconstruir solo una parte)."""
+    for t in SILVER_TABLES:
+        if t.name == upto:
+            break
+        path = paths.SILVER_DIR / f"{t.name}.parquet"
+        if path.exists():
+            con.execute(f"CREATE OR REPLACE VIEW {t.view} AS SELECT * FROM read_parquet('{path.as_posix()}')")
+
+
+def build_silver(only: list[str] | None = None) -> dict:
+    paths.SILVER_DIR.mkdir(parents=True, exist_ok=True)
+    con = bronze.connect()
+    if only:
+        register_existing(con)
+    manifest = {"generated_at_utc": datetime.now(timezone.utc).isoformat(), "tables": {}}
+    for t in SILVER_TABLES:
+        if only and t.name not in only:
+            continue
+        start = time.time()
+        df = schemas.validate(t.name, t.schema, t.build(con))
+        path = paths.SILVER_DIR / f"{t.name}.parquet"
+        df.to_parquet(path, index=False)
+        con.execute(f"CREATE OR REPLACE VIEW {t.view} AS SELECT * FROM read_parquet('{path.as_posix()}')")
+        manifest["tables"][t.name] = {"rows": len(df), "columns": len(df.columns), "seconds": round(time.time() - start, 1)}
+        print(f"  OK silver.{t.name:<24} {len(df):>10,} filas  ({time.time() - start:5.1f}s)")
+    manifest_path = paths.SILVER_DIR / "_manifest.json"
+    if only and manifest_path.exists():
+        previous = json.loads(manifest_path.read_text(encoding="utf-8"))
+        previous["tables"].update(manifest["tables"])
+        manifest = {**previous, "generated_at_utc": manifest["generated_at_utc"]}
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    con.close()
+    return manifest

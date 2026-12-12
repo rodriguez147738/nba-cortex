@@ -1,4 +1,7 @@
 """
+OBSOLETO: sustituido por src/silver/playoffs.py, que usa Eoin + Wyatt deduplicados por ID de partido y
+recupera los 5 campeones que aquí faltaban (1958, 1959, 1961, 1965, 1969). Se conserva solo como histórico.
+
 Construye dos tablas limpias y verificables de Playoffs (1947-2026) combinando:
   - nba.sqlite (1947-1993, season_type='Playoffs')
   - hoopr_parquet/team_box (1994-2026, season_type=3)

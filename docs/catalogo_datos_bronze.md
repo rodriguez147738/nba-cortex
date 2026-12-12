@@ -97,6 +97,23 @@ Inventario completo y verificado de todos los archivos descargados en el proyect
 
 ---
 
+## 5b. `bbref/` (Basketball-Reference: relleno de huecos, `src/ingestion/scrape_bbref.py`)
+
+> Con los mismos IDs de jugador que Sumitro. Caché HTML en `_html_cache/`, con 1 petición cada 4 s.
+
+| Carpeta | Años | Qué contiene | Por qué hacía falta |
+| :--- | :---: | :--- | :--- |
+| `playoffs_totals/` | **1947 – 2026** | Totales de cada jugador en playoffs (un CSV por año) | Antes solo había box scores incompletos antes de 1955 y con IDs NBA |
+| `playoffs_advanced/` | **1947 – 2026** | PER, TS%, USG%, WS, BPM y VORP de playoffs | No existía antes de 1997 (nba_api) |
+| `playoffs_per_poss/` | **1974 – 2026** | Por 100 posesiones + ORtg/DRtg individuales en playoffs | No existía |
+| `awards/` | **2026** | Votaciones de premios y quintetos All-NBA/Defense/Rookie | Sumitro llega solo hasta 2025 |
+| `salaries/` | **2023 – 2026** | Salario por jugador y equipo | El dataset de salarios acaba en 2022 |
+
+> ⚠️ Las tablas de `playoffs_historical_1947_2026/` y `playoffs_nba_api/playoffs_series_*`/`nba_champions_*` son **obsoletas**.
+> Las sustituye la capa Silver (ver `docs/arquitectura_datos.md`). A `nba_champions_1947_2026` le faltaban 5 campeones.
+
+---
+
 ## 6. `kaggle_eoinamoore_historical/` y `playoffs_historical_1947_2026/` (Espejo completo de Playoffs 1947–2026)
 
 | Archivo | Años disponibles | Filas | Qué contiene |

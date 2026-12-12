@@ -39,20 +39,21 @@ def audit_bronze() -> None:
         try:
             if ext == ".csv":
                 df_head = pd.read_csv(path, nrows=5, low_memory=False)
-                # Conteo rápido con DuckDB sin cargar todo en RAM
-                n_rows = duckdb.sql(
-                    f"SELECT COUNT(*) FROM read_csv_auto('{path.as_posix()}', ignore_errors=true)"
+                # Conteo rápido con DuckDB sin cargar todo en RAM. Sin ignore_errors: contar filas no
+                # debe descartar en silencio las que no se pueden tipar.
+                n_rows = duckdb.execute(
+                    f"SELECT COUNT(*) FROM read_csv('{path.as_posix()}', all_varchar=true)"
                 ).fetchone()[0]
                 entry["rows"] = int(n_rows)
                 entry["columns_count"] = len(df_head.columns)
                 entry["columns_sample"] = list(df_head.columns[:12])
             elif ext == ".parquet":
-                n_rows = duckdb.sql(
+                n_rows = duckdb.execute(
                     f"SELECT COUNT(*) FROM read_parquet('{path.as_posix()}')"
                 ).fetchone()[0]
                 cols = [
                     r[0]
-                    for r in duckdb.sql(
+                    for r in duckdb.execute(
                         f"DESCRIBE SELECT * FROM read_parquet('{path.as_posix()}')"
                     ).fetchall()
                 ]
