@@ -31,9 +31,15 @@ def type_sql(col: str) -> str:
     return TYPE_FROM_GID.format(gid=gid(col))
 
 
+def sql_path(path) -> str:
+    """Ruta como literal SQL. DuckDB no admite parámetros en las funciones de tabla de una vista o macro,
+    así que se escapa la comilla simple (una carpeta con apóstrofo rompería la consulta o la alteraría)."""
+    return "'" + path.as_posix().replace("'", "''") + "'"
+
+
 def _csv(path, **opts) -> str:
     extra = "".join(f", {k}={v}" for k, v in opts.items())
-    return f"read_csv('{path.as_posix()}', header=true, sample_size=-1{extra})"
+    return f"read_csv({sql_path(path)}, header=true, sample_size=-1{extra})"
 
 
 def sumitro(name: str) -> str:

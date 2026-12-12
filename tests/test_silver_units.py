@@ -1,13 +1,20 @@
 """Tests unitarios de las transformaciones Silver con datos sintéticos (no necesitan data/)."""
 from __future__ import annotations
 
+from pathlib import Path
+
+import duckdb
 import pandas as pd
 import pytest
 
-from src.silver.games import clean_box_zeros
+from src.common.bronze import sql_path
+from src.silver.games import PLAYED_SQL, clean_box_zeros, clean_impossible, resolve_game_minutes, validate_starters
+from src.silver.player_seasons import _per100_rename
 from src.silver.players import match_players
-from src.silver.playoffs import series_from_games
+from src.silver.playoffs import series_from_games, stage_from_game_id
 from src.silver.team_seasons import _possessions
+
+BOX = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
 
 
 def _game(season, day, home, away, home_win):
@@ -75,6 +82,88 @@ def test_clean_box_zeros_marks_impossible_values_as_missing():
     assert pd.isna(out.loc[1, "tov"]) and out.loc[1, "fga"] == 10
     assert pd.isna(out.loc[2, "orb"]) and pd.isna(out.loc[2, "drb"])
     assert out.loc[3, cols].notna().all()
+
+
+def test_clean_impossible_nulls_unrecorded_attempts_and_rebound_split():
+    ok = {"fg": 40, "fga": 85, "fg3": 10, "fg3a": 30, "ft": 15, "fta": 20, "orb": 10, "drb": 30, "trb": 40,
+          "ast": 20, "stl": 5, "blk": 4, "tov": 12, "pf": 20}
+    df = pd.DataFrame([
+        ok,
+        {**ok, "fg3": 21, "fg3a": 0},          # UTA 1984: 21 triples de 0 intentos
+        {**ok, "orb": 0, "drb": 0},            # rebotes antes de 1974: 0 + 0 con total conocido
+        {**ok, "fg3": 41, "fg3a": 50},         # más triples que canastas
+    ])
+    out = clean_impossible(df)
+    assert out.loc[0, BOX].notna().all()
+    assert out.loc[1, "fg3"] == 21 and pd.isna(out.loc[1, "fg3a"])
+    assert out.loc[2, "trb"] == 40 and pd.isna(out.loc[2, "orb"]) and pd.isna(out.loc[2, "drb"])
+    assert pd.isna(out.loc[3, "fg3"]) and pd.isna(out.loc[3, "fg3a"]) and out.loc[3, "fg"] == 40
+
+
+def test_game_minutes_regulation_overtime_and_fallback():
+    df = pd.DataFrame({
+        "game_id": ["A", "A", "B", "B", "C", "C", "D", "D"],
+        "team_minutes": [240, 240, 247, 240, 300, None, 265, 265],   # B: 49,4 min (error); C: 60 (error)
+        "player_minutes": [None, None, None, None, 240.2, 239.9, None, None],
+    })
+    out = resolve_game_minutes(df).tolist()
+    assert out[:2] == [48, 48]          # normal
+    assert out[2:4] == [48, 48]         # el valor imposible se descarta y manda el otro equipo
+    assert out[4:6] == [48, 48]         # respaldo: minutos sumados de los jugadores
+    assert out[6:8] == [53, 53]         # una prórroga
+
+
+def test_starters_only_kept_when_exactly_five():
+    df = pd.DataFrame({
+        "game_id": ["G"] * 13,
+        "franchise_id": [1] * 6 + [2] * 7,
+        "starter": [True] * 5 + [False] + [True] * 7,               # equipo 2: 7 "titulares"
+    })
+    out = validate_starters(df)
+    assert out[:6].tolist() == [True] * 5 + [False]
+    assert out[6:].isna().all()
+
+
+def test_played_filter_keeps_zero_minute_steals():
+    con = duckdb.connect()
+    stats = ["minutes", "pts", "fga", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
+    rows = pd.DataFrame([
+        {**dict.fromkeys(stats, 0), "name": "dnp"},
+        {**dict.fromkeys(stats, 0), "stl": 1, "name": "robo"},
+        {**dict.fromkeys(stats, 0), "blk": 1, "name": "tapón"},
+        {**dict.fromkeys(stats, 0), "minutes": 0.4, "name": "segundos"},
+    ])
+    con.register("p", rows)
+    kept = {r[0] for r in con.execute(f"SELECT name FROM p WHERE {PLAYED_SQL}").fetchall()}
+    assert kept == {"robo", "tapón", "segundos"}
+
+
+def test_per100_rename_keeps_ratings_separate():
+    assert _per100_rename("x3p_per_100_poss") == "fg3_per100"
+    assert _per100_rename("fg3_per_poss") == "fg3_per100"
+
+
+def test_round_robin_games_form_their_own_series():
+    """1954: SYR y BOS se cruzan en la liguilla y en la final de conferencia; no deben fusionarse."""
+    games = pd.DataFrame([
+        {**_game(1954, 1, 1, 2, True), "stage": "round_robin"},
+        {**_game(1954, 2, 2, 1, False), "stage": "round_robin"},
+        {**_game(1954, 3, 3, 4, True), "stage": "round_robin"},
+        {**_game(1954, 10, 1, 2, True), "stage": "knockout"},
+        {**_game(1954, 11, 2, 1, False), "stage": "knockout"},
+        {**_game(1954, 20, 1, 3, True), "stage": "knockout"},
+    ])
+    s = series_from_games(games)
+    assert (s["stage"] == "round_robin").sum() == 2
+    knockout = s[s["stage"] == "knockout"].set_index("round_name")
+    assert knockout.loc["Conference Finals", "series_result"] == "2-0"
+    assert knockout.loc["Finals", "round_num"] == 3 and (s["depth_from_finals"] == 0).sum() == 1
+    assert stage_from_game_id("0045300911") == "round_robin" and stage_from_game_id("0045300321") == "knockout"
+
+
+def test_sql_path_escapes_quotes():
+    assert sql_path(Path("C:/O'Neal/data.csv")) == "'C:/O''Neal/data.csv'"
+    assert duckdb.connect().execute(f"SELECT {sql_path(Path('C:/O' + chr(39) + 'Neal'))}").fetchone()[0] == "C:/O'Neal"
 
 
 def test_possessions_formula_symmetric():

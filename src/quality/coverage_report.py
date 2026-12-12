@@ -77,7 +77,8 @@ def build_report() -> str:
         "SELECT table_name, estimated_size FROM duckdb_tables() ORDER BY table_name"
     ).df()
     champ = con.execute(
-        "SELECT COUNT(*) FILTER (WHERE champion_abbr IS NOT NULL), COUNT(*) FROM dim_season WHERE season_complete"
+        "SELECT COUNT(*) FILTER (WHERE champion_abbr IS NOT NULL), COUNT(*), COUNT(*) FILTER (WHERE champion_verified), "
+        "LIST(season ORDER BY season) FILTER (WHERE champion_verified IS NULL) FROM dim_season WHERE season_complete"
     ).fetchone()
     con.close()
 
@@ -92,7 +93,9 @@ def build_report() -> str:
         "",
         f"- Temporadas completas: **{complete['season'].min()}–{complete['season'].max()}** ({len(complete)}), "
         f"más la temporada en curso {df[~df['season_complete']]['season'].tolist()} marcada como incompleta.",
-        f"- Campeones: **{champ[0]}/{champ[1]}** temporadas completas, verificados contra `data/reference/nba_champions_reference.csv`.",
+        f"- Campeones: **{champ[0]}/{champ[1]}** temporadas completas con campeón; {champ[2]} verificados contra "
+        f"`data/reference/nba_champions_reference.csv`"
+        + (f" (sin referencia todavía: {', '.join(map(str, champ[3]))})" if champ[3] else "") + ".",
         f"- Partidos de temporada regular: {_fmt(int(complete['rs_games'].sum()))} de {_fmt(int(complete['expected_rs_games'].sum()))} esperados "
         f"según los balances oficiales. Temporadas con diferencia: {len(rs_gap)}"
         + (f" ({', '.join(f'{int(r.season)}: {int(r.rs_games_diff):+d}' for r in rs_gap.itertuples())})" if len(rs_gap) else "") + ".",
@@ -106,7 +109,10 @@ def build_report() -> str:
         "- Pérdidas y rebotes ofensivos/defensivos: la NBA empezó a registrarlos en 1973-74 (temporada 1974). Los triples, desde 1980.",
         "- Métricas por 100 posesiones y BPM/VORP: desde 1974. Distribución de tiro y on/off: desde 1997.",
         "- Salarios: desde 1991. Votaciones MVP desde 1956; DPOY/6º hombre desde 1983; MIP desde 1986; Clutch desde 2023.",
-        "- Playoffs de 1954: formato de liguilla (round robin) que no encaja en series eliminatorias; la Final sí es correcta.",
+        "- Playoffs de 1954: la primera fase fue una liguilla (round robin); se guarda como series `stage = round_robin`, "
+        "aparte de las eliminatorias.",
+        "- Titulares partido a partido (`fact_player_game.starter`): solo fiables desde 2020 (salvo 2022); antes, nulos. "
+        "Las titularidades por temporada (`gs`) sí están completas.",
         "- Diferencias de ±2 partidos en 1948, 1950, 1956 y 1957: desempates de división que llevan ID de temporada regular "
         "pero no cuentan en los balances oficiales. En 1954 falta 1 partido de temporada regular en todas las fuentes.",
         "",

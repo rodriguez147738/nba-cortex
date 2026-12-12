@@ -56,7 +56,7 @@ def register_existing(con: duckdb.DuckDBPyConnection, upto: str | None = None) -
             break
         path = paths.SILVER_DIR / f"{t.name}.parquet"
         if path.exists():
-            con.execute(f"CREATE OR REPLACE VIEW {t.view} AS SELECT * FROM read_parquet('{path.as_posix()}')")
+            con.execute(f"CREATE OR REPLACE VIEW {t.view} AS SELECT * FROM read_parquet({bronze.sql_path(path)})")
 
 
 def build_silver(only: list[str] | None = None) -> dict:
@@ -72,7 +72,7 @@ def build_silver(only: list[str] | None = None) -> dict:
         df = schemas.validate(t.name, t.schema, t.build(con))
         path = paths.SILVER_DIR / f"{t.name}.parquet"
         df.to_parquet(path, index=False)
-        con.execute(f"CREATE OR REPLACE VIEW {t.view} AS SELECT * FROM read_parquet('{path.as_posix()}')")
+        con.execute(f"CREATE OR REPLACE VIEW {t.view} AS SELECT * FROM read_parquet({bronze.sql_path(path)})")
         manifest["tables"][t.name] = {"rows": len(df), "columns": len(df.columns), "seconds": round(time.time() - start, 1)}
         print(f"  OK silver.{t.name:<24} {len(df):>10,} filas  ({time.time() - start:5.1f}s)")
     manifest_path = paths.SILVER_DIR / "_manifest.json"

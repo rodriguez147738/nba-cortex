@@ -37,11 +37,30 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
 - **Nulos**: Sumitro usa `NA`. Nunca se usa `ignore_errors` en DuckDB, porque los scripts antiguos lo usaban y descartaban filas sin avisar.
 - **Ceros que significan "no registrado"** en los box scores antiguos: un equipo con 0 tiros intentados (box ausente),
   0 pérdidas, o 0 rebotes ofensivos y defensivos a la vez se marca como nulo.
+- **Valores imposibles = no registrados** (equipos y jugadores): si hay más aciertos que intentos, el intento pasa a
+  nulo (p. ej. 21 triples de 0 intentados, UTA 1984); si los rebotes ofensivos + defensivos no suman el total, el desglose
+  pasa a nulo; si hay más triples que canastas, el desglose de triples pasa a nulo. Los agregados de playoffs solo suman
+  una columna si está completa en todos los partidos.
 - **Errores de origen corregidos**:
-  - 2 marcadores empatados en Eoin (`0020400090` y `0021000028`): se corrigen con Wyatt, y lo confirma la suma de puntos de los jugadores.
+  - **Marcadores**: se usa Wyatt en lugar de Eoin cuando Eoin da un empate o cuando Wyatt y la suma de puntos de los
+    jugadores coinciden entre sí y no con Eoin (corroboración independiente). Son 53 partidos. Con esto, las victorias
+    reconstruidas desde los partidos cuadran equipo a equipo con los balances oficiales desde 1958.
+  - **Victoria, localía y rival** de equipos y jugadores se derivan del partido consolidado, nunca de la fila de origen.
+  - **Equipo del jugador**: en 1.997 partidos (sobre todo 2001 y 2022) Eoin no trae el equipo del jugador; se deduce
+    de su localía.
+  - **Titulares**: la marca solo se conserva si el equipo tiene exactamente 5 titulares en el partido; si no, es nula.
+    Solo es fiable desde 2020 (salvo 2022). Para analizar titularidades por temporada, usar `gs` de `fact_player_season`.
+  - **Duración del partido**: tiene que ser 48 + 5·prórrogas e igual para los dos equipos. Si el dato de equipo no
+    encaja, se usa la suma de minutos de los jugadores y, si tampoco, queda nula.
+  - **Participación**: un jugador con 0 minutos (redondeados) pero con un robo, un tapón o una pérdida sí jugó.
   - Filas fantasma con `teamId = 0`.
-  - Minutos de partido imposibles (< 48).
   - 1 votación de premio sin ID de jugador (Bobby Jones, 6º hombre 1983).
+  - Salarios 2021-22 duplicados en el dataset de Kaggle (en jugadores y nóminas).
+  - Nombres con codificación rota en la descarga de BBRef (`Ã`, `Ä`): se regeneraron desde la caché en UTF-8.
+- **Clasificación para playoffs** (`made_playoffs`, `played_play_in`): se deriva de los partidos jugados. El indicador
+  de Sumitro no es fiable (2026 sin actualizar y equipos de play-in marcados como clasificados en 2025).
+- **Playoffs de 1954**: la liguilla (dígito de ronda 9 en el ID) se agrupa aparte de las eliminatorias, porque las mismas
+  parejas se cruzaron en las dos fases.
 - **Jugadores traspasados**: Sumitro usa `TOT` o `2TM`/`3TM`… Se unifica en `TOT` con `is_season_total = true`.
 - **Porcentajes** a escala 0–1: las métricas avanzadas de BBRef (USG%, TRB%…) vienen en 0–100.
 - **Solo NBA/BAA**: se excluyen 1.638 filas de jugadores de la ABA y los premios de la ABA.

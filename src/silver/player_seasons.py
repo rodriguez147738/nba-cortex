@@ -77,8 +77,9 @@ def build_regular(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     key = ["season", "lg", "player_id", "team"]
     adv = adv.drop(columns=["player", "age", "pos", "g", "gs", "mp"])
     p100 = p100[key + [c for c in p100.columns if c.endswith("_per_100_poss") or c in ("o_rtg", "d_rtg")]]
-    p100 = p100.rename(columns={c: _per100_rename(c) for c in p100.columns if c not in key})
-    p100 = p100.rename(columns={"o_rtg_per100": "off_rtg", "d_rtg_per100": "def_rtg"})
+    # los ratings no son "por 100" en el nombre de origen: se renombran aparte (antes se perdían como o_rtg_per100)
+    p100 = p100.rename(columns={c: _per100_rename(c) for c in p100.columns if c.endswith("_per_100_poss")})
+    p100 = p100.rename(columns={"o_rtg": "off_rtg", "d_rtg": "def_rtg"})
     df = tot.merge(adv, on=key, how="left").merge(p100, on=key, how="left").merge(info, on=key, how="left")
     df = df.rename(columns={**SUMITRO_RENAME, "player": "player_name"})
     # Traspasados: Sumitro usa 'TOT' (antiguo) o '2TM'/'3TM'... (nuevo) para la fila total de la temporada
@@ -104,6 +105,7 @@ def build_playoffs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     pp = pp.rename(columns={c: _per100_rename(c) for c in pp.columns if c.endswith("_per_poss")})
     df = tot.merge(adv, on=key, how="left").merge(pp, on=key, how="left")
     df = df.rename(columns=BBREF_RENAME)
+    df["player_name"] = df["player_name"].str.replace("*", "", regex=False)  # BBRef marca con * al Hall of Fame
     lg = df["season"].map(lambda s: "BAA" if s <= 1949 else "NBA")
     df["lg"] = lg
     df["is_season_total"] = True  # en playoffs no hay traspasos: una fila por jugador

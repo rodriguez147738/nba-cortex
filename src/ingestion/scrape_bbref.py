@@ -55,7 +55,8 @@ def fetch(path: str) -> str | None:
         resp.raise_for_status()
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_bytes(gzip.compress(resp.content))
-        return resp.text
+        # BBRef sirve UTF-8 pero no siempre lo declara en la cabecera: resp.text lo leería como Latin-1 (mojibake)
+        return resp.content.decode("utf-8")
     raise RuntimeError(f"No se pudo descargar {path}")
 
 
@@ -95,14 +96,14 @@ def league_prefix(season: int) -> str:
     return "BAA" if season <= 1949 else "NBA"
 
 
-def scrape_playoffs(first: int, last: int) -> None:
+def scrape_playoffs(first: int, last: int, force: bool = False) -> None:
     kinds = [("totals", "totals_stats", 1947), ("advanced", "advanced_stats", 1947), ("per_poss", "per_poss_stats", 1974)]
     for kind, table_id, min_season in kinds:
         out = OUT_DIR / f"playoffs_{kind}"
         out.mkdir(parents=True, exist_ok=True)
         for season in range(max(first, min_season), last + 1):
             target = out / f"{season}.csv"
-            if target.exists():
+            if target.exists() and not force:
                 continue
             html = fetch(f"/playoffs/{league_prefix(season)}_{season}_{kind}.html")
             if html is None:
@@ -152,13 +153,13 @@ def scrape_awards(seasons: list[int]) -> None:
         print(f"  OK awards {season}: {sum(len(x) for x in shares)} votos, {sum(len(x) for x in teams)} quintetos")
 
 
-def scrape_salaries(seasons: list[int]) -> None:
+def scrape_salaries(seasons: list[int], force: bool = False) -> None:
     abbrev = pd.read_csv(PROJECT_ROOT / "data" / "bronze" / "kaggle_sumitro_stats" / "Team Abbrev.csv")
     out = OUT_DIR / "salaries"
     out.mkdir(parents=True, exist_ok=True)
     for season in seasons:
         target = out / f"{season}.csv"
-        if target.exists():
+        if target.exists() and not force:
             continue
         teams = sorted(abbrev.loc[(abbrev["season"] == season) & (abbrev["lg"] == "NBA"), "abbreviation"].unique())
         frames = []
@@ -185,13 +186,15 @@ def main() -> None:
     parser.add_argument("--only", choices=["playoffs", "awards", "salaries"])
     parser.add_argument("--from", dest="first", type=int, default=1947)
     parser.add_argument("--to", dest="last", type=int, default=2026)
+    parser.add_argument("--force", action="store_true",
+                        help="Regenera los CSV aunque existan (desde la caché HTML: sin peticiones nuevas)")
     args = parser.parse_args()
     if args.only in (None, "awards"):
         scrape_awards([2026])
     if args.only in (None, "salaries"):
-        scrape_salaries([2023, 2024, 2025, 2026])
+        scrape_salaries([2023, 2024, 2025, 2026], force=args.force)
     if args.only in (None, "playoffs"):
-        scrape_playoffs(args.first, args.last)
+        scrape_playoffs(args.first, args.last, force=args.force)
 
 
 if __name__ == "__main__":

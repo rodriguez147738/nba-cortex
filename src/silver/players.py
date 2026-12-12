@@ -91,6 +91,19 @@ def build_players(con: duckdb.DuckDBPyConnection, xref: pd.DataFrame) -> pd.Data
         FROM {bronze.eoin('Players')}
         """
     ).df()
+    # Jugadores que solo disputaron playoffs (p. ej. Luca Vildoza, 2022) no tienen ficha en Sumitro:
+    # se añaden con lo que se sabe de ellos (nombre y temporadas) para que ninguna estadística quede huérfana.
+    po_only = con.execute(
+        f"""
+        SELECT player_id, ANY_VALUE(REPLACE(player, '*', '')) AS player_name,
+               MIN(season) AS from_season, MAX(season) AS to_season
+        FROM {bronze.bbref('playoffs_totals')}
+        WHERE player_id IS NOT NULL
+          AND player_id NOT IN (SELECT player_id FROM {bronze.sumitro('Player Career Info')})
+        GROUP BY player_id
+        """
+    ).df()
+    df = pd.concat([df, po_only.assign(hall_of_fame=False)], ignore_index=True)
     df = df.merge(xref[["player_id", "nba_person_id"]], on="player_id", how="left")
     df = df.merge(nba_bio, on="nba_person_id", how="left")
     df["nba_person_id"] = df["nba_person_id"].astype("Int64")

@@ -1,6 +1,8 @@
 """Tests de datos sobre Gold (marcador `data`): invariantes de cobertura, unicidad y consistencia."""
 from __future__ import annotations
 
+import json
+
 import pandas as pd
 import pytest
 
@@ -73,6 +75,117 @@ def test_champions_complete_and_verified(gold):
     ref = pd.read_csv(paths.REFERENCE_DIR / "nba_champions_reference.csv")
     merged = ref.merge(df, on="season")
     assert (merged["champion"] == merged["champion_abbr"]).all()
+    # una temporada sin referencia no puede contarse como verificada
+    unverified = {r[0] for r in q(gold, "SELECT season FROM dim_season WHERE season_complete AND champion_verified IS NULL")}
+    assert unverified == set(SEASONS) - set(ref["season"])
+
+
+def test_regular_season_records_match_games(gold):
+    """Victorias reconstruidas desde los partidos = balance oficial (BBRef), equipo a equipo, desde 1958.
+    Detecta marcadores erróneos que cambian el ganador (p. ej. CLE-HOU 1975, 0027403014)."""
+    bad = gold.execute("""
+        WITH g AS (SELECT season, franchise_id, COUNT(*) FILTER (WHERE win) AS w, COUNT(*) FILTER (WHERE NOT win) AS l
+                   FROM fact_team_game WHERE season_type = 'regular' GROUP BY ALL)
+        SELECT t.season, t.team_abbr, t.w, g.w AS w_games, t.l, g.l AS l_games
+        FROM fact_team_season t JOIN g USING (season, franchise_id)
+        WHERE t.season_type = 'regular' AND t.season BETWEEN 1958 AND 2026 AND (t.w <> g.w OR t.l <> g.l)
+    """).df()
+    assert bad.empty, f"balances que no cuadran con los partidos:\n{bad}"
+
+
+def test_made_playoffs_matches_playoff_games(gold):
+    bad = gold.execute("""
+        SELECT season, team_abbr, made_playoffs, po_g, champion FROM obt_team_season
+        WHERE season_complete AND (made_playoffs <> (po_g IS NOT NULL) OR (champion AND NOT made_playoffs))
+    """).df()
+    assert bad.empty, f"made_playoffs incoherente:\n{bad}"
+    n = q(gold, "SELECT COUNT(*) FROM obt_team_season WHERE season = 2026 AND made_playoffs")[0][0]
+    assert n == 16
+
+
+def test_player_games_consistent_with_game(gold):
+    """Todo jugador-partido tiene equipo, y su localía y victoria son las del partido consolidado."""
+    bad = q(gold, """
+        SELECT COUNT(*) FROM fact_player_game p JOIN fact_team_game t USING (game_id, franchise_id)
+        WHERE p.is_home <> t.is_home OR p.win <> t.win OR p.opp_franchise_id <> t.opp_franchise_id
+    """)[0][0]
+    orphans = q(gold, """
+        SELECT COUNT(*) FROM fact_player_game p
+        WHERE p.franchise_id IS NULL
+           OR NOT EXISTS (SELECT 1 FROM fact_team_game t WHERE t.game_id = p.game_id AND t.franchise_id = p.franchise_id)
+    """)[0][0]
+    assert bad == 0 and orphans == 0, f"{bad} contradicciones, {orphans} sin equipo"
+
+
+def test_starters_are_five_per_team_or_unknown(gold):
+    bad = q(gold, """
+        SELECT COUNT(*) FROM (SELECT game_id, franchise_id, COUNT(*) FILTER (WHERE starter) AS s, COUNT(starter) AS known
+                              FROM fact_player_game GROUP BY ALL)
+        WHERE known > 0 AND s <> 5
+    """)[0][0]
+    assert bad == 0
+
+
+def test_box_scores_have_no_impossible_values(gold):
+    for table in ("fact_player_game", "fact_team_game", "fact_team_season"):
+        n = q(gold, f"""SELECT COUNT(*) FROM {table}
+                        WHERE fg > fga OR fg3 > fg3a OR ft > fta OR fg3 > fg OR orb + drb <> trb""")[0][0]
+        assert n == 0, f"{table}: {n} filas imposibles"
+
+
+def test_game_minutes_are_regulation_plus_overtimes(gold):
+    bad = q(gold, """
+        SELECT COUNT(*) FROM (SELECT game_id FROM fact_team_game GROUP BY 1
+                              HAVING COUNT(DISTINCT game_minutes) > 1 OR MAX((game_minutes - 48) % 5) > 0
+                                  OR COUNT(game_minutes) = 1)
+    """)[0][0]
+    assert bad == 0
+
+
+def test_player_ratings_and_main_team_present(gold):
+    """off_rtg/def_rtg existen desde 1974 (se perdían al renombrar) y ningún traspasado se queda con equipo 'TOT'."""
+    n = q(gold, "SELECT COUNT(off_rtg), COUNT(def_rtg) FROM obt_player_season WHERE season >= 1978 AND mp >= 500")[0]
+    total = q(gold, "SELECT COUNT(*) FROM obt_player_season WHERE season >= 1978 AND mp >= 500")[0][0]
+    assert n[0] / total > 0.99 and n[1] / total > 0.99
+    assert q(gold, "SELECT COUNT(*) FROM obt_player_season WHERE team_abbr = 'TOT' OR main_team_abbr IS NULL")[0][0] == 0
+
+
+def test_every_player_has_a_dim_row(gold):
+    assert q(gold, "SELECT COUNT(DISTINCT player_id) FROM fact_player_season WHERE player_id NOT IN (SELECT player_id FROM dim_player)")[0][0] == 0
+
+
+def test_salaries_not_duplicated(gold):
+    """La fuente antigua duplica 2021-22: Curry 2022 cobró 45.780.966, no el doble."""
+    dup = q(gold, """SELECT COUNT(*) FROM (SELECT season, player_name, salary FROM fact_salary
+                     WHERE source = 'kaggle_loganlauton' GROUP BY ALL HAVING COUNT(*) > 1)""")[0][0]
+    assert dup == 0
+    assert q(gold, "SELECT salary FROM obt_player_season WHERE season = 2022 AND player_id = 'curryst01'")[0][0] == 45_780_966
+
+
+def test_no_mojibake_in_names(gold):
+    for table in ("fact_player_season", "fact_salary", "dim_player"):
+        n = q(gold, f"SELECT COUNT(*) FROM {table} WHERE player_name LIKE '%Ã%' OR player_name LIKE '%Ä%' OR player_name LIKE '%*%'")[0][0]
+        assert n == 0, f"{table}: {n} nombres mal codificados"
+
+
+def test_exports_are_strict_json():
+    def reject(token):
+        raise ValueError(f"valor no JSON: {token}")
+
+    files = sorted(paths.GOLD_EXPORTS.glob("*.json"))
+    assert files
+    for f in files:
+        json.loads(f.read_text(encoding="utf-8"), parse_constant=reject)
+
+
+def test_1954_round_robin_is_separate_from_knockout(gold):
+    df = gold.execute("SELECT stage, round_name, winner_abbr, loser_abbr, series_result FROM fact_playoff_series WHERE season = 1954").df()
+    knockout = df[df["stage"] == "knockout"]
+    assert set(knockout["round_name"]) == {"Conference Finals", "Finals"}
+    assert len(knockout) == 3
+    assert (df.loc[df["stage"] == "round_robin", "round_name"] == "Round Robin").all()
+    won = q(gold, "SELECT playoff_series_won FROM obt_team_season WHERE season = 1954 AND team_abbr = 'MNL'")[0][0]
+    assert won == 2
 
 
 def test_playoff_team_wins_equal_series_games(gold):
@@ -84,7 +197,7 @@ def test_playoff_team_wins_equal_series_games(gold):
         )
         SELECT COUNT(*) FROM (SELECT season, f, SUM(w) AS w FROM s GROUP BY ALL) s
         JOIN fact_team_season t ON t.season = s.season AND t.franchise_id = s.f AND t.season_type = 'playoffs'
-        WHERE s.w <> t.w AND s.season <> 1954
+        WHERE s.w <> t.w
     """)[0][0]
     assert bad == 0
 

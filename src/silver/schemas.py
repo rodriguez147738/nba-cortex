@@ -12,6 +12,17 @@ PCT = lambda hi=1.0: Column(float, Check.in_range(0, hi), nullable=True)  # noqa
 NONNEG_INT = Column("Int64", Check.ge(0), nullable=True)
 NONNEG_FLOAT = Column(float, Check.ge(0), nullable=True)
 
+
+def _box_consistent(d) -> bool:
+    """Aciertos ≤ intentos, triples ≤ tiros de campo y orb + drb = trb (cuando ambos lados se conocen)."""
+    ok = True
+    for made, att in (("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta"), ("fg3", "fg")):
+        ok &= not (d[made] > d[att]).fillna(False).any()
+    return ok and not (d["orb"] + d["drb"] != d["trb"]).fillna(False).any()
+
+
+BOX_CONSISTENT = Check(_box_consistent, error="box score imposible (aciertos > intentos o rebotes que no suman)")
+
 TEAM_SEASONS_XREF = DataFrameSchema(
     {
         "season": SEASON,
@@ -19,7 +30,6 @@ TEAM_SEASONS_XREF = DataFrameSchema(
         "team_abbr": Column(str, Check.str_length(3, 3)),
         "team_name": Column(str),
         "franchise_id": Column("Int64", nullable=False),
-        "made_playoffs": Column(bool),
         "season_complete": Column(bool),
     },
     unique=["season", "team_abbr"],
@@ -74,10 +84,16 @@ TEAM_GAMES = DataFrameSchema(
         "team_abbr": Column(str, nullable=False),
         "opp_team_abbr": Column(str, nullable=False),
         "pts": Column(int, Check.in_range(0, 200)),
-        "game_minutes": Column(float, Check.in_range(48, 80), nullable=True),
+        # 48 minutos + 5 por prórroga
+        "game_minutes": Column(float, [Check.in_range(48, 80), Check(lambda s: ((s - 48) % 5).eq(0))], nullable=True),
     },
     unique=["game_id", "franchise_id"],
-    checks=Check(lambda d: d.groupby("game_id").size().eq(2).all(), error="cada partido debe tener 2 equipos"),
+    checks=[
+        Check(lambda d: d.groupby("game_id").size().eq(2).all(), error="cada partido debe tener 2 equipos"),
+        Check(lambda d: d.groupby("game_id")["game_minutes"].nunique().le(1).all(),
+              error="los dos equipos de un partido con duración distinta"),
+        BOX_CONSISTENT,
+    ],
 )
 
 PLAYER_GAMES = DataFrameSchema(
@@ -86,11 +102,20 @@ PLAYER_GAMES = DataFrameSchema(
         "season": SEASON,
         "season_type": SEASON_TYPE,
         "nba_person_id": Column("int64"),
+        "franchise_id": Column("Int64", nullable=False, coerce=True),
         "team_abbr": Column(str, nullable=True),
+        "is_home": Column("boolean", nullable=False, coerce=True),
+        "win": Column("boolean", nullable=False, coerce=True),
+        "starter": Column("boolean", nullable=True, coerce=True),
         "minutes": Column(float, Check.in_range(0, 70), nullable=True),
         "pts": Column("Int64", Check.in_range(0, 110), nullable=True, coerce=True),
     },
     unique=["game_id", "nba_person_id"],
+    checks=[
+        BOX_CONSISTENT,
+        Check(lambda d: d[d["starter"].fillna(False).astype(bool)].groupby(["game_id", "franchise_id"]).size().eq(5).all(),
+              error="un equipo con un número de titulares distinto de 5"),
+    ],
 )
 
 PLAYER_SEASONS = DataFrameSchema(
@@ -138,6 +163,7 @@ PLAYOFF_SERIES = DataFrameSchema(
     {
         "series_id": Column(str, unique=True),
         "season": SEASON,
+        "stage": Column(str, Check.isin(["knockout", "round_robin"])),
         "round_num": Column(int, Check.ge(1)),
         "winner_abbr": Column(str, nullable=False),
         "loser_abbr": Column(str, nullable=False),

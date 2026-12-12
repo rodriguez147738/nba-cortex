@@ -5,9 +5,9 @@ Generado el 2026-12-12 con `python -m src.quality.coverage_report`. No editar a 
 ## Resumen
 
 - Temporadas completas: **1947–2026** (80), más la temporada en curso [2027] marcada como incompleta.
-- Campeones: **80/80** temporadas completas, verificados contra `data/reference/nba_champions_reference.csv`.
+- Campeones: **80/80** temporadas completas con campeón; 79 verificados contra `data/reference/nba_champions_reference.csv` (sin referencia todavía: 2026).
 - Partidos de temporada regular: 68.529 de 68.522 esperados según los balances oficiales. Temporadas con diferencia: 5 (1948: +2, 1950: +2, 1954: -1, 1956: +2, 1957: +2).
-- Partidos de playoffs: 4.606 en 912 series.
+- Partidos de playoffs: 4.606 en 914 series.
 - Estadísticas de jugador por temporada: regular 25.753 y playoffs 11.734 filas.
 
 ## Límites conocidos (no son huecos: los datos no existen en ninguna fuente)
@@ -16,7 +16,8 @@ Generado el 2026-12-12 con `python -m src.quality.coverage_report`. No editar a 
 - Pérdidas y rebotes ofensivos/defensivos: la NBA empezó a registrarlos en 1973-74 (temporada 1974). Los triples, desde 1980.
 - Métricas por 100 posesiones y BPM/VORP: desde 1974. Distribución de tiro y on/off: desde 1997.
 - Salarios: desde 1991. Votaciones MVP desde 1956; DPOY/6º hombre desde 1983; MIP desde 1986; Clutch desde 2023.
-- Playoffs de 1954: formato de liguilla (round robin) que no encaja en series eliminatorias; la Final sí es correcta.
+- Playoffs de 1954: la primera fase fue una liguilla (round robin); se guarda como series `stage = round_robin`, aparte de las eliminatorias.
+- Titulares partido a partido (`fact_player_game.starter`): solo fiables desde 2020 (salvo 2022); antes, nulos. Las titularidades por temporada (`gs`) sí están completas.
 - Diferencias de ±2 partidos en 1948, 1950, 1956 y 1957: desempates de división que llevan ID de temporada regular pero no cuentan en los balances oficiales. En 1954 falta 1 partido de temporada regular en todas las fuentes.
 
 ## Tablas Gold
@@ -24,7 +25,7 @@ Generado el 2026-12-12 con `python -m src.quality.coverage_report`. No editar a 
 | Tabla | Filas aprox. |
 |---|---:|
 | `dim_franchise` | 45 |
-| `dim_player` | 5.163 |
+| `dim_player` | 5.164 |
 | `dim_season` | 81 |
 | `dim_team_season` | 1.754 |
 | `fact_all_league` | 2.099 |
@@ -33,12 +34,12 @@ Generado el 2026-12-12 con `python -m src.quality.coverage_report`. No editar a 
 | `fact_draft_pick` | 8.443 |
 | `fact_game` | 73.527 |
 | `fact_payroll` | 1.056 |
-| `fact_player_game` | 1.448.504 |
+| `fact_player_game` | 1.448.734 |
 | `fact_player_season` | 43.925 |
 | `fact_player_season_pbp` | 18.744 |
 | `fact_player_season_shooting` | 18.744 |
-| `fact_playoff_series` | 912 |
-| `fact_salary` | 18.170 |
+| `fact_playoff_series` | 914 |
+| `fact_salary` | 17.517 |
 | `fact_team_game` | 147.054 |
 | `fact_team_season` | 2.743 |
 | `obt_player_season` | 26.237 |
@@ -57,8 +58,8 @@ RS = temporada regular · PO = playoffs · *box* = partidos con box score de jug
 | 1951 | 11 | 354 | 354 | 0 | 198 | 135 | 26 | 23 | 8 | 7 | 81 | 81 | 0 | ROC | 1 | 10 | — |
 | 1952 | 10 | 330 | 330 | 0 | 204 | 116 | 25 | 23 | 8 | 7 | 76 | 76 | 0 | MNL | 1 | 11 | — |
 | 1953 | 10 | 351 | 351 | 0 | 216 | 124 | 23 | 19 | 8 | 7 | 79 | 79 | 0 | MNL | 1 | 10 | — |
-| 1954 | 9 | 323 | 324 | -1 | 252 | 110 | 23 | 23 | 6 | 7 | 58 | 58 | 0 | MNL | 1 | 10 | — |
-| 1955 | 9 | 288 | 288 | 0 | 288 | 105 | 21 | 21 | 6 | 5 | 60 | 60 | 0 | SYR | 1 | 10 | — |
+| 1954 | 9 | 323 | 324 | -1 | 252 | 110 | 23 | 23 | 6 | 9 | 58 | 58 | 0 | MNL | 1 | 10 | — |
+| 1955 | 8 | 288 | 288 | 0 | 288 | 105 | 21 | 21 | 6 | 5 | 60 | 60 | 0 | SYR | 1 | 10 | — |
 | 1956 | 8 | 290 | 288 | 2 | 290 | 92 | 21 | 21 | 6 | 5 | 60 | 60 | 0 | PHW | 2 | 10 | — |
 | 1957 | 8 | 290 | 288 | 2 | 290 | 99 | 17 | 17 | 6 | 5 | 59 | 59 | 0 | BOS | 2 | 10 | — |
 | 1958 | 8 | 288 | 288 | 0 | 288 | 99 | 21 | 21 | 6 | 5 | 60 | 60 | 0 | STL | 2 | 10 | — |
@@ -125,7 +126,7 @@ RS = temporada regular · PO = playoffs · *box* = partidos con box score de jug
 | 2019 | 30 | 1.230 | 1.230 | 0 | 1.230 | 530 | 82 | 82 | 16 | 15 | 212 | 212 | 0 | TOR | 5 | 15 | 576 |
 | 2020 | 30 | 1.059 | 1.059 | 0 | 1.059 | 529 | 83 | 83 | 16 | 15 | 217 | 217 | 1 | LAL | 5 | 15 | 515 |
 | 2021 | 30 | 1.080 | 1.080 | 0 | 1.080 | 540 | 85 | 85 | 16 | 15 | 239 | 239 | 6 | MIL | 5 | 15 | 578 |
-| 2022 | 30 | 1.230 | 1.230 | 0 | 1.230 | 605 | 87 | 87 | 16 | 15 | 217 | 217 | 6 | GSW | 5 | 15 | 1.306 |
+| 2022 | 30 | 1.230 | 1.230 | 0 | 1.230 | 605 | 87 | 87 | 16 | 15 | 217 | 217 | 6 | GSW | 5 | 15 | 653 |
 | 2023 | 30 | 1.230 | 1.230 | 0 | 1.230 | 539 | 84 | 84 | 16 | 15 | 217 | 217 | 6 | DEN | 6 | 15 | 574 |
 | 2024 | 30 | 1.230 | 1.230 | 0 | 1.230 | 572 | 82 | 82 | 16 | 15 | 214 | 214 | 6 | BOS | 6 | 15 | 592 |
 | 2025 | 30 | 1.230 | 1.230 | 0 | 1.230 | 569 | 84 | 84 | 16 | 15 | 219 | 219 | 6 | OKC | 6 | 15 | 564 |

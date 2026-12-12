@@ -10,12 +10,12 @@ Contrato documentado en docs/contratos_gold.md.
 """
 from __future__ import annotations
 
-import json
 import time
 
 import duckdb
 
 from src.common import paths
+from src.common.bronze import sql_path
 
 FACTS_FROM_SILVER = {
     "fact_game": "games",
@@ -36,7 +36,19 @@ FACTS_FROM_SILVER = {
 
 DIMENSIONS = {
     "dim_player": "SELECT * FROM silver('players')",
-    "dim_team_season": "SELECT * FROM silver('team_seasons_xref')",
+    # Clasificación derivada de los partidos jugados (no del indicador de origen). NULL en la temporada en curso.
+    "dim_team_season": """
+        WITH tg AS (
+            SELECT season, franchise_id,
+                   BOOL_OR(season_type = 'playoffs') AS po, BOOL_OR(season_type = 'play_in') AS pi
+            FROM silver('team_games') GROUP BY ALL
+        )
+        SELECT x.*,
+               CASE WHEN x.season_complete THEN COALESCE(tg.po, FALSE) END AS made_playoffs,
+               CASE WHEN x.season_complete THEN COALESCE(tg.pi, FALSE) END AS played_play_in
+        FROM silver('team_seasons_xref') x
+        LEFT JOIN tg USING (season, franchise_id)
+    """,
     "dim_franchise": """
         SELECT franchise_id,
                ARG_MAX(team_abbr, season) AS current_abbr, ARG_MAX(team_name, season) AS current_name,
@@ -52,15 +64,19 @@ DIMENSIONS = {
                    COUNT(*) FILTER (WHERE season_type = 'playoffs') AS games_playoffs,
                    COUNT(*) FILTER (WHERE season_type = 'play_in') AS games_play_in
             FROM silver('games') GROUP BY season
+        ), n AS (  -- equipos con balance oficial (1955: Baltimore desapareció y su balance se anuló)
+            SELECT season, COUNT(*) AS n_teams FROM silver('team_seasons') WHERE season_type = 'regular' GROUP BY season
         )
         SELECT t.season, ANY_VALUE(t.lg) AS league, BOOL_AND(t.season_complete) AS season_complete,
-               COUNT(*) AS n_teams, g.games_regular, g.games_playoffs, g.games_play_in,
-               c.champion_abbr, c.runner_up_abbr, c.finals_result,
+               n.n_teams, g.games_regular, g.games_playoffs, g.games_play_in,
+               c.champion_abbr, c.runner_up_abbr, c.finals_result, c.verified_vs_reference AS champion_verified,
                t.season >= 1980 AS has_three_point_line, t.season >= 1974 AS has_possession_stats
         FROM silver('team_seasons_xref') t
         LEFT JOIN g USING (season)
+        LEFT JOIN n USING (season)
         LEFT JOIN silver('champions') c USING (season)
-        GROUP BY t.season, g.games_regular, g.games_playoffs, g.games_play_in, c.champion_abbr, c.runner_up_abbr, c.finals_result
+        GROUP BY t.season, n.n_teams, g.games_regular, g.games_playoffs, g.games_play_in, c.champion_abbr,
+                 c.runner_up_abbr, c.finals_result, c.verified_vs_reference
         ORDER BY t.season
     """,
 }
@@ -77,7 +93,7 @@ SELECT rs.season, rs.lg, rs.team_abbr, rs.team_name, rs.franchise_id, d.season_c
        rs.g, rs.w, rs.l, rs.win_pct, rs.mov, rs.srs, rs.off_rtg, rs.def_rtg, rs.net_rtg, rs.pace,
        rs.efg_pct, rs.tov_pct, rs.orb_pct, rs.ft_per_fga, rs.opp_efg_pct, rs.opp_tov_pct, rs.drb_pct, rs.opp_ft_per_fga,
        rs.ts_pct, rs.fg3a_rate, rs.fta_rate, rs.avg_age, rs.attendance,
-       d.made_playoffs,
+       d.made_playoffs, d.played_play_in,
        COALESCE(wins.series_won, 0) AS playoff_series_won,
        f.champ IS NOT NULL OR f2.runner IS NOT NULL AS reached_finals,
        f.champ IS NOT NULL AS champion,
@@ -96,10 +112,11 @@ ORDER BY rs.season, rs.team_abbr
 
 OBT_PLAYER_SEASON = """
 WITH rs AS (SELECT * FROM fact_player_season WHERE season_type = 'regular' AND is_season_total),
-     main_team AS (  -- equipo con más minutos (para traspasados)
-        SELECT season, player_id, ARG_MAX(team_abbr, mp) AS main_team_abbr
-        FROM fact_player_season WHERE season_type = 'regular' AND NOT (team_abbr = 'TOT')
-        GROUP BY ALL
+     main_team AS (  -- equipo con más minutos (para traspasados); sin minutos (1947-1951), con más partidos
+        SELECT season, player_id, team_abbr AS main_team_abbr
+        FROM fact_player_season WHERE season_type = 'regular' AND team_abbr <> 'TOT'
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY season, player_id
+                                   ORDER BY mp DESC NULLS LAST, g DESC NULLS LAST, team_abbr) = 1
      ),
      last_team AS (  -- último equipo de la temporada = el que juega los playoffs
         SELECT season, player_id, team_abbr AS playoff_team_abbr
@@ -162,13 +179,13 @@ ORDER BY rs.season, rs.player_id
 
 EXPORTS = {
     "champions": "SELECT season, champion_abbr, runner_up_abbr, finals_result FROM dim_season WHERE champion_abbr IS NOT NULL ORDER BY season",
-    "team_seasons": "SELECT season, team_abbr, team_name, franchise_id, w, l, srs, off_rtg, def_rtg, net_rtg, pace, made_playoffs, playoff_series_won, champion FROM obt_team_season ORDER BY season, team_abbr",
+    "team_seasons": "SELECT season, team_abbr, team_name, franchise_id, w, l, srs, off_rtg, def_rtg, net_rtg, pace, made_playoffs, played_play_in, playoff_series_won, champion FROM obt_team_season ORDER BY season, team_abbr",
     "franchises": "SELECT * FROM dim_franchise ORDER BY current_abbr",
 }
 
 
 def _silver_macro(con: duckdb.DuckDBPyConnection) -> None:
-    con.execute(f"CREATE OR REPLACE MACRO silver(t) AS TABLE SELECT * FROM read_parquet('{paths.SILVER_DIR.as_posix()}/' || t || '.parquet')")
+    con.execute(f"CREATE OR REPLACE MACRO silver(t) AS TABLE SELECT * FROM read_parquet({sql_path(paths.SILVER_DIR)} || '/' || t || '.parquet')")
 
 
 def build_gold() -> dict:
@@ -202,7 +219,8 @@ def build_gold() -> dict:
     paths.GOLD_EXPORTS.mkdir(parents=True, exist_ok=True)
     ro = duckdb.connect(str(paths.GOLD_DB), read_only=True)
     for name, sql in EXPORTS.items():
-        rows = ro.execute(sql).df().to_dict(orient="records")
-        (paths.GOLD_EXPORTS / f"{name}.json").write_text(json.dumps(rows, ensure_ascii=False, default=str), encoding="utf-8")
+        # to_json escribe los ausentes como null (json.dumps escribiría NaN, que no es JSON válido)
+        text = ro.execute(sql).df().to_json(orient="records", force_ascii=False, date_format="iso")
+        (paths.GOLD_EXPORTS / f"{name}.json").write_text(text, encoding="utf-8")
     ro.close()
     return report

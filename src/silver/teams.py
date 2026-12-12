@@ -43,7 +43,9 @@ def _nba_team_names(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
 def build_team_seasons_xref(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     st = con.execute(
         f"""
-        SELECT season, lg, REPLACE(team, '*', '') AS team_name, abbreviation AS team_abbr, playoffs AS made_playoffs
+        -- La columna 'playoffs' de Sumitro no es fiable (2026 sin actualizar, equipos de play-in marcados en 2025):
+        -- la clasificación se deriva en Gold de los partidos de playoffs realmente jugados.
+        SELECT season, lg, REPLACE(team, '*', '') AS team_name, abbreviation AS team_abbr
         FROM {bronze.sumitro('Team Abbrev')}
         WHERE lg IN ('NBA', 'BAA')
         """
@@ -66,8 +68,7 @@ def build_team_seasons_xref(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     st = st.sort_values(["team_abbr", "season"])
     st["franchise_id"] = st.groupby("team_abbr")["franchise_id"].transform(lambda s: s.ffill().bfill())
     st["franchise_id"] = st["franchise_id"].astype("Int64")
-    st["made_playoffs"] = st["made_playoffs"].astype(bool)
     st["season_complete"] = st["season"] <= paths.LAST_COMPLETE_SEASON
     return st.sort_values(["season", "team_abbr"]).reset_index(drop=True)[
-        ["season", "lg", "team_abbr", "team_name", "franchise_id", "made_playoffs", "season_complete"]
+        ["season", "lg", "team_abbr", "team_name", "franchise_id", "season_complete"]
     ]

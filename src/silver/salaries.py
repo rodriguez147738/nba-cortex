@@ -25,6 +25,9 @@ def build_player_salaries(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         f"SELECT playerName AS player_name, seasonStartYear + 1 AS season, salary, inflationAdjSalary "
         f"FROM {bronze.salaries('NBA Salaries(1990-2023)')}"
     ).df()
+    # la temporada 2021-22 viene duplicada en origen (igual que en las nóminas). En el resto de temporadas no hay
+    # filas idénticas, así que quitar duplicados exactos no borra contratos legítimos.
+    old = old.drop_duplicates()
     old["salary"] = _money(old["salary"])
     old["salary_infl_adj"] = _money(old.pop("inflationAdjSalary"))
     # cruce nombre -> player_id con los jugadores de esa temporada regular (sin ambigüedad)

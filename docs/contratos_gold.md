@@ -11,27 +11,27 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 | `dim_season` | 1 fila por temporada | `season` | 81 | Liga, nº de equipos, partidos por tipo, campeón y flags de era (triple, posesiones). |
 | `dim_franchise` | 1 fila por franquicia NBA | `franchise_id` | 45 | Nombre y abreviatura actuales, primera y última temporada. |
 | `dim_team_season` | 1 fila por equipo y temporada | `season, team_abbr` | 1,754 | Cruce abreviatura BBRef ↔ franchise_id; ¿jugó playoffs? |
-| `dim_player` | 1 fila por jugador NBA/BAA | `player_id` | 5,163 | Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`). |
+| `dim_player` | 1 fila por jugador NBA/BAA | `player_id` | 5,164 | Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`). |
 | `fact_game` | 1 fila por partido | `game_id` | 73,527 | Regular, playoffs y play-in 1947–2027. Marcador, local/visitante y asistencia. |
 | `fact_team_game` | 1 fila por equipo y partido | `game_id, franchise_id` | 147,054 | Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL. |
-| `fact_player_game` | 1 fila por jugador y partido jugado | `game_id, nba_person_id` | 1,448,504 | Box score individual (Eoin). `player_id` es nulo si no hay cruce. |
+| `fact_player_game` | 1 fila por jugador y partido jugado | `game_id, nba_person_id` | 1,448,734 | Box score individual (Eoin). `player_id` es nulo si no hay cruce. |
 | `fact_player_season` | 1 fila por jugador, temporada, tipo y equipo | `season, season_type, player_id, team_abbr` | 43,925 | Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa. |
 | `fact_player_season_shooting` | 1 fila por jugador, temporada y equipo (regular, 1997+) | `season, player_id, team_abbr` | 18,744 | Distribución de tiro por distancia y % asistido. |
 | `fact_player_season_pbp` | 1 fila por jugador, temporada y equipo (regular, 1997+) | `season, player_id, team_abbr` | 18,744 | Minutos por posición, on/off y tipos de pérdida o falta. |
 | `fact_team_season` | 1 fila por equipo, temporada y tipo | `season, season_type, team_abbr` | 2,743 | Balance, SRS, ratings, ritmo, cuatro factores y totales propios y del rival. |
-| `fact_playoff_series` | 1 fila por serie | `series_id` | 912 | Ronda (por profundidad del cuadro), ganador, perdedor, resultado y fechas. |
+| `fact_playoff_series` | 1 fila por serie | `series_id` | 914 | Ronda (por profundidad del cuadro), ganador, perdedor, resultado y fechas. |
 | `fact_award_vote` | 1 fila por votado, premio y temporada | `season, award, player_id` | 3,426 | MVP, ROY, DPOY, SMOY, MIP y Clutch, con cuota de voto y ganador. |
 | `fact_all_league` | 1 fila por jugador seleccionado | `season, selection_type, team_number, player_id` | 2,099 | All-NBA, All-Defense y All-Rookie (1º, 2º y 3º quinteto). |
 | `fact_all_star` | 1 fila por selección All-Star | `season, player_id` | 1,850 |  |
-| `fact_draft_pick` | 1 fila por elección del draft | `season, overall_pick` | 8,443 |  |
-| `fact_salary` | 1 fila por contrato y temporada (1991+) | `—` | 18,170 | Antes de 2023 no hay equipo; `player_id` cruzado por nombre. |
+| `fact_draft_pick` | 1 fila por elección del draft | `season, overall_pick (1947-1953: season, round, player_name)` | 8,443 | Antes de 1954 BBRef no numera las elecciones: `overall_pick` es NULL. |
+| `fact_salary` | 1 fila por contrato y temporada (1991+) | `—` | 17,517 | Antes de 2023 no hay equipo; `player_id` cruzado por nombre. |
 | `fact_payroll` | 1 fila por equipo y temporada (1991+) | `season, team_abbr` | 1,056 | Masa salarial (y ajustada por inflación hasta 2022). |
 | `obt_player_season` | 1 fila por jugador y temporada regular | `season, player_id` | 26,237 | **Tabla para ML (arquetipos)**: avanzadas, por 100 posesiones, tiro, posición, bio, premios, salario y resumen de playoffs. Filtrar con `qualified_500_min`. |
 | `obt_team_season` | 1 fila por equipo y temporada regular | `season, team_abbr` | 1,753 | **Tabla para ML (victoria y Montecarlo)**: fuerza en temporada regular, resultado en playoffs (`playoff_series_won`, `champion`) y nómina. |
 
 ### `dim_season`
 
-`season` bigint, `league` varchar, `season_complete` boolean, `n_teams` bigint, `games_regular` bigint, `games_playoffs` bigint, `games_play_in` bigint, `champion_abbr` varchar, `runner_up_abbr` varchar, `finals_result` varchar, `has_three_point_line` boolean, `has_possession_stats` boolean
+`season` bigint, `league` varchar, `season_complete` boolean, `n_teams` bigint, `games_regular` bigint, `games_playoffs` bigint, `games_play_in` bigint, `champion_abbr` varchar, `runner_up_abbr` varchar, `finals_result` varchar, `champion_verified` boolean, `has_three_point_line` boolean, `has_possession_stats` boolean
 
 ### `dim_franchise`
 
@@ -39,7 +39,7 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 
 ### `dim_team_season`
 
-`season` bigint, `lg` varchar, `team_abbr` varchar, `team_name` varchar, `franchise_id` bigint, `made_playoffs` boolean, `season_complete` boolean
+`season` bigint, `lg` varchar, `team_abbr` varchar, `team_name` varchar, `franchise_id` bigint, `season_complete` boolean, `made_playoffs` boolean, `played_play_in` boolean
 
 ### `dim_player`
 
@@ -75,7 +75,7 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 
 ### `fact_playoff_series`
 
-`series_id` varchar, `season` bigint, `round_num` bigint, `round_name` varchar, `depth_from_finals` bigint, `winner_abbr` varchar, `loser_abbr` varchar, `winner_franchise_id` bigint, `loser_franchise_id` bigint, `winner_wins` bigint, `loser_wins` bigint, `series_result` varchar, `games` bigint, `start_date` timestamp, `end_date` timestamp
+`series_id` varchar, `season` bigint, `stage` varchar, `round_num` bigint, `round_name` varchar, `depth_from_finals` bigint, `winner_abbr` varchar, `loser_abbr` varchar, `winner_franchise_id` bigint, `loser_franchise_id` bigint, `winner_wins` bigint, `loser_wins` bigint, `series_result` varchar, `games` bigint, `start_date` timestamp, `end_date` timestamp
 
 ### `fact_award_vote`
 
@@ -107,4 +107,4 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 
 ### `obt_team_season`
 
-`season` bigint, `lg` varchar, `team_abbr` varchar, `team_name` varchar, `franchise_id` bigint, `season_complete` boolean, `g` bigint, `w` bigint, `l` bigint, `win_pct` double, `mov` double, `srs` double, `off_rtg` double, `def_rtg` double, `net_rtg` double, `pace` double, `efg_pct` double, `tov_pct` double, `orb_pct` double, `ft_per_fga` double, `opp_efg_pct` double, `opp_tov_pct` double, `drb_pct` double, `opp_ft_per_fga` double, `ts_pct` double, `fg3a_rate` double, `fta_rate` double, `avg_age` double, `attendance` double, `made_playoffs` boolean, `playoff_series_won` bigint, `reached_finals` boolean, `champion` boolean, `po_g` bigint, `po_w` bigint, `po_l` bigint, `po_mov` double, `po_off_rtg` double, `po_def_rtg` double, `po_net_rtg` double, `po_pace` double, `payroll` bigint, `payroll_infl_adj` bigint
+`season` bigint, `lg` varchar, `team_abbr` varchar, `team_name` varchar, `franchise_id` bigint, `season_complete` boolean, `g` bigint, `w` bigint, `l` bigint, `win_pct` double, `mov` double, `srs` double, `off_rtg` double, `def_rtg` double, `net_rtg` double, `pace` double, `efg_pct` double, `tov_pct` double, `orb_pct` double, `ft_per_fga` double, `opp_efg_pct` double, `opp_tov_pct` double, `drb_pct` double, `opp_ft_per_fga` double, `ts_pct` double, `fg3a_rate` double, `fta_rate` double, `avg_age` double, `attendance` double, `made_playoffs` boolean, `played_play_in` boolean, `playoff_series_won` bigint, `reached_finals` boolean, `champion` boolean, `po_g` bigint, `po_w` bigint, `po_l` bigint, `po_mov` double, `po_off_rtg` double, `po_def_rtg` double, `po_net_rtg` double, `po_pace` double, `payroll` bigint, `payroll_infl_adj` bigint

@@ -4,11 +4,18 @@ Fuente principal: Eoin Moore (1946-2026, la más completa y actual). Para los pa
 (huecos en temporada regular 1947-1954 y playoffs 1947-1953) se completa con Wyatt Walsh (nba.sqlite).
 Se deduplica por el ID oficial de partido NBA. Temporada y tipo salen del ID (no de la fecha), lo que
 resuelve la burbuja de 2020 y excluye pretemporada, All-Star y la final de la NBA Cup.
+
+Reglas de limpieza (ver docs/arquitectura_datos.md):
+- Marcador: el de Eoin, salvo que sea un empate o que Wyatt y la suma de puntos de los jugadores coincidan
+  entre sí y no con Eoin (corroboración independiente); entonces se usa Wyatt.
+- Victoria, localía y rival de equipos y jugadores se derivan siempre del partido consolidado.
+- Valores imposibles (más aciertos que intentos, rebotes que no suman) pasan a NULL: son datos no registrados.
 Requiere la vista `xref_teams` (silver.team_seasons_xref) registrada en la conexión.
 """
 from __future__ import annotations
 
 import duckdb
+import numpy as np
 import pandas as pd
 
 from src.common import bronze
@@ -34,15 +41,41 @@ def build_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
             FROM {bronze.wyatt('game')}
             WHERE {bronze.gid('game_id')} NOT IN (SELECT game_id FROM e)
         ), wfix AS (
-            -- Eoin tiene marcadores empatados erróneos (p. ej. 0020400090): se corrigen con Wyatt
-            SELECT {bronze.gid('game_id')} AS game_id, CAST(pts_home AS INTEGER) AS home_pts, CAST(pts_away AS INTEGER) AS away_pts
+            SELECT {bronze.gid('game_id')} AS game_id, CAST(team_id_home AS BIGINT) AS hf, CAST(team_id_away AS BIGINT) AS af,
+                   CAST(pts_home AS INTEGER) AS hp, CAST(pts_away AS INTEGER) AS ap
             FROM {bronze.wyatt('game')}
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY {bronze.gid('game_id')}) = 1
+        ), box AS (
+            -- suma de puntos de los jugadores por lado (el equipo del jugador; si falta, su localía)
+            SELECT b.game_id,
+                   SUM(b.pts) FILTER (WHERE COALESCE(b.tid, CASE WHEN b.is_home THEN e.home_franchise_id ELSE e.away_franchise_id END)
+                                      = e.home_franchise_id) AS box_home,
+                   SUM(b.pts) FILTER (WHERE COALESCE(b.tid, CASE WHEN b.is_home THEN e.home_franchise_id ELSE e.away_franchise_id END)
+                                      = e.away_franchise_id) AS box_away
+            FROM (SELECT {bronze.gid('gameId')} AS game_id, CAST(playerteamId AS BIGINT) AS tid, home = 1 AS is_home,
+                         CAST(points AS INTEGER) AS pts
+                  FROM {bronze.eoin('PlayerStatistics')}) b
+            JOIN e USING (game_id)
+            GROUP BY b.game_id
+        ), cand AS (
+            SELECT e.*,
+                   -- Wyatt orientado a la localía de Eoin (algunos partidos tienen local y visitante intercambiados)
+                   CASE WHEN f.hf = e.away_franchise_id AND f.af = e.home_franchise_id THEN f.ap ELSE f.hp END AS w_home,
+                   CASE WHEN f.hf = e.away_franchise_id AND f.af = e.home_franchise_id THEN f.hp ELSE f.ap END AS w_away,
+                   x.box_home, x.box_away
+            FROM e LEFT JOIN wfix f USING (game_id) LEFT JOIN box x USING (game_id)
         ), e_fixed AS (
-            SELECT e.* REPLACE (
-                       CASE WHEN e.home_pts = e.away_pts AND f.game_id IS NOT NULL THEN f.home_pts ELSE e.home_pts END AS home_pts,
-                       CASE WHEN e.home_pts = e.away_pts AND f.game_id IS NOT NULL THEN f.away_pts ELSE e.away_pts END AS away_pts,
-                       CASE WHEN e.home_pts = e.away_pts AND f.game_id IS NOT NULL THEN 'eoin+wyatt_fix' ELSE e.source END AS source)
-            FROM e LEFT JOIN wfix f USING (game_id)
+            SELECT * EXCLUDE (w_home, w_away, box_home, box_away, use_w) REPLACE (
+                       CASE WHEN use_w THEN w_home ELSE home_pts END AS home_pts,
+                       CASE WHEN use_w THEN w_away ELSE away_pts END AS away_pts,
+                       CASE WHEN use_w THEN 'eoin+wyatt_fix' ELSE source END AS source)
+            FROM (
+                SELECT *, w_home IS NOT NULL AND w_away IS NOT NULL AND w_home <> w_away AND (
+                              home_pts = away_pts  -- empate: imposible en la NBA
+                              OR ((home_pts <> w_home OR away_pts <> w_away) AND box_home = w_home AND box_away = w_away)
+                          ) AS use_w
+                FROM cand
+            )
         ), u AS (SELECT * FROM e_fixed UNION ALL SELECT * FROM w)
         SELECT u.game_id, u.season, u.season_type, u.game_date,
                u.home_franchise_id, h.team_abbr AS home_team_abbr,
@@ -59,6 +92,7 @@ def build_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
 
 
 _BOX = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
+_MADE_ATTEMPTED = [("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta")]
 
 
 def _wyatt_side(side: str, opp: str) -> str:
@@ -75,7 +109,6 @@ def _wyatt_side(side: str, opp: str) -> str:
 
 
 def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    wyatt_side = _wyatt_side
     df = con.execute(
         f"""
         WITH e AS (
@@ -90,32 +123,61 @@ def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
             FROM {bronze.eoin('TeamStatistics')}
             WHERE teamId > 0  -- Eoin trae filas fantasma con teamId = 0
         ), w AS (
-            {wyatt_side('home', 'away')}
+            {_wyatt_side('home', 'away')}
             UNION ALL
-            {wyatt_side('away', 'home')}
+            {_wyatt_side('away', 'home')}
         ), u AS (
             SELECT * FROM e
             UNION ALL
             SELECT * FROM w WHERE game_id NOT IN (SELECT game_id FROM e)
-        ), g AS (SELECT game_id, season, season_type, game_date, home_franchise_id, home_pts, away_pts FROM silver_games)
-        -- el marcador sale siempre de silver.games (ya corregido), no del box score de equipo
+        ), g AS (SELECT game_id, season, season_type, game_date, home_franchise_id, home_pts, away_pts FROM silver_games),
+        pm AS (  -- minutos sumados de los jugadores (respaldo para la duración del partido)
+            SELECT {bronze.gid('gameId')} AS game_id, CAST(playerteamId AS BIGINT) AS franchise_id,
+                   SUM(TRY_CAST(numMinutes AS DOUBLE)) AS player_minutes
+            FROM {bronze.eoin('PlayerStatistics')} GROUP BY ALL
+        )
+        -- el marcador y la victoria salen siempre de silver.games (ya corregido), no del box score de equipo
         SELECT u.game_id, g.season, g.season_type, g.game_date, u.franchise_id, t.team_abbr,
                u.opp_franchise_id, o.team_abbr AS opp_team_abbr, u.franchise_id = g.home_franchise_id AS is_home,
                CASE WHEN u.franchise_id = g.home_franchise_id THEN g.home_pts > g.away_pts ELSE g.away_pts > g.home_pts END AS win,
                CASE WHEN u.franchise_id = g.home_franchise_id THEN g.home_pts ELSE g.away_pts END AS pts,
                CASE WHEN u.franchise_id = g.home_franchise_id THEN g.away_pts ELSE g.home_pts END AS opp_pts,
-               -- minutos de partido (48 + prórrogas): las fuentes dan minutos-equipo (x5)
-               -- (< 48 = dato ausente o erróneo en origen -> NULL)
-               CASE WHEN u.team_minutes > 100 AND u.team_minutes / 5 >= 48 THEN u.team_minutes / 5
-                    WHEN u.team_minutes BETWEEN 48 AND 100 THEN u.team_minutes END AS game_minutes,
+               u.team_minutes, pm.player_minutes,
                {', '.join(f'CAST(u.{c} AS INTEGER) AS {c}' for c in _BOX)}, u.source
         FROM u JOIN g USING (game_id)
+        LEFT JOIN pm ON pm.game_id = u.game_id AND pm.franchise_id = u.franchise_id
         LEFT JOIN xref_teams t ON t.season = g.season AND t.franchise_id = u.franchise_id
         LEFT JOIN xref_teams o ON o.season = g.season AND o.franchise_id = u.opp_franchise_id
         ORDER BY g.game_date, u.game_id, u.is_home
         """
     ).df()
-    return clean_box_zeros(df)
+    df["game_minutes"] = resolve_game_minutes(df)
+    df = df.drop(columns=["team_minutes", "player_minutes"])
+    cols = list(df.columns)
+    cols.insert(cols.index("fg"), cols.pop(cols.index("game_minutes")))
+    return clean_impossible(clean_box_zeros(df[cols]))
+
+
+def _snap_minutes(m: pd.Series, tolerance: float) -> pd.Series:
+    """Ajusta a la duración reglamentaria 48 + 5·n (prórrogas); NULL si se aleja más de `tolerance`."""
+    n = ((m - 48) / 5).round()
+    snapped = 48 + 5 * n
+    ok = (n >= 0) & ((m - snapped).abs() <= tolerance)
+    return snapped.where(ok)
+
+
+def resolve_game_minutes(df: pd.DataFrame) -> pd.Series:
+    """Duración del partido en minutos (48 + 5·prórrogas), igual para los dos equipos.
+
+    df: game_id, team_minutes (minutos-equipo de origen: ×5, o ya en minutos de partido si ≤ 100),
+        player_minutes (suma de minutos de sus jugadores, respaldo). Un valor que no encaja en 48 + 5·n es un error
+        de origen y se descarta; si ninguna fuente es válida, NULL."""
+    tm = pd.to_numeric(df["team_minutes"], errors="coerce").astype(float)
+    from_team = _snap_minutes(tm.where(tm <= 100, tm / 5), tolerance=0.05)
+    pm = pd.to_numeric(df["player_minutes"], errors="coerce").astype(float)
+    from_players = _snap_minutes(pm / 5, tolerance=0.5)
+    per_team = from_team.fillna(from_players)
+    return per_team.groupby(df["game_id"]).transform("max")
 
 
 def clean_box_zeros(df: pd.DataFrame) -> pd.DataFrame:
@@ -132,14 +194,38 @@ def clean_box_zeros(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def clean_impossible(df: pd.DataFrame) -> pd.DataFrame:
+    """Vale para equipos y jugadores: lo matemáticamente imposible es un dato no registrado (NULL).
+
+    - más aciertos que intentos (p. ej. 21 triples de 0 intentados): el intento no se registró;
+    - más triples que tiros de campo: el desglose de triples es erróneo;
+    - rebotes ofensivos + defensivos ≠ totales: el desglose no se registró (antes de 1974 viene como 0 + 0)."""
+    df = df.copy()
+    for col in _BOX:
+        df[col] = df[col].astype("Int64")
+    for made, att in _MADE_ATTEMPTED:
+        df.loc[(df[made] > df[att]).fillna(False), att] = pd.NA
+    df.loc[(df["fg3"] > df["fg"]).fillna(False), ["fg3", "fg3a"]] = pd.NA
+    df.loc[(df["orb"] + df["drb"] != df["trb"]).fillna(False), ["orb", "drb"]] = pd.NA
+    return df
+
+
+# Ha jugado si tiene minutos o cualquier estadística (hay minutos redondeados a 0 con un robo o un tapón)
+PLAYED_SQL = (
+    "COALESCE(minutes, 0) > 0 OR "
+    + " + ".join(f"COALESCE({c}, 0)" for c in ["pts", "fga", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"])
+    + " > 0"
+)
+
+
 def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    return con.execute(
+    df = con.execute(
         f"""
         WITH p AS (
             SELECT {bronze.gid('gameId')} AS game_id, CAST(personId AS BIGINT) AS nba_person_id,
                    TRIM(COALESCE(firstName,'') || ' ' || COALESCE(lastName,'')) AS player_name,
-                   CAST(playerteamId AS BIGINT) AS franchise_id, CAST(opponentteamId AS BIGINT) AS opp_franchise_id,
-                   home = 1 AS is_home, win = 1 AS win, startingPosition IS NOT NULL AND startingPosition <> '' AS starter,
+                   CAST(playerteamId AS BIGINT) AS src_franchise_id, home = 1 AS src_is_home,
+                   startingPosition IS NOT NULL AND startingPosition <> '' AS starter,
                    TRY_CAST(numMinutes AS DOUBLE) AS minutes, points AS pts, fieldGoalsMade AS fg,
                    fieldGoalsAttempted AS fga, threePointersMade AS fg3, threePointersAttempted AS fg3a,
                    freeThrowsMade AS ft, freeThrowsAttempted AS fta, reboundsOffensive AS orb,
@@ -147,18 +233,35 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
                    turnovers AS tov, foulsPersonal AS pf, plusMinusPoints AS plus_minus
             FROM {bronze.eoin('PlayerStatistics')}
             WHERE {bronze.type_sql('gameId')} IS NOT NULL
+        ), j AS (
+            -- equipo del jugador: el de origen o, si falta (2001, 2022...), el de su lado de la pista
+            SELECT p.*, g.season, g.season_type, g.game_date, g.home_franchise_id, g.away_franchise_id, g.home_pts, g.away_pts,
+                   COALESCE(p.src_franchise_id,
+                            CASE WHEN p.src_is_home THEN g.home_franchise_id ELSE g.away_franchise_id END) AS franchise_id
+            FROM p JOIN silver_games g USING (game_id)
+            WHERE {PLAYED_SQL}
         )
-        SELECT p.game_id, g.season, g.season_type, g.game_date, p.nba_person_id, x.player_id, p.player_name,
-               p.franchise_id, t.team_abbr, p.opp_franchise_id, p.is_home, p.win, p.starter, p.minutes,
-               {', '.join(f'CAST(p.{c} AS INTEGER) AS {c}' for c in ['pts', *_BOX])},
-               CAST(p.plus_minus AS INTEGER) AS plus_minus
-        FROM p
-        JOIN silver_games g USING (game_id)
-        LEFT JOIN xref_players x ON x.nba_person_id = p.nba_person_id
-        LEFT JOIN xref_teams t ON t.season = g.season AND t.franchise_id = p.franchise_id
-        -- fuera los DNP: ni minutos ni ninguna estadística
-        WHERE COALESCE(p.minutes, 0) > 0
-           OR COALESCE(p.pts, 0) + COALESCE(p.fga, 0) + COALESCE(p.fta, 0) + COALESCE(p.trb, 0)
-              + COALESCE(p.ast, 0) + COALESCE(p.pf, 0) > 0
+        SELECT j.game_id, j.season, j.season_type, j.game_date, j.nba_person_id, x.player_id, j.player_name,
+               j.franchise_id, t.team_abbr,
+               CASE j.franchise_id WHEN j.home_franchise_id THEN j.away_franchise_id
+                                   WHEN j.away_franchise_id THEN j.home_franchise_id END AS opp_franchise_id,
+               CASE j.franchise_id WHEN j.home_franchise_id THEN TRUE WHEN j.away_franchise_id THEN FALSE END AS is_home,
+               CASE j.franchise_id WHEN j.home_franchise_id THEN j.home_pts > j.away_pts
+                                   WHEN j.away_franchise_id THEN j.away_pts > j.home_pts END AS win,
+               j.starter, j.minutes,
+               {', '.join(f'CAST(j.{c} AS INTEGER) AS {c}' for c in ['pts', *_BOX])},
+               CAST(j.plus_minus AS INTEGER) AS plus_minus
+        FROM j
+        LEFT JOIN xref_players x ON x.nba_person_id = j.nba_person_id
+        LEFT JOIN xref_teams t ON t.season = j.season AND t.franchise_id = j.franchise_id
         """
     ).df()
+    df["starter"] = validate_starters(df)
+    return clean_impossible(df)
+
+
+def validate_starters(df: pd.DataFrame) -> pd.Series:
+    """La marca de titular solo es fiable si el equipo tiene exactamente 5 titulares en ese partido.
+    Si no (fuentes antiguas, 2022 casi sin marcas, 13 'titulares' en algunos partidos...), NULL."""
+    n = df["starter"].astype(bool).groupby([df["game_id"], df["franchise_id"]]).transform("sum")
+    return df["starter"].astype("boolean").where(np.asarray(n == 5), pd.NA)
