@@ -231,12 +231,19 @@ def _split_outside_quotes(text: str, pattern: re.Pattern) -> list[str]:
     return parts
 
 
+def _with_inner_parts(parts: list[str], pattern: re.Pattern) -> list[str]:
+    """7ª revisión: dentro de `bash -c '…'` (o iex, cmd /c…) las comillas encierran código, no un argumento: además
+    de la orden entera se analizan sus trozos separados sin respetar comillas (criterio conservador)."""
+    extra = [p for part in parts if EXECUTES_TEXT.search(part) for p in pattern.split(part)]
+    return parts + [p for p in extra if p.strip() and p not in parts]
+
+
 def _statements(code: str) -> list[str]:
-    return _split_outside_quotes(code, STATEMENT_SPLIT)
+    return _with_inner_parts(_split_outside_quotes(code, STATEMENT_SPLIT), STATEMENT_SPLIT)
 
 
 def _pipeline(statement: str) -> list[str]:
-    return _split_outside_quotes(statement, PIPE)
+    return _with_inner_parts(_split_outside_quotes(statement, PIPE), PIPE)
 
 
 def _merge_comma_lists(tokens: list[str]) -> list[str]:
@@ -277,6 +284,9 @@ def _copy_destinations(verb: str, args: str, piped: bool) -> list[str]:
                 i += 1 if sep else 2
                 while not sep and i < len(tokens) and tokens[i - 1].endswith(","):  # -Path a, b, c
                     i += 1
+                continue
+            if low == "-t" and re.match(r"(rsync|scp)\b", verb):   # 7ª revisión: en rsync -t = conservar fechas
+                i += 1
                 continue
             if low in COPY_DEST_FLAGS:
                 target_dir = target_dir or low in ("-t", "--target-directory")
@@ -452,6 +462,8 @@ def shell_touches_secrets(cmd: str) -> bool:
                 element = GIT_TEXT_ARGS.sub(" ", element)       # git log --grep secrets, git log -S ".env"
             if re.search(r"(?<![\w-])pytest(?![\w-])", element):
                 element = PYTEST_TEXT_ARGS.sub(" ", element)    # pytest -k secrets
+            # 7ª revisión: valor pegado a un bloque de opciones cortas (grep -nf.env, -nfsecrets/…): se separa
+            element = re.sub(r"(\s-[A-Za-z]+?)(?=\.env|secrets\b|[.~]?[\\/])", r"\1 ", element)
             if SECRETS_IN_SHELL.search(_drop_search_patterns(element)):
                 return True
     return False

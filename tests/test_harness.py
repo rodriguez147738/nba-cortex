@@ -139,6 +139,15 @@ spec.loader.exec_module(guard)
         {"tool_name": "PowerShell", "tool_input": {"command": "git -C \"Proyecto Capston\" push origin main"}},
         {"tool_name": "PowerShell", "tool_input": {"command": "git -C \"Proyecto Capston\" push --force origin topic"}},
         {"tool_name": "PowerShell", "tool_input": {"command": "& \"C:\\Program Files\\Git\\cmd\\git.exe\" push origin main"}},
+        # 7ª revisión (H19): órdenes encadenadas dentro de bash -c '…'
+        {"tool_name": "Bash", "tool_input": {"command": "bash -c 'unzip -t x.zip && unzip -o x.zip -d data/bronze'"}},
+        {"tool_name": "Bash", "tool_input": {"command": "bash -c 'git status && less -S .env'"}},
+        {"tool_name": "Bash", "tool_input": {"command": "bash -c 'git status && less -S secrets/keys.txt'"}},
+        {"tool_name": "Bash", "tool_input": {"command": "bash -c 'git status | cat .env'"}},
+        # 7ª revisión (H20): en rsync -t es una opción sin valor; valor pegado a un bloque de opciones
+        {"tool_name": "Bash", "tool_input": {"command": "rsync -t fresh.csv data/bronze/2026.csv"}},
+        {"tool_name": "Bash", "tool_input": {"command": "grep -nf.env src"}},
+        {"tool_name": "Bash", "tool_input": {"command": "grep -nfsecrets/keys.txt src"}},
     ],
 )
 def test_guard_blocks(event):
@@ -216,6 +225,11 @@ def test_guard_blocks(event):
         {"tool_name": "PowerShell", "tool_input": {"command": "git -C \"Proyecto Capston\" push -u origin claude/T-02"}},
         {"tool_name": "Bash", "tool_input": {"command": "cp data/gold/exports/champions.json \"/tmp/R&D #1/\""}},
         {"tool_name": "Bash", "tool_input": {"command": "rg -T js \"\\.env\" src"}},
+        # 7ª revisión: lo legítimo sigue pasando
+        {"tool_name": "Bash", "tool_input": {"command": "rsync -t data/gold/exports/champions.json /tmp/out/"}},
+        {"tool_name": "Bash", "tool_input": {"command": "bash -c 'git log --grep secrets && git status'"}},
+        {"tool_name": "Bash", "tool_input": {"command": "bash -c 'cd src && python -m pytest -q'"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "pip install -rrequirements.txt"}},
         {},
     ],
 )

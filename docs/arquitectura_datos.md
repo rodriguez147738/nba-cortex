@@ -81,7 +81,9 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   columnas, filas, grupos (equipo, premio) ni claves de negocio (equipo + jugador), no añade filas repetidas de una clave
   existente y no tiene menos valores conocidos en ningún grupo ni en ningún jugador (una pérdida no se compensa con un
   dato nuevo de un compañero). "Conocido" se mide con las mismas funciones que usa Silver (`src/common/numbers.py`):
-  celdas vacías, espacios o `--` son ausencias, y `82%` o `8 2` no son números.
+  celdas vacías, espacios o `--` son ausencias, y `82%` o `8 2` no son números. Siempre, también en la primera
+  escritura, se rechazan las filas idénticas repetidas y las claves que Silver exige únicas: en playoffs, un
+  `player_id` por temporada (no hay traspasos en playoffs); en premios, premio + jugador.
 - **Temporada en curso en la OBT de jugadores**: `season_complete` está en la tabla y los premios (`mvp`, `dpoy`, `roy`,
   `all_star`) son nulos hasta que acabe. Para entrenar: `season_complete AND qualified_500_min`.
 - **Playoffs de 1954**: la liguilla (dígito de ronda 9 en el ID) se agrupa aparte de las eliminatorias, porque las mismas

@@ -202,8 +202,10 @@ def test_safe_write_never_loses_data(tmp_path):
     assert not safe_write(full.iloc[0:0], target)                              # tabla vacía
     assert not safe_write(full.drop(columns="salary"), target)                 # pierde una columna
     assert len(pd.read_csv(target)) == 3 and not list(tmp_path.glob("*.tmp"))
-    assert safe_write(pd.concat([full, full.iloc[:1]]), target, group_col="team")  # más filas: sí
+    extra = full.iloc[:1].assign(salary=4)
+    assert safe_write(pd.concat([full, extra]), target, group_col="team")         # más filas: sí
     assert len(pd.read_csv(target)) == 4
+    assert not safe_write(pd.concat([full, extra, extra]), target, group_col="team")  # pero no filas idénticas
     assert not safe_write(full.drop(columns="team"), target, group_col="team")    # sin columna de agrupación
 
 
@@ -291,14 +293,33 @@ def test_replacement_rejects_new_duplicates():
     po_old = pd.DataFrame({"team_id": ["ATL", "ATL"], "player_id": ["bradlto01", "x01"], "pts": ["10", "5"]})
     aw = pd.DataFrame({"team_id": ["ATL"], "player_id": ["alexani01"], "pts": ["82"]})
     twice = pd.concat([po_old, aw, aw], ignore_index=True)
-    assert any("duplicadas" in p for p in replacement_problems(po_old, twice, "team_id", po_keys, unique_keys=True))
-    assert replacement_problems(po_old, pd.concat([po_old, aw]), "team_id", po_keys, unique_keys=True) == []
+    unique = ("player_id",)
+    assert any("duplicadas" in p for p in replacement_problems(po_old, twice, "team_id", po_keys, unique_keys=unique))
+    assert replacement_problems(po_old, pd.concat([po_old, aw]), "team_id", po_keys, unique_keys=unique) == []
+    # 7ª revisión: el mismo jugador en dos equipos son claves (equipo, jugador) distintas, pero Silver exige una fila
+    # por jugador y temporada en playoffs
+    aw_bos = aw.assign(team_id="BOS")
+    both = pd.concat([po_old, aw, aw_bos], ignore_index=True)
+    assert any("duplicadas" in p for p in replacement_problems(po_old, both, "team_id", po_keys, unique_keys=unique))
 
 
-def test_safe_write_first_write_rejects_duplicate_keys(tmp_path):
+def test_safe_write_first_write_rejects_duplicates(tmp_path):
+    po_keys, unique = ("team_id", "player_id"), ("player_id",)
     df = pd.DataFrame({"team_id": ["ATL", "ATL"], "player_id": ["a", "a"], "pts": ["1", "2"]})
-    assert not safe_write(df, tmp_path / "x.csv", group_col="team_id", key_cols=("team_id", "player_id"),
-                          unique_keys=True)
+    assert not safe_write(df, tmp_path / "x.csv", group_col="team_id", key_cols=po_keys, unique_keys=unique)
+    two_teams = df.assign(team_id=["ATL", "BOS"])                       # 7ª revisión: también en dos equipos
+    assert not safe_write(two_teams, tmp_path / "x.csv", group_col="team_id", key_cols=po_keys, unique_keys=unique)
+    # las filas sin player_id no cuentan como duplicadas (no se pueden cruzar, pero tampoco se suman dos veces)
+    no_id = pd.DataFrame({"team_id": ["ATL", "BOS"], "player_id": ["", ""], "pts": ["1", "2"]})
+    assert safe_write(no_id, tmp_path / "y.csv", group_col="team_id", key_cols=po_keys, unique_keys=unique)
+    # 7ª revisión: primera escritura de salarios con el contrato de Wallace copiado dos veces
+    wallace = pd.DataFrame({"team": ["ATL", "ATL", "ATL"], "player_id": ["wallake01", "wallake01", "x01"],
+                            "salary": ["$2,296,274", "$2,296,274", "$1,000"]})
+    assert not safe_write(wallace, tmp_path / "s.csv", group_col="team", key_cols=("team", "player_id"),
+                          parsers=scrape_bbref.SALARY_PARSERS)
+    two_contracts = wallace.assign(salary=["$2,296,274", "$50,000", "$1,000"])  # contratos distintos: sí
+    assert safe_write(two_contracts, tmp_path / "s.csv", group_col="team", key_cols=("team", "player_id"),
+                      parsers=scrape_bbref.SALARY_PARSERS)
     assert not (tmp_path / "x.csv").exists()
 
 
