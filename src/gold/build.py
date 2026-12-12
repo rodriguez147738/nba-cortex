@@ -94,9 +94,10 @@ SELECT rs.season, rs.lg, rs.team_abbr, rs.team_name, rs.franchise_id, d.season_c
        rs.efg_pct, rs.tov_pct, rs.orb_pct, rs.ft_per_fga, rs.opp_efg_pct, rs.opp_tov_pct, rs.drb_pct, rs.opp_ft_per_fga,
        rs.ts_pct, rs.fg3a_rate, rs.fta_rate, rs.avg_age, rs.attendance,
        d.made_playoffs, d.played_play_in,
-       COALESCE(wins.series_won, 0) AS playoff_series_won,
-       f.champ IS NOT NULL OR f2.runner IS NOT NULL AS reached_finals,
-       f.champ IS NOT NULL AS champion,
+       -- temporada en curso: el resultado de playoffs aún no existe (NULL, no 0/false: serían etiquetas falsas)
+       CASE WHEN d.season_complete THEN COALESCE(wins.series_won, 0) END AS playoff_series_won,
+       CASE WHEN d.season_complete THEN f.champ IS NOT NULL OR f2.runner IS NOT NULL END AS reached_finals,
+       CASE WHEN d.season_complete THEN f.champ IS NOT NULL END AS champion,
        po.g AS po_g, po.w AS po_w, po.l AS po_l, po.mov AS po_mov, po.off_rtg AS po_off_rtg,
        po.def_rtg AS po_def_rtg, po.net_rtg AS po_net_rtg, po.pace AS po_pace,
        pay.payroll, pay.payroll_infl_adj
@@ -200,7 +201,7 @@ ORDER BY rs.season, rs.player_id
 
 EXPORTS = {
     "champions": "SELECT season, champion_abbr, runner_up_abbr, finals_result FROM dim_season WHERE champion_abbr IS NOT NULL ORDER BY season",
-    "team_seasons": "SELECT season, team_abbr, team_name, franchise_id, w, l, srs, off_rtg, def_rtg, net_rtg, pace, made_playoffs, played_play_in, playoff_series_won, champion FROM obt_team_season ORDER BY season, team_abbr",
+    "team_seasons": "SELECT season, season_complete, team_abbr, team_name, franchise_id, w, l, srs, off_rtg, def_rtg, net_rtg, pace, made_playoffs, played_play_in, playoff_series_won, champion FROM obt_team_season ORDER BY season, team_abbr",
     "franchises": "SELECT * FROM dim_franchise ORDER BY current_abbr",
 }
 

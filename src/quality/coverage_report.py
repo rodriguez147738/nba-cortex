@@ -174,7 +174,7 @@ def build_report() -> str:
 
 def main() -> None:
     out = paths.DOCS_DIR / "cobertura_datos.md"
-    out.write_text(build_report(), encoding="utf-8")
+    out.write_text(build_report(), encoding="utf-8", newline="\n")  # LF también en Windows (git diff --check)
     print(f"Informe escrito en {out}")
 
 

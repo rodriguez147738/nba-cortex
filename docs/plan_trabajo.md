@@ -1,4 +1,4 @@
-﻿# Plan de trabajo multi-IA — NBA Cortex
+# Plan de trabajo multi-IA — NBA Cortex
 
 Tres IAs trabajan en el mismo repositorio. La fuente común de instrucciones es `AGENTS.md`.
 Este documento dice **quién hace qué, quién revisa a quién y cómo se coordinan**.
@@ -87,4 +87,3 @@ Cada IA arranca sin contexto: el prompt dice dónde está todo, qué está decid
 > docs/cobertura_datos.md), las 4 funcionalidades del MVP, la arquitectura (Medallion → ML → API/MCP → web), cómo se aplica cada
 > bloque del curso y el uso de 3 IAs con harness compartido. Sin inventar cifras. Has terminado cuando el documento esté
 > escrito y hayas listado al final las afirmaciones que conviene verificar.
-

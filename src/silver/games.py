@@ -254,7 +254,10 @@ def clean_player_rebounds(df: pd.DataFrame) -> pd.DataFrame:
         systematic = has_low & big_enough & all_zero
         df.loc[systematic, col] = pd.NA
         explained |= systematic
-    df.loc[low & ~explained, ["orb", "drb", "trb"]] = pd.NA
+    # Tras anular la columna sistemática, la fila puede seguir siendo imposible con lo que queda (4ª revisión:
+    # orb 2, drb sistemático, trb 1 -> 2 ofensivos no caben en 1 total). Entonces es también una fila aislada.
+    still_impossible = _mask((df["orb"] > df["trb"]) | (df["drb"] > df["trb"]))
+    df.loc[low & (~explained | still_impossible), ["orb", "drb", "trb"]] = pd.NA
     return df
 
 
@@ -281,6 +284,8 @@ def clean_impossible(df: pd.DataFrame) -> pd.DataFrame:
     no_split = _mask((split == 0) & (df["trb"] > 0))
     df.loc[no_split, ["orb", "drb"]] = pd.NA
     df.loc[_mask((split > 0) & (split != df["trb"])), ["orb", "drb"]] = pd.NA
+    # un componente conocido nunca puede superar al total, aunque el otro sea NULL
+    df.loc[_mask((df["orb"] > df["trb"]) | (df["drb"] > df["trb"])), ["orb", "drb"]] = pd.NA
     return df
 
 

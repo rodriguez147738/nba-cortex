@@ -33,7 +33,7 @@ TABLES = {
                            "tiro, posición, bio, premios, salario y playoffs (`po_*`: totales, promedios por partido y avanzadas). "
                            "Filtrar con `qualified_500_min`.")),
     "obt_team_season": ("1 fila por equipo y temporada regular", "season, team_abbr",
-                        "**Tabla para ML (victoria y Montecarlo)**: fuerza en temporada regular, resultado en playoffs (`playoff_series_won`, `champion`) y nómina."),
+                        "**Tabla para ML (victoria y Montecarlo)**: fuerza en temporada regular, resultado en playoffs (`playoff_series_won`, `champion`; NULL si `season_complete` es false) y nómina."),
 }
 
 
@@ -64,7 +64,7 @@ def build_doc() -> str:
 
 def main() -> None:
     out = paths.DOCS_DIR / "contratos_gold.md"
-    out.write_text(build_doc(), encoding="utf-8")
+    out.write_text(build_doc(), encoding="utf-8", newline="\n")  # LF también en Windows (git diff --check)
     print(f"Contrato escrito en {out}")
 
 

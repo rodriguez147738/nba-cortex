@@ -21,6 +21,7 @@ import argparse
 import gzip
 import os
 import time
+from collections import Counter
 from pathlib import Path
 
 import pandas as pd
@@ -38,7 +39,8 @@ _last_request = 0.0
 
 def fetch(path: str, cache_only: bool = False) -> str | None:
     """Descarga una página de BBRef con caché en disco y límite de ritmo. Devuelve None si es 404
-    o, con cache_only, si la página no está en caché (entonces no se hace ninguna petición)."""
+    o, con cache_only, si la página no está en caché (entonces no se hace ninguna petición).
+    El motivo concreto (404 o sin caché) lo imprime esta función; quien llama solo dice que no hay página."""
     global _last_request
     cache = CACHE_DIR / (path.strip("/").replace("/", "__") + ".gz")
     if cache.exists():
@@ -53,6 +55,7 @@ def fetch(path: str, cache_only: bool = False) -> str | None:
         _last_request = time.time()
         resp = requests.get(BASE + path, headers=HEADERS, timeout=60)
         if resp.status_code == 404:
+            print(f"  -- {path}: 404 (no existe en BBRef)")
             return None
         if resp.status_code == 429:
             pause = 90 * (attempt + 1)
@@ -103,12 +106,55 @@ def league_prefix(season: int) -> str:
     return "BAA" if season <= 1949 else "NBA"
 
 
-def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | None = None) -> list[str]:
+# Lo que BBRef (o un CSV releído) usa para "sin dato": cuenta como ausente, no como valor (4ª revisión de Codex).
+MISSING_TOKENS = frozenset({"", "-", "--", "—", "–", "nan", "NaN", "None", "none", "null", "NULL", "N/A", "n/a", "<NA>"})
+NUMERIC_SHARE = 0.95  # una columna es numérica si lo es al menos el 95 % de sus valores en el CSV existente
+
+
+def _as_text(s: pd.Series) -> pd.Series:
+    """Texto normalizado: sin espacios alrededor y con los marcadores de ausencia como NA."""
+    text = s.astype("string").str.strip()
+    return text.mask(text.isin(MISSING_TOKENS))
+
+
+def _as_number(text: pd.Series) -> pd.Series:
+    """Número como lo leería Silver ('$30,666,666' -> 30666666; '.380' -> 0.38); NaN si no es un número."""
+    return pd.to_numeric(text.str.replace(r"[$,%\s]", "", regex=True), errors="coerce")
+
+
+def _known_values(df: pd.DataFrame, cols: list[str], numeric: set[str]) -> pd.DataFrame:
+    """Matriz booleana de valores conocidos: no ausentes y, en columnas numéricas, convertibles a número."""
+    known = {}
+    for c in cols:
+        text = _as_text(df[c])
+        known[c] = (_as_number(text).notna() if c in numeric else text.notna()).to_numpy()
+    return pd.DataFrame(known, index=df.index)
+
+
+def _numeric_columns(df: pd.DataFrame, cols: list[str]) -> set[str]:
+    out = set()
+    for c in cols:
+        text = _as_text(df[c]).dropna()
+        if len(text) and _as_number(text).notna().mean() >= NUMERIC_SHARE:
+            out.add(c)
+    return out
+
+
+def _keys(df: pd.DataFrame, key_cols: tuple[str, ...]) -> Counter:
+    parts = [_as_text(df[c]).fillna("<NA>") for c in key_cols]
+    return Counter(zip(*parts, strict=True))
+
+
+def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | None = None,
+                         key_cols: tuple[str, ...] | None = None) -> list[str]:
     """Motivos por los que `new` perdería información respecto a `old` (lista vacía = se puede sustituir).
 
-    No basta con contar filas, columnas o grupos (3ª revisión de Codex): se exige que no desaparezca ningún grupo
-    concreto (equipo, premio…) y que ninguna columna tenga menos valores conocidos en ningún grupo. Así se detecta,
-    p. ej., una página de Boston que deja de traer los salarios aunque el CSV conserve sus 737 filas y 30 equipos."""
+    - No desaparece ninguna columna ni fila, ni ningún grupo (equipo, premio…).
+    - Ninguna columna tiene menos valores conocidos, en total y dentro de cada grupo. "Conocido" se mide como lo leerá
+      Silver: '', espacios o '--' son ausencias, y en columnas numéricas el valor tiene que poder convertirse a número.
+      (4ª revisión: una página de Boston con las celdas de salario vacías pasaba el control porque '' contaba como dato.)
+    - No desaparece ninguna clave de negocio (p. ej. equipo + jugador), contando repeticiones: un jugador sustituido
+      por una segunda fila de un compañero conserva filas y equipos, pero pierde una clave."""
     problems = []
     lost_cols = sorted(set(old.columns) - set(new.columns))
     if lost_cols:
@@ -116,36 +162,47 @@ def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | 
     if len(new) < len(old):
         problems.append(f"{len(old)} -> {len(new)} filas")
     common = [c for c in old.columns if c in new.columns]
+    numeric = _numeric_columns(old, common)
+    old_known, new_known = _known_values(old, common, numeric), _known_values(new, common, numeric)
+    worse = [c for c in common if new_known[c].sum() < old_known[c].sum()]
+    if worse:
+        problems.append(f"menos valores conocidos en {worse[:5]}")
     if group_col is not None:
         if group_col not in new.columns or group_col not in old.columns:
             return [*problems, f"falta la columna de agrupación {group_col}"]
-        lost_groups = sorted(set(old[group_col].dropna().astype(str)) - set(new[group_col].dropna().astype(str)))
+        old_groups, new_groups = _as_text(old[group_col]).fillna("<NA>"), _as_text(new[group_col]).fillna("<NA>")
+        lost_groups = sorted(set(old_groups) - set(new_groups))
         if lost_groups:
-            problems.append(f"grupos perdidos {lost_groups}")
-        old_cov = old[common].groupby(old[group_col].astype(str)).count()
-        new_cov = new[common].groupby(new[group_col].astype(str)).count().reindex(old_cov.index, fill_value=0)
-        worse = (new_cov < old_cov).stack()
-        worse = worse[worse]
-        if len(worse):
-            problems.append("menos valores conocidos en " + ", ".join(f"{g}.{c}" for g, c in worse.index[:5]))
-    else:
-        worse = [c for c in common if new[c].notna().sum() < old[c].notna().sum()]
-        if worse:
-            problems.append(f"menos valores conocidos en {worse}")
+            problems.append(f"grupos perdidos {lost_groups[:5]}")
+        old_cov = old_known.groupby(old_groups.to_numpy()).sum()
+        new_cov = new_known.groupby(new_groups.to_numpy()).sum().reindex(old_cov.index, fill_value=0)
+        by_group = (new_cov < old_cov).stack()
+        by_group = by_group[by_group]
+        if len(by_group):
+            problems.append("menos valores conocidos en " + ", ".join(f"{g}.{c}" for g, c in by_group.index[:5]))
+    if key_cols:
+        missing = [c for c in key_cols if c not in new.columns or c not in old.columns]
+        if missing:
+            return [*problems, f"faltan las columnas clave {missing}"]
+        lost_keys = _keys(old, key_cols) - _keys(new, key_cols)
+        if lost_keys:
+            problems.append(f"{sum(lost_keys.values())} claves perdidas, p. ej. {sorted(lost_keys)[:3]}")
     return problems
 
 
-def safe_write(df: pd.DataFrame, target: Path, group_col: str | None = None) -> bool:
+def safe_write(df: pd.DataFrame, target: Path, group_col: str | None = None,
+               key_cols: tuple[str, ...] | None = None) -> bool:
     """Escribe el CSV de forma atómica. Si ya existe, solo lo sustituye si el nuevo no pierde información
     (ver replacement_problems). Devuelve False si se niega a escribir."""
     if df.empty:
         print(f"  !! {target.name}: tabla vacía, no se escribe")
         return False
-    if group_col is not None and group_col not in df.columns:
-        print(f"  !! {target.name}: falta la columna {group_col}, no se escribe")
+    absent = [c for c in (group_col, *(key_cols or ())) if c is not None and c not in df.columns]
+    if absent:
+        print(f"  !! {target.name}: faltan las columnas {absent}, no se escribe")
         return False
     if target.exists():
-        problems = replacement_problems(pd.read_csv(target), df, group_col)
+        problems = replacement_problems(pd.read_csv(target, dtype=str, keep_default_na=False), df, group_col, key_cols)
         if problems:
             print(f"  !! {target.name}: el nuevo CSV pierde datos ({'; '.join(problems)}); se conserva el existente")
             return False
@@ -172,7 +229,7 @@ def scrape_playoffs(first: int, last: int, force: bool = False) -> None:
             if df.empty:  # algunos años el id de tabla es el genérico de la página
                 df = parse_table(html, kind if kind != "totals" else "totals_stats")
             df.insert(0, "season", season)
-            if safe_write(df, target, group_col="team_id"):
+            if safe_write(df, target, group_col="team_id", key_cols=("team_id", "player_id")):
                 print(f"  OK playoffs_{kind} {season}: {len(df)} filas")
 
 
@@ -188,7 +245,7 @@ def scrape_awards(seasons: list[int], force: bool = False) -> None:
     for season in seasons:
         html = fetch(f"/awards/awards_{season}.html", cache_only=force)
         if html is None:
-            print(f"  -- awards {season}: 404")
+            print(f"  -- awards {season}: sin página")
             continue
         shares, teams = [], []
         for tid, award in AWARD_TABLES.items():
@@ -204,13 +261,15 @@ def scrape_awards(seasons: list[int], force: bool = False) -> None:
         # el resumen dice lo que de verdad pasó con cada fichero (antes decía OK aunque se rechazara la escritura)
         results = {}
         for name, frames, group in (("votos", shares, "award"), ("quintetos", teams, "type")):
+            keys = (group, "player_id")
             if not frames:
                 results[name] = "sin datos"
                 continue
             df = pd.concat(frames, ignore_index=True)
             df.insert(0, "season", season)
             file = out / (f"award_shares_{season}.csv" if name == "votos" else f"end_of_season_teams_{season}.csv")
-            results[name] = f"{len(df)} escritos" if safe_write(df, file, group_col=group) else "se conserva el existente"
+            written = safe_write(df, file, group_col=group, key_cols=keys)
+            results[name] = f"{len(df)} escritos" if written else "se conserva el existente"
         status = "OK" if all(r.endswith("escritos") for r in results.values()) else "!!"
         print(f"  {status} awards {season}: votos {results['votos']}, quintetos {results['quintetos']}")
 
@@ -228,7 +287,7 @@ def scrape_salaries(seasons: list[int], force: bool = False) -> None:
         for team in teams:
             html = fetch(f"/teams/{team}/{season}.html", cache_only=force)
             if html is None:
-                print(f"  -- salaries {team} {season}: 404")
+                print(f"  -- salaries {team} {season}: sin página")
                 continue
             df = parse_table(html, "salaries2")
             if df.empty:
@@ -239,7 +298,7 @@ def scrape_salaries(seasons: list[int], force: bool = False) -> None:
         if frames:
             df = pd.concat(frames, ignore_index=True)
             df.insert(0, "season", season)
-            if safe_write(df, target, group_col="team"):
+            if safe_write(df, target, group_col="team", key_cols=("team", "player_id")):
                 print(f"  OK salaries {season}: {len(df)} filas de {len(frames)} equipos")
 
 

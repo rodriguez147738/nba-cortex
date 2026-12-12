@@ -134,6 +134,23 @@ def test_player_rebounds_isolated_row_is_fully_unknown():
     assert out.loc[1:, ["orb", "drb", "trb"]].notna().all().all() and out.loc[1:, "orb"].sum() == 4
 
 
+def test_player_rebounds_systematic_plus_isolated_never_leaves_component_above_total():
+    """4ª revisión: drb sistemático (0 en toda la temporada) y además una fila 2/0/1. Anular drb no basta:
+    2 ofensivos no caben en 1 rebote total, así que esa fila se trata como aislada (todo NULL)."""
+    df = _player_games(2, [(2, 0, 1), (1, 0, 1), (1, 0, 1), (1, 0, 1), (1, 0, 1)])
+    out = clean_impossible(clean_player_rebounds(df).assign(
+        **{c: 0 for c in BOX if c not in ("orb", "drb", "trb")}))
+    assert out.loc[0, ["orb", "drb", "trb"]].isna().all()
+    assert out.loc[1:, "orb"].tolist() == [1] * 4 and out.loc[1:, "trb"].tolist() == [1] * 4
+    assert out["drb"].isna().all()
+
+
+def test_clean_impossible_component_above_total_with_other_unknown():
+    row = {c: 0 for c in BOX} | {"orb": 5, "drb": None, "trb": 3}
+    out = clean_impossible(pd.DataFrame([row]))
+    assert pd.isna(out.loc[0, "orb"]) and out.loc[0, "trb"] == 3
+
+
 def test_team_rebound_mismatch_keeps_total():
     row = {c: 0 for c in BOX} | {"fg": 30, "fga": 80, "orb": 2, "drb": 3, "trb": 4}
     out = clean_impossible(pd.DataFrame([row]))
@@ -201,7 +218,42 @@ def test_replacement_problems_detects_silent_losses():
     assert replacement_problems(old, old, "team") == []
 
 
-def test_fetch_cache_only_makes_no_request(monkeypatch, tmp_path):
+def test_replacement_problems_blank_cells_are_missing():
+    """4ª revisión: el HTML trae '' (no None) en las celdas vacías; al releer el CSV son nulos. También '  ', '--'
+    y valores no numéricos en una columna numérica cuentan como pérdida."""
+    old = pd.DataFrame({"team": ["BOS", "BOS", "NYK"], "player_id": ["a", "b", "c"],
+                        "salary": ["$10,000", "$20,000", "$30,000"], "pos": ["G", "F", "C"]})
+    for bad in ("", "   ", "--", "abc"):
+        new = old.assign(salary=[bad, bad, "$30,000"])
+        assert replacement_problems(old, new, "team", ("team", "player_id")), bad
+    assert replacement_problems(old, old.assign(pos=["", "F", "C"]), "team")            # texto vacío también
+    # el mismo CSV releído como texto (celdas vacías = '') no se considera pérdida
+    reread = old.assign(pos=["G", "F", "C"], salary=["$10,000", "$20,000", "$30,000"])
+    assert replacement_problems(old.assign(pos=["G", "", "C"]), reread.assign(pos=["G", "", "C"]), "team") == []
+
+
+def test_replacement_problems_business_keys():
+    """Un jugador sustituido por una segunda fila de un compañero conserva filas y equipos, pero pierde su clave."""
+    old = pd.DataFrame({"team_id": ["ATL", "ATL", "BOS"], "player_id": ["alexani01", "bradlto01", "tatumja01"],
+                        "pts": ["82", "10", "200"]})
+    swapped = old.copy()
+    swapped.loc[0] = swapped.loc[1]
+    problems = replacement_problems(old, swapped, "team_id", ("team_id", "player_id"))
+    assert any("claves perdidas" in p and "alexani01" in p for p in problems)
+    assert replacement_problems(old, old.iloc[[2, 0, 1]], "team_id", ("team_id", "player_id")) == []  # orden da igual
+    assert replacement_problems(old, old.drop(columns="player_id"), "team_id", ("team_id", "player_id"))
+
+
+def test_safe_write_rejects_blank_regeneration(tmp_path):
+    target = tmp_path / "2026.csv"
+    full = pd.DataFrame({"season": 2026, "team": ["BOS", "BOS", "NYK"], "player_id": ["a", "b", "c"],
+                         "salary": ["$10", "$20", "$30"]})
+    assert safe_write(full, target, group_col="team", key_cols=("team", "player_id"))
+    assert not safe_write(full.assign(salary=["", "", "$30"]), target, group_col="team", key_cols=("team", "player_id"))
+    assert pd.read_csv(target)["salary"].tolist() == ["$10", "$20", "$30"]
+
+
+def test_fetch_cache_only_makes_no_request(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path)
 
     def no_network(*_a, **_k):
@@ -209,6 +261,25 @@ def test_fetch_cache_only_makes_no_request(monkeypatch, tmp_path):
 
     monkeypatch.setattr(scrape_bbref.requests, "get", no_network)
     assert scrape_bbref.fetch("/teams/BOS/2026.html", cache_only=True) is None
+    out = capsys.readouterr().out
+    assert "no está en caché" in out and "404" not in out
+
+
+def test_awards_summary_reports_cache_miss_and_rejections(monkeypatch, tmp_path, capsys):
+    """Sin caché no se habla de 404; y el resumen refleja la escritura rechazada."""
+    monkeypatch.setattr(scrape_bbref, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path / "_html_cache")
+    scrape_bbref.scrape_awards([2026], force=True)
+    out = capsys.readouterr().out
+    assert "no está en caché" in out and "sin página" in out and "404" not in out
+
+    html = ('<table id="mvp"><tbody><tr><td data-stat="player" data-append-csv="a01">A</td></tr></tbody></table>'
+            '<table id="leading_all_nba"><tbody><tr><td data-stat="player" data-append-csv="b01">B</td></tr></tbody></table>')
+    monkeypatch.setattr(scrape_bbref, "fetch", lambda *_a, **_k: html)
+    monkeypatch.setattr(scrape_bbref, "safe_write", lambda df, target, **_k: "award_shares" in target.name)
+    scrape_bbref.scrape_awards([2026], force=True)
+    out = capsys.readouterr().out
+    assert "!! awards 2026: votos 1 escritos, quintetos se conserva el existente" in out
 
 
 def test_game_minutes_regulation_overtime_and_fallback():

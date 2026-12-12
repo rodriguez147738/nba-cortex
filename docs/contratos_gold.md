@@ -27,7 +27,7 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 | `fact_salary` | 1 fila por contrato y temporada (1991+) | `—` | 17,517 | Antes de 2023 no hay equipo; `player_id` cruzado por nombre. |
 | `fact_payroll` | 1 fila por equipo y temporada (1991+) | `season, team_abbr` | 1,056 | Masa salarial (y ajustada por inflación hasta 2022). |
 | `obt_player_season` | 1 fila por jugador y temporada regular | `season, player_id` | 26,237 | **Tabla para ML (arquetipos)**: totales y promedios por partido (`*_per_g`), avanzadas, por 100 posesiones, tiro, posición, bio, premios, salario y playoffs (`po_*`: totales, promedios por partido y avanzadas). Filtrar con `qualified_500_min`. |
-| `obt_team_season` | 1 fila por equipo y temporada regular | `season, team_abbr` | 1,753 | **Tabla para ML (victoria y Montecarlo)**: fuerza en temporada regular, resultado en playoffs (`playoff_series_won`, `champion`) y nómina. |
+| `obt_team_season` | 1 fila por equipo y temporada regular | `season, team_abbr` | 1,753 | **Tabla para ML (victoria y Montecarlo)**: fuerza en temporada regular, resultado en playoffs (`playoff_series_won`, `champion`; NULL si `season_complete` es false) y nómina. |
 
 ### `dim_season`
 

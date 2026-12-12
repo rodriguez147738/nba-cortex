@@ -103,6 +103,21 @@ def test_made_playoffs_matches_playoff_games(gold):
     assert n == 16
 
 
+def test_incomplete_season_has_unknown_playoff_outcome(gold):
+    """4ª revisión: en la temporada en curso el resultado de playoffs es desconocido (NULL), no 0/false."""
+    rows = q(gold, """SELECT COUNT(*), COUNT(made_playoffs), COUNT(played_play_in), COUNT(playoff_series_won),
+                             COUNT(reached_finals), COUNT(champion)
+                      FROM obt_team_season WHERE NOT season_complete""")[0]
+    assert rows[0] == 30 and rows[1:] == (0, 0, 0, 0, 0)
+    complete = q(gold, """SELECT COUNT(*) FROM obt_team_season WHERE season_complete
+                          AND (playoff_series_won IS NULL OR reached_finals IS NULL OR champion IS NULL)""")[0][0]
+    assert complete == 0
+    teams = json.loads((paths.GOLD_EXPORTS / "team_seasons.json").read_text(encoding="utf-8"))
+    current = [t for t in teams if t["season"] == paths.LAST_COMPLETE_SEASON + 1]
+    assert current and all(t["season_complete"] is False and t["champion"] is None
+                           and t["playoff_series_won"] is None for t in current)
+
+
 def test_player_games_consistent_with_game(gold):
     """Todo jugador-partido tiene equipo, y su localía y victoria son las del partido consolidado."""
     bad = q(gold, """
@@ -130,6 +145,7 @@ def test_box_scores_have_no_impossible_values(gold):
     for table in ("fact_player_game", "fact_team_game", "fact_team_season"):
         n = q(gold, f"""SELECT COUNT(*) FROM {table}
                         WHERE fg > fga OR fg3 > fg3a OR ft > fta OR fg3 > fg OR fg3a > fga OR orb + drb <> trb
+                           OR orb > trb OR drb > trb
                            OR fg - fg3 > fga - fg3a OR 2 * fg + fg3 + ft <> pts""")[0][0]
         assert n == 0, f"{table}: {n} filas imposibles"
 
@@ -161,8 +177,28 @@ def test_historical_threes_kept_when_attempts_unknown(gold):
     assert lost_made == 0
     uta = q(gold, "SELECT fg3, fg3a FROM fact_team_season WHERE season = 1984 AND team_abbr = 'UTA' AND season_type = 'playoffs'")[0]
     assert uta[0] == 21 and uta[1] is None
-    sea = q(gold, "SELECT fg3, fg3a FROM fact_team_season WHERE season = 1983 AND team_abbr = 'SEA' AND season_type = 'playoffs'")[0]
-    assert sea[0] is not None and sea[1] is None
+    # SEA 1983 playoffs: 0 triples anotados (6 intentados por sus jugadores, intento de equipo no registrado)
+    sea = q(gold, """SELECT fg, fg3, fg3a, ft, pts FROM fact_team_season
+                     WHERE season = 1983 AND team_abbr = 'SEA' AND season_type = 'playoffs'""")[0]
+    assert sea == (79, 0, None, 35, 193)
+
+
+# Cobertura de referencia de los años con triples no registrados (4ª revisión, verificada por Codex): una pérdida
+# simultánea de fg, fg3 y ft no se ve en las invariantes, pero sí en el nº de filas conocidas y en las sumas.
+HISTORICAL_SHOOTING = {  # season: (filas con fg3, suma fg3, suma fg, suma ft)
+    1982: (454, 269, 19475, 9790),
+    1983: (1922, 1043, 83578, 40116),
+    1984: (2044, 1274, 88562, 46274),
+    1985: (2022, 1825, 88571, 45672),
+}
+
+
+def test_historical_shooting_coverage_reference(gold):
+    rows = gold.execute("""SELECT season, COUNT(fg3), SUM(fg3), SUM(fg), SUM(ft), COUNT(fg), COUNT(ft)
+                           FROM fact_team_game WHERE season BETWEEN 1982 AND 1985 GROUP BY season""").fetchall()
+    got = {r[0]: tuple(r[1:5]) for r in rows}
+    assert got == HISTORICAL_SHOOTING
+    assert all(r[1] == r[5] == r[6] for r in rows)  # fg, fg3 y ft conocidos en las mismas filas
 
 
 def test_opponent_gaps_do_not_erase_complete_team_stats(gold):

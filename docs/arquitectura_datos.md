@@ -50,7 +50,9 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     - anomalía sistemática: una columna a 0 en todos los partidos de la temporada del jugador (≥ 5) = no registrada
       en toda la temporada (O'Bannon 1996: defensivos y total; sus ofensivos se conservan);
     - fila aislada: sin corroboración, los tres valores de rebote pasan a nulo (Peeler 1995: eran de Anthony Miller,
-      error de atribución en origen).
+      error de atribución en origen). También la fila que, tras anular la columna sistemática, sigue siendo imposible
+      (un componente mayor que el total).
+  - Un componente de rebote conocido nunca supera al total, aunque el otro sea nulo (`orb ≤ trb`, `drb ≤ trb`).
   - Los agregados de playoffs solo suman una columna si está completa en todos los partidos, por separado para el
     equipo y para su rival (un partido dudoso de IND no borra las estadísticas completas de ATL).
 - **Errores de origen corregidos**:
@@ -73,6 +75,12 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   - Nombres con codificación rota en la descarga de BBRef (`Ã`, `Ä`): se regeneraron desde la caché en UTF-8.
 - **Clasificación para playoffs** (`made_playoffs`, `played_play_in`): se deriva de los partidos jugados. El indicador
   de Sumitro no es fiable (2026 sin actualizar y equipos de play-in marcados como clasificados en 2025).
+  En la temporada en curso (`season_complete = false`) la clasificación y el resultado de playoffs
+  (`playoff_series_won`, `reached_finals`, `champion`) son nulos, no 0/false: serían etiquetas falsas para ML.
+- **Protección de Bronze al re-descargar** (`scrape_bbref.py --force`): un CSV solo se sustituye si el nuevo no pierde
+  columnas, filas, grupos (equipo, premio), claves de negocio (equipo + jugador) ni valores conocidos en ningún grupo.
+  "Conocido" se mide como lo leerá Silver: celdas vacías, espacios o `--` son ausencias, y en columnas numéricas el valor
+  tiene que poder convertirse a número.
 - **Playoffs de 1954**: la liguilla (dígito de ronda 9 en el ID) se agrupa aparte de las eliminatorias, porque las mismas
   parejas se cruzaron en las dos fases.
 - **Jugadores traspasados**: Sumitro usa `TOT` o `2TM`/`3TM`… Se unifica en `TOT` con `is_season_total = true`.

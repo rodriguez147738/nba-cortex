@@ -15,9 +15,10 @@ NONNEG_FLOAT = Column(float, Check.ge(0), nullable=True)
 
 def _box_consistent(d) -> bool:
     """Invariantes del box score cuando todos sus términos se conocen: aciertos ≤ intentos, triples ≤ canastas,
-    canastas de 2 ≤ intentos de 2, orb + drb = trb y pts = 2·FG + 3P + FT."""
+    canastas de 2 ≤ intentos de 2, orb + drb = trb, orb ≤ trb, drb ≤ trb y pts = 2·FG + 3P + FT."""
     bad = [d[made] > d[att] for made, att in (("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta"), ("fg3", "fg"), ("fg3a", "fga"))]
     bad += [d["fg"] - d["fg3"] > d["fga"] - d["fg3a"], d["orb"] + d["drb"] != d["trb"],
+            d["orb"] > d["trb"], d["drb"] > d["trb"],  # también con el otro componente NULL
             2 * d["fg"] + d["fg3"] + d["ft"] != d["pts"]]
     return not any(b.fillna(False).astype(bool).any() for b in bad)
 
