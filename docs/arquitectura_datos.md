@@ -62,6 +62,12 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     atribuidas a ningún jugador.
   - **Robos y tapones de 1982-85 a 0**: un 0 de equipo con robos o tapones en sus jugadores no se registró. Si el box
     de jugadores está completo (sus puntos suman el marcador), el valor real es su suma; si no, nulo.
+  - **Estadísticas que aún no se contaban** (box scores partido a partido): las fuentes las guardan como 0, así que
+    antes de su primera temporada registrada en estas fuentes son nulas (los cortes son de disponibilidad en los box
+    scores de Eoin y Wyatt, no de la historia oficial: la BAA ya contaba asistencias en 1946-47): asistencias antes de 1948, rebotes antes de 1951; rebotes
+    ofensivos y defensivos, robos y tapones antes de 1974; pérdidas antes de 1978 y +/- antes de 1997
+    (`FIRST_RECORDED_SEASON` en `src/silver/games.py`, vigilado por el contrato de Silver). Los triples anteriores a
+    1980 siguen a 0: no existía la línea de tres.
   - **Minutos de jugador no registrados**: si todos los jugadores de un equipo tienen 0 minutos en un partido (Baylor,
     64 puntos en 1960), los minutos son nulos; el resto de su línea estadística se conserva.
 - **Errores de origen corregidos**:

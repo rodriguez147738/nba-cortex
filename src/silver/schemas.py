@@ -5,6 +5,7 @@ import pandera.pandas as pa
 from pandera.pandas import Check, Column, DataFrameSchema
 
 from src.common.paths import FIRST_SEASON, LAST_COMPLETE_SEASON
+from src.silver.games import FIRST_RECORDED_SEASON
 
 SEASON = Column(int, Check.in_range(FIRST_SEASON, LAST_COMPLETE_SEASON + 1))
 SEASON_TYPE = Column(str, Check.isin(["regular", "playoffs", "play_in"]))
@@ -24,6 +25,15 @@ def _box_consistent(d) -> bool:
 
 
 BOX_CONSISTENT = Check(_box_consistent, error="box score imposible (aciertos > intentos, rebotes o puntos que no suman)")
+
+
+def _recorded_in_era(d) -> bool:
+    """Ninguna estadística tiene valor antes de la temporada en que empezó a registrarse (un 0 ahí es "no se contaba")."""
+    return all(d.loc[d["season"] < first, col].isna().all()
+               for col, first in FIRST_RECORDED_SEASON.items() if col in d.columns)
+
+
+RECORDED_IN_ERA = Check(_recorded_in_era, error="estadística con valor antes de que se registrara (debe ser NULL)")
 
 TEAM_SEASONS_XREF = DataFrameSchema(
     {
@@ -95,6 +105,7 @@ TEAM_GAMES = DataFrameSchema(
         Check(lambda d: d.groupby("game_id")["game_minutes"].nunique().le(1).all(),
               error="los dos equipos de un partido con duración distinta"),
         BOX_CONSISTENT,
+        RECORDED_IN_ERA,
     ],
 )
 
@@ -115,6 +126,7 @@ PLAYER_GAMES = DataFrameSchema(
     unique=["game_id", "nba_person_id"],
     checks=[
         BOX_CONSISTENT,
+        RECORDED_IN_ERA,
         Check(lambda d: d[d["starter"].fillna(False).astype(bool)].groupby(["game_id", "franchise_id"]).size().eq(5).all(),
               error="un equipo con un número de titulares distinto de 5"),
     ],

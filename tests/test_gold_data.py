@@ -230,6 +230,29 @@ def test_no_unrecorded_zero_steals_blocks_in_team_games(gold):
     assert bad == 0
 
 
+def test_stats_are_null_before_they_were_recorded(gold):
+    """Antes de que la NBA las contara, robos, tapones, pérdidas, +/-… son NULL en los box scores, no 0 (Wilt no
+    tiene 0 robos de media: no se sabe). Desde su primera temporada sí hay valores."""
+    from src.silver.games import FIRST_RECORDED_SEASON
+    for table in ("fact_player_game", "fact_team_game"):
+        cols = {r[0] for r in q(gold, f"DESCRIBE {table}")}
+        for col, first in FIRST_RECORDED_SEASON.items():
+            if col not in cols:
+                continue
+            before = gold.execute(f"SELECT COUNT({col}) FROM {table} WHERE season < ?", [first]).fetchone()[0]
+            after = gold.execute(f"SELECT COUNT(*) FROM {table} WHERE season = ? AND {col} <> 0", [first]).fetchone()[0]
+            assert before == 0, f"{table}.{col} con valores antes de {first}"
+            assert after > 0, f"{table}.{col} sin valores en {first}"
+    wilt = q(gold, """SELECT COUNT(*), COUNT(stl), COUNT(tov), COUNT(plus_minus) FROM fact_player_game
+                      WHERE player_id = 'chambwi01'""")[0]
+    assert wilt[0] > 1000 and wilt[1:] == (0, 0, 0)
+    assert q(gold, "SELECT COUNT(*) FROM fact_player_game WHERE season < 1980 AND fg3 <> 0")[0][0] == 0
+    assert q(gold, "SELECT COUNT(fg3) FROM fact_player_game WHERE season = 1979")[0][0] > 0   # 0 real, no NULL
+    # el agregado de playoffs también: STL 1961 tenía 0 robos y tapones (propios y del rival) de partidos sin el dato
+    assert q(gold, """SELECT stl, blk, opp_stl, opp_blk FROM fact_team_season
+                      WHERE season = 1961 AND team_abbr = 'STL' AND season_type = 'playoffs'""") == [(None, None, None, None)]
+
+
 def test_unrecorded_player_minutes_are_null(gold):
     """8ª revisión: Baylor 1960 (64 puntos), Mikan 1952 y Chamberlain 1969 no tienen minutos registrados."""
     rows = q(gold, """SELECT minutes FROM fact_player_game

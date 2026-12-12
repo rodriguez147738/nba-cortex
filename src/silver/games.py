@@ -161,7 +161,7 @@ def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     df = df.drop(columns=["team_minutes", "player_minutes", *_PLAYER_SUMS])
     cols = list(df.columns)
     cols.insert(cols.index("fg"), cols.pop(cols.index("game_minutes")))
-    return clean_impossible(df[cols])
+    return clean_impossible(clean_unrecorded_by_era(df[cols]))
 
 
 def _snap_minutes(m: pd.Series, tolerance: float) -> pd.Series:
@@ -234,6 +234,29 @@ def reconcile_team_with_players(df: pd.DataFrame) -> pd.DataFrame:
     players_ok = _mask(2 * df["p_fg"] + df["p_fg3"] + df["p_ft"] == df["pts"])
     for c in ("fg", "fg3", "ft"):
         df.loc[wrong_pts & players_ok, c] = df.loc[wrong_pts & players_ok, f"p_{c}"]
+    return df
+
+
+# Primera temporada en que cada estadística se registra en los box scores partido a partido (comprobado en las
+# fuentes: antes, todas las filas valen 0). Antes de esa temporada el 0 significa "no se contaba": NULL.
+# Los triples no están: antes de 1980 no había línea de tres y el 0 es real.
+FIRST_RECORDED_SEASON = {
+    "ast": 1948,          # 1946-47: los box de jugador de esa temporada no traen asistencias
+    "trb": 1951,          # rebotes desde 1950-51
+    "orb": 1974, "drb": 1974, "stl": 1974, "blk": 1974,   # desde 1973-74
+    "tov": 1978,          # pérdidas desde 1977-78
+    "plus_minus": 1997,   # +/- desde 1996-97
+}
+
+
+def clean_unrecorded_by_era(df: pd.DataFrame) -> pd.DataFrame:
+    """Estadísticas anteriores a su primera temporada registrada (FIRST_RECORDED_SEASON) -> NULL: las fuentes las
+    guardan como 0 (robos de Wilt Chamberlain, +/- de Michael Jordan) y sesgarían cualquier media."""
+    df = df.copy()
+    for col, first in FIRST_RECORDED_SEASON.items():
+        if col in df.columns:
+            df[col] = df[col].astype("Int64")
+            df.loc[df["season"] < first, col] = pd.NA
     return df
 
 
@@ -350,7 +373,7 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     ).df()
     df["starter"] = validate_starters(df)
     df["minutes"] = clean_unrecorded_minutes(df)
-    return clean_impossible(clean_player_rebounds(df))
+    return clean_impossible(clean_player_rebounds(clean_unrecorded_by_era(df)))
 
 
 def clean_unrecorded_minutes(df: pd.DataFrame) -> pd.Series:
