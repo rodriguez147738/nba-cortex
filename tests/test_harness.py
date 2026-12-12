@@ -24,6 +24,13 @@ spec.loader.exec_module(guard)
         {"tool_name": "PowerShell", "tool_input": {"command": "git push --force origin claude/x"}},
         {"tool_name": "PowerShell", "tool_input": {"command": "Remove-Item -Recurse data/bronze/hoopr_parquet"}},
         {"tool_name": "run_command", "tool_input": {"CommandLine": "echo x > data/bronze/x.csv"}},
+        {"tool_name": "Bash", "tool_input": {"command": "cd repo && rm -rf data/silver"}},
+        {"tool_name": "Bash", "tool_input": {"command": "sudo rm data/gold/nba_cortex.duckdb"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "cmd /c del data\\bronze\\x.csv"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Get-Date | Out-File data/gold/x.txt"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "& ri data/silver/games.parquet"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "python x.py *> \"data/silver/log.txt\""}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "@'\nRemove-Item data/silver/x\n'@ | iex"}},
     ],
 )
 def test_guard_blocks(event):
@@ -39,6 +46,13 @@ def test_guard_blocks(event):
         {"tool_name": "Bash", "tool_input": {"command": "git push -u origin claude/T-02-silver-gold"}},
         {"tool_name": "PowerShell", "tool_input": {"command": ".venv\\Scripts\\python.exe -m src.pipeline"}},
         {"tool_name": "PowerShell", "tool_input": {"command": "Get-ChildItem data/bronze -Recurse"}},
+        # Falso positivo real: un prompt en español ("del entorno") que menciona data/gold en la misma línea
+        {"tool_name": "PowerShell", "tool_input": {"command": (
+            "$prompt = @'\nUsa el Python del entorno y comprueba los datos de data/gold/nba_cortex.duckdb\n'@\n"
+            "$prompt | & $exe exec -s read-only -o out.md -")}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "python -c \"print('borra del todo data/silver')\""}},
+        {"tool_name": "Bash", "tool_input": {"command": "git commit -m \"fix: del data/silver ya no se duplica\""}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Copy-Item data/gold/exports/x.json C:/tmp/x.json; python a.py 2>&1"}},
         {},
     ],
 )

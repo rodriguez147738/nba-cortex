@@ -17,12 +17,18 @@ PROTECTED_DATA = re.compile(r"(^|[\\/\s\"'=:])data[\\/](bronze|silver|gold)([\\/
 SECRETS = re.compile(r"(^|[\\/\s\"'=:])(\.env(\.[\w-]+)?|secrets[\\/])(\s|$|[\"'])", re.I)
 PUSH_MAIN = re.compile(r"\bgit\s+push\b[^\n;|&]*\b(main|master)\b", re.I)
 PUSH_FORCE = re.compile(r"\bgit\s+push\b[^\n;|&]*(--force\b|-f\b)", re.I)
-DESTRUCTIVE = re.compile(
-    r"\b(rm|rmdir|del|erase|Remove-Item|Move-Item|mv|Clear-Content|Set-Content|Out-File)\b[^\n;|&]*"
-    r"data[\\/](bronze|silver|gold)",
-    re.I,
-)
-REDIRECT_INTO_DATA = re.compile(r">{1,2}\s*[\"']?[^\s\"']*data[\\/](bronze|silver|gold)", re.I)
+# Verbos que borran o sobrescriben (con sus alias de PowerShell). Solo cuentan en posición de comando: la palabra
+# "del" de un texto en español ("el Python del entorno ... data/gold") no es el comando del de Windows.
+DESTRUCTIVE_VERBS = {
+    "rm", "rmdir", "rd", "ri", "del", "erase", "remove-item", "mv", "move", "mi", "move-item",
+    "clear-content", "clc", "set-content", "sc", "add-content", "ac", "out-file", "tee", "tee-object", "truncate", "shred",
+}
+COMMAND_PREFIXES = {"sudo", "&", ".", "call", "cmd", "cmd.exe", "/c", "/k", "xargs", "command", "exec", "nohup"}
+PROTECTED_IN_TEXT = re.compile(r"data[\\/](bronze|silver|gold)", re.I)
+HERE_STRING = re.compile(r"@(['\"])\r?\n.*?\r?\n\1@|<<-?\s*['\"]?(\w+)['\"]?\n.*?\n\2\b", re.S)
+EXECUTED_HERE_STRING = re.compile(r"\|\s*(iex|invoke-expression|powershell|pwsh|bash|sh|zsh|cmd)(\.exe)?\b", re.I)
+STATEMENT_SPLIT = re.compile(r"\r?\n|;|&&|\|\||\||(?<![<>&])&(?![>&])")
+REDIRECT_INTO_DATA = re.compile(r"(?<![-\w])\d?>{1,2}\s*[\"']?[^\s\"']*data[\\/](bronze|silver|gold)", re.I)
 
 WRITE_TOOLS = re.compile(r"edit|write|patch|create|replace|notebook|save", re.I)
 READ_TOOLS = re.compile(r"read|view|open|cat", re.I)
@@ -62,6 +68,28 @@ def target_paths(obj) -> list[str]:
     return found
 
 
+def _first_command(statement: str) -> str:
+    """Primer token de una instrucción de shell, saltando prefijos como sudo, & o cmd /c."""
+    tokens = statement.strip().lstrip("({").split()
+    while tokens and tokens[0].lower().strip("\"'") in COMMAND_PREFIXES:
+        tokens = tokens[1:]
+    if not tokens:
+        return ""
+    return re.split(r"[\\/]", tokens[0].strip("\"'"))[-1].lower()
+
+
+def shell_writes_protected_data(cmd: str) -> bool:
+    """¿Borra o sobrescribe data/bronze|silver|gold? Se ignora el texto de here-strings (prompts, mensajes)."""
+    # un here-string que se ejecuta como código (| iex, | bash...) sí cuenta
+    code = cmd if EXECUTED_HERE_STRING.search(cmd) else HERE_STRING.sub(" ", cmd)
+    for statement in STATEMENT_SPLIT.split(code):
+        if not PROTECTED_IN_TEXT.search(statement):
+            continue
+        if _first_command(statement) in DESTRUCTIVE_VERBS or REDIRECT_INTO_DATA.search(statement):
+            return True
+    return False
+
+
 def decide(event: dict) -> str | None:
     """Devuelve el motivo de bloqueo o None si se permite."""
     tool = str(event.get("tool_name") or event.get("tool") or event.get("name") or "")
@@ -76,7 +104,7 @@ def decide(event: dict) -> str | None:
             return "Push a main/master bloqueado: trabaja en una rama y abre una PR."
         if PUSH_FORCE.search(cmd):
             return "Push forzado bloqueado."
-        if DESTRUCTIVE.search(cmd) or REDIRECT_INTO_DATA.search(cmd):
+        if shell_writes_protected_data(cmd):
             return "No se borra ni sobrescribe data/ desde la shell: Bronze es inmutable y Silver/Gold los genera `python -m src.pipeline`."
         if re.search(r"\b(cat|type|Get-Content|more)\b[^\n;|&]*\.env\b", cmd, re.I):
             return "Lectura de secretos (.env) bloqueada."
