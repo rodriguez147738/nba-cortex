@@ -1,0 +1,516 @@
+"""Tests unitarios de las transformaciones Silver con datos sintéticos (no necesitan data/)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+import pytest
+
+from src.common.bronze import sql_path
+from src.ingestion import scrape_bbref
+from src.ingestion.scrape_bbref import replacement_problems, safe_write
+from src.quality.coverage_report import _ranges
+from src.silver.games import (
+    PLAYED_SQL,
+    clean_box_zeros,
+    clean_impossible,
+    clean_player_rebounds,
+    clean_unrecorded_minutes,
+    reconcile_team_with_players,
+    resolve_game_minutes,
+    validate_starters,
+)
+from src.silver.player_seasons import _per100_rename
+from src.silver.players import match_players
+from src.silver.playoffs import series_from_games, stage_from_game_id
+from src.silver.team_seasons import FILL_FROM_PLAYERS, _possessions, fill_from_player_totals
+
+BOX = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
+
+
+def _game(season, day, home, away, home_win):
+    abbr = {1: "AAA", 2: "BBB", 3: "CCC", 4: "DDD"}
+    return {"season": season, "game_date": pd.Timestamp(f"{season}-05-{day:02d}"), "home_franchise_id": home,
+            "away_franchise_id": away, "home_team_abbr": abbr[home], "away_team_abbr": abbr[away], "home_win": home_win}
+
+
+def test_series_rounds_and_champion():
+    # Semifinales: 1 gana a 2 (2-1), 3 gana a 4 (2-0). Final: 3 gana a 1 (2-1).
+    games = pd.DataFrame([
+        _game(2000, 1, 1, 2, True), _game(2000, 2, 2, 1, True), _game(2000, 3, 1, 2, True),
+        _game(2000, 1, 3, 4, True), _game(2000, 2, 4, 3, False),
+        _game(2000, 10, 1, 3, False), _game(2000, 11, 3, 1, False), _game(2000, 12, 3, 1, True),
+    ])
+    s = series_from_games(games).set_index("winner_abbr")
+    assert s.loc["CCC"].query("loser_abbr == 'AAA'")["round_name"].item() == "Finals"
+    assert s.loc["CCC"].query("loser_abbr == 'AAA'")["series_result"].item() == "2-1"
+    assert s.loc["AAA", "round_num"] == 1 and s.loc["AAA", "round_name"] == "Conference Finals"
+    assert (s["depth_from_finals"] == 0).sum() == 1
+
+
+def test_series_with_bye_team():
+    # 4 tiene bye: juega solo la Final contra el ganador de 1-2.
+    games = pd.DataFrame([
+        _game(1950, 1, 1, 2, True), _game(1950, 2, 1, 2, True),
+        _game(1950, 10, 4, 1, True), _game(1950, 11, 4, 1, True),
+    ])
+    s = series_from_games(games)
+    final = s[s["depth_from_finals"] == 0].iloc[0]
+    assert (final["winner_abbr"], final["loser_abbr"]) == ("DDD", "AAA")
+    assert s["round_num"].max() == 2
+
+
+def test_match_players_is_one_to_one_and_ordered():
+    bb = pd.DataFrame({
+        "player_id": ["jamesle01", "smithjo01", "smithjo02", "doncilu01"],
+        "norm": ["lebron james", "john smith", "john smith", "luka doncic"],
+        "birth_date": pd.to_datetime(["1984-12-30", "1950-01-01", "1960-01-01", None]),
+        "from_season": [2004, 1972, 1982, 2019],
+    })
+    nba = pd.DataFrame({
+        "nba_person_id": [2544, 10, 11, 1629029],
+        "norm": ["lebron james", "john smith", "john smith", "luka doncic"],
+        "birth_date": pd.to_datetime(["1984-12-30", "1950-01-01", "1960-01-01", None]),
+        "from_season": [2004, 1972, 1982, 2019],
+    })
+    x = match_players(bb, nba).set_index("player_id")
+    assert x.loc["jamesle01", "nba_person_id"] == 2544
+    assert x.loc["smithjo01", "nba_person_id"] == 10 and x.loc["smithjo02", "nba_person_id"] == 11
+    assert x.loc["doncilu01", "match_method"] == "name+debut"
+    assert x["nba_person_id"].is_unique
+
+
+def test_clean_box_zeros_marks_impossible_values_as_missing():
+    cols = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
+    df = pd.DataFrame([
+        dict.fromkeys(cols, 0),                                   # box score ausente
+        {**dict.fromkeys(cols, 10), "tov": 0},                     # pérdidas no registradas
+        {**dict.fromkeys(cols, 10), "orb": 0, "drb": 0},           # rebotes no registrados
+        dict.fromkeys(cols, 10),                                   # completo
+    ])
+    out = clean_box_zeros(df)
+    assert out.loc[0, cols].isna().all()
+    assert pd.isna(out.loc[1, "tov"]) and out.loc[1, "fga"] == 10
+    assert pd.isna(out.loc[2, "orb"]) and pd.isna(out.loc[2, "drb"])
+    assert out.loc[3, cols].notna().all()
+
+
+def test_clean_impossible_nulls_unrecorded_attempts_and_rebound_split():
+    ok = {"fg": 40, "fga": 85, "fg3": 10, "fg3a": 30, "ft": 15, "fta": 20, "orb": 10, "drb": 30, "trb": 40,
+          "ast": 20, "stl": 5, "blk": 4, "tov": 12, "pf": 20}
+    df = pd.DataFrame([
+        ok,
+        {**ok, "fg3": 21, "fg3a": 0},          # UTA 1984: 21 triples de 0 intentos
+        {**ok, "orb": 0, "drb": 0},            # rebotes antes de 1974: 0 + 0 con total conocido
+        {**ok, "fg3": 41, "fg3a": 50},         # más triples que canastas
+    ])
+    out = clean_impossible(df)
+    assert out.loc[0, BOX].notna().all()
+    assert out.loc[1, "fg3"] == 21 and pd.isna(out.loc[1, "fg3a"])
+    assert out.loc[2, "trb"] == 40 and pd.isna(out.loc[2, "orb"]) and pd.isna(out.loc[2, "drb"])
+    assert pd.isna(out.loc[3, "fg3"]) and pd.isna(out.loc[3, "fg3a"]) and out.loc[3, "fg"] == 40
+
+
+def _player_games(person, rebounds):
+    return pd.DataFrame([{"nba_person_id": person, "season": 1996, "season_type": "regular",
+                          "orb": o, "drb": d, "trb": t} for o, d, t in rebounds])
+
+
+def test_player_rebounds_systematic_column_is_unrecorded_for_whole_season():
+    """O'Bannon 1996: defensivos y total a 0 en TODOS sus partidos (también en los 0/0/0, que ocultaban rebotes):
+    esas columnas no se registraron. Los ofensivos, que sí cuadran, se conservan."""
+    df = _player_games(709, [(1, 0, 0), (2, 0, 0), (0, 0, 0), (0, 0, 0), (3, 0, 0), (0, 0, 0)])
+    out = clean_player_rebounds(df)
+    assert out["orb"].sum() == 6
+    assert out["drb"].isna().all() and out["trb"].isna().all()
+
+
+def test_player_rebounds_isolated_row_is_fully_unknown():
+    """Peeler 1995 (0029400099): una fila aislada 3/0/0 en una temporada con rebotes normales. Eran de Anthony
+    Miller (error de atribución en origen): sin corroboración no se conserva ningún componente."""
+    df = _player_games(1, [(3, 0, 0), (1, 2, 3), (0, 4, 4), (2, 1, 3), (1, 1, 2), (0, 3, 3)])
+    out = clean_player_rebounds(df)
+    assert out.loc[0, ["orb", "drb", "trb"]].isna().all()
+    assert out.loc[1:, ["orb", "drb", "trb"]].notna().all().all() and out.loc[1:, "orb"].sum() == 4
+
+
+def test_player_rebounds_systematic_plus_isolated_never_leaves_component_above_total():
+    """4ª revisión: drb sistemático (0 en toda la temporada) y además una fila 2/0/1. Anular drb no basta:
+    2 ofensivos no caben en 1 rebote total, así que esa fila se trata como aislada (todo NULL)."""
+    df = _player_games(2, [(2, 0, 1), (1, 0, 1), (1, 0, 1), (1, 0, 1), (1, 0, 1)])
+    out = clean_impossible(clean_player_rebounds(df).assign(
+        **{c: 0 for c in BOX if c not in ("orb", "drb", "trb")}))
+    assert out.loc[0, ["orb", "drb", "trb"]].isna().all()
+    assert out.loc[1:, "orb"].tolist() == [1] * 4 and out.loc[1:, "trb"].tolist() == [1] * 4
+    assert out["drb"].isna().all()
+
+
+def test_clean_impossible_component_above_total_with_other_unknown():
+    row = {c: 0 for c in BOX} | {"orb": 5, "drb": None, "trb": 3}
+    out = clean_impossible(pd.DataFrame([row]))
+    assert pd.isna(out.loc[0, "orb"]) and out.loc[0, "trb"] == 3
+
+
+def test_team_rebound_mismatch_keeps_total():
+    row = {c: 0 for c in BOX} | {"fg": 30, "fga": 80, "orb": 2, "drb": 3, "trb": 4}
+    out = clean_impossible(pd.DataFrame([row]))
+    assert pd.isna(out.loc[0, "orb"]) and pd.isna(out.loc[0, "drb"]) and out.loc[0, "trb"] == 4
+
+
+def test_clean_impossible_two_point_and_points_invariants():
+    base = {"fg": 5, "fga": 10, "fg3": 1, "fg3a": 3, "ft": 2, "fta": 2, "orb": 1, "drb": 2, "trb": 3,
+            "ast": 0, "stl": 0, "blk": 0, "tov": 0, "pf": 0}
+    df = pd.DataFrame([
+        {**base, "pts": 13},                                         # 2·5 + 1 + 2: correcto
+        {**base, "fg": 0, "fga": 0, "fg3": 0, "fg3a": 2, "pts": 2},   # Spud Webb: 2 triples intentados y 0 tiros
+        {**base, "fg": 1, "fga": 1, "fg3": 0, "fg3a": 1, "pts": 4},   # Lance Blanks: canasta de 2 sin intento de 2
+        {**base, "pts": 20},                                         # puntos que no cuadran con las canastas
+    ])
+    out = clean_impossible(df)
+    assert out.loc[0, ["fg", "fga", "fg3", "fg3a", "ft"]].notna().all()
+    assert pd.isna(out.loc[1, "fga"]) and pd.isna(out.loc[1, "fg3a"])
+    assert pd.isna(out.loc[2, "fga"]) and pd.isna(out.loc[2, "fg3a"])
+    assert out.loc[3, ["fg", "fg3", "ft"]].isna().all() and out.loc[3, "pts"] == 20 and out.loc[3, "fga"] == 10
+
+
+def test_reconcile_team_with_players_decides_which_value_is_wrong():
+    base = {"fg": 40, "fga": 85, "fg3": 5, "fg3a": 15, "ft": 15, "fta": 20, "orb": 10, "drb": 30, "trb": 40,
+            "ast": 20, "stl": 5, "blk": 4, "tov": 12, "pf": 20, "pts": 100,
+            "p_fg": 40, "p_fg3": 5, "p_fg3a": 15, "p_ft": 15, "p_orb": 10, "p_drb": 30,
+            "p_stl": 5, "p_blk": 4, "p_pts": 100, "n_players": 10, "n_stl": 10, "n_blk": 10}
+    df = pd.DataFrame([
+        {**base, "trb": 38},                                      # total erróneo; los jugadores corroboran el desglose
+        # UTA 1984: 21 triples de 0 intentados; sus jugadores, 21 de 58. Intento no registrado; los 21 se conservan
+        {**base, "fg3": 21, "fg3a": 0, "p_fg3": 21, "p_fg3a": 58, "fg": 32, "p_fg": 32, "pts": 100},
+        {**base, "fg": 12, "p_fg": 40},                           # MNL 1952: 12 canastas; los jugadores suman 40
+        # 8ª revisión: robos y tapones a 0 en el equipo con datos en sus jugadores (1982-85)
+        {**base, "stl": 0, "blk": 0, "p_stl": 9, "p_blk": 6},     # box de jugadores completo: su suma es el real
+        {**base, "stl": 0, "blk": 0, "p_stl": 9, "p_blk": 6, "p_pts": 90},   # faltan jugadores: NULL
+        {**base, "stl": 0, "p_stl": 9, "n_stl": 9},               # a un jugador le falta el dato: NULL
+        {**base, "stl": 0, "blk": 0, "p_stl": 0, "p_blk": 0},     # 0 corroborado por los jugadores: se conserva
+    ]).astype({c: "Int64" for c in base})
+    out = reconcile_team_with_players(df)
+    assert out.loc[0, "trb"] == 40
+    assert out.loc[1, "fg3"] == 21 and pd.isna(out.loc[1, "fg3a"])
+    assert out.loc[2, "fg"] == 40
+    assert (out.loc[3, "stl"], out.loc[3, "blk"]) == (9, 6)
+    assert pd.isna(out.loc[4, "stl"]) and pd.isna(out.loc[4, "blk"])
+    assert pd.isna(out.loc[5, "stl"]) and out.loc[5, "blk"] == 4
+    assert (out.loc[6, "stl"], out.loc[6, "blk"]) == (0, 0)
+
+
+def test_unrecorded_player_minutes_become_null():
+    """8ª revisión: un equipo con 0 minutos en todos sus jugadores no registró minutos (Baylor 1960, 64 puntos);
+    un 0 aislado es un redondeo legítimo (Prosper, 53 s)."""
+    df = pd.DataFrame({"game_id": ["g1"] * 4 + ["g2"] * 2, "franchise_id": [1, 1, 2, 2, 1, 1],
+                       "minutes": [0.0, 0.0, 0.0, None, 30.0, 0.0]})
+    out = clean_unrecorded_minutes(df)
+    assert out[:4].isna().all()
+    assert out[4:].tolist() == [30.0, 0.0]
+
+
+def test_playoff_team_totals_filled_from_bbref_players():
+    """8ª revisión: robos y tapones de BBRef corrigen los ceros no registrados; el resto solo rellena huecos."""
+    na = pd.NA
+    cols = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "pf", "stl", "blk", "pts"]
+    teams = pd.DataFrame(
+        [[170, 404, 1, 3, 80, 100, na, na, 190, 90, 120, 0, 0, 421],          # ATL 1984: rebotes sin desglose
+         [1003, 1879, 5, 20, 400, 500, 300, 603, 903, 600, 500, 170, 143, 2411],
+         [na, na, na, na, na, na, na, na, na, na, na, na, na, 300],           # BOS 1960: box incompleto
+         [na, na, na, na, na, na, na, na, na, na, na, na, na, 301]],          # BBRef no cuadra con el marcador
+        columns=cols).astype("Float64")
+    teams.insert(0, "team_abbr", ["ATL", "LAL", "BOS", "SYR"])
+    teams.insert(0, "season", [1984, 1984, 1960, 1960])
+    players = pd.DataFrame(
+        [[171, 404, 1, 3, 79, 100, 60, 130, 190, 91, 120, 39, 23, 421],
+         [1003, 1879, 5, 20, 400, 500, 300, 600, 900, 600, 500, 173, 143, 2411],
+         [110, 250, None, None, 80, 100, None, None, 200, 50, 70, None, None, 300],
+         [110, 250, None, None, 80, 100, None, None, 200, 50, 70, None, None, 300]],
+        columns=cols)
+    players.insert(0, "team_abbr", ["ATL", "LAL", "BOS", "SYR"])
+    players.insert(0, "season", [1984, 1984, 1960, 1960])
+    out = fill_from_player_totals(teams.copy(), players[["season", "team_abbr", *FILL_FROM_PLAYERS]])
+    assert (out.loc[0, "stl"], out.loc[0, "blk"], out.loc[1, "stl"]) == (39, 23, 173)   # BBRef manda
+    assert pd.isna(out.loc[2, "stl"])                                  # antes de 1974 no se registraban
+    assert out.loc[0, "fg"] == 170 and out.loc[1, "drb"] == 603        # grupos completos: no se tocan
+    assert (out.loc[0, "orb"], out.loc[0, "drb"], out.loc[0, "trb"]) == (60, 130, 190)  # hueco: grupo entero
+    assert (out.loc[2, "fg"], out.loc[2, "fga"], out.loc[2, "trb"]) == (110, 250, 200)
+    assert pd.isna(out.loc[2, "fg3"])                                  # sin línea de triples
+    assert pd.isna(out.loc[3, "fg"]) and out.loc[3, "trb"] == 200      # 2·110 + 80 ≠ 301: el tiro no se rellena
+
+
+def test_ranges_compacts_seasons():
+    assert _ranges([1997, 1998, 1999, 2003, 2020, 2021]) == "1997–1999, 2003, 2020–2021"
+    assert _ranges([]) == "ninguna"
+
+
+def test_safe_write_never_loses_data(tmp_path):
+    target = tmp_path / "2026.csv"
+    full = pd.DataFrame({"season": 2026, "team": ["BOS", "NYK", "LAL"], "salary": [1, 2, 3]})
+    assert safe_write(full, target, group_col="team")
+    assert not safe_write(full.iloc[:1], target, group_col="team")             # una sola plantilla
+    assert not safe_write(full.iloc[0:0], target)                              # tabla vacía
+    assert not safe_write(full.drop(columns="salary"), target)                 # pierde una columna
+    assert len(pd.read_csv(target)) == 3 and not list(tmp_path.glob("*.tmp"))
+    extra = full.iloc[:1].assign(salary=4)
+    assert safe_write(pd.concat([full, extra]), target, group_col="team")         # más filas: sí
+    assert len(pd.read_csv(target)) == 4
+    assert not safe_write(pd.concat([full, extra, extra]), target, group_col="team")  # pero no filas idénticas
+    assert not safe_write(full.drop(columns="team"), target, group_col="team")    # sin columna de agrupación
+
+
+def test_replacement_problems_detects_silent_losses():
+    """3ª revisión: mismas filas, columnas y nº de equipos, pero datos perdidos."""
+    old = pd.DataFrame({"team": ["BOS", "BOS", "NYK", "LAL"], "salary": [10, 20, 30, 40]})
+    no_bos_salaries = old.assign(salary=[None, None, 30, 40])        # Boston deja de traer importes
+    swapped = old.assign(team=["BOS", "BOS", "NYK", "MIA"])           # LAL sustituido por MIA
+    assert replacement_problems(old, no_bos_salaries, "team")
+    assert replacement_problems(old, swapped, "team")
+    assert replacement_problems(old, no_bos_salaries)                  # también sin agrupación
+    assert replacement_problems(old, old, "team") == []
+
+
+def test_replacement_problems_blank_cells_are_missing():
+    """4ª revisión: el HTML trae '' (no None) en las celdas vacías; al releer el CSV son nulos. También '  ', '--'
+    y valores no numéricos en una columna numérica cuentan como pérdida."""
+    old = pd.DataFrame({"team": ["BOS", "BOS", "NYK"], "player_id": ["a", "b", "c"],
+                        "salary": ["$10,000", "$20,000", "$30,000"], "pos": ["G", "F", "C"]})
+    for bad in ("", "   ", "--", "abc", "20%"):
+        new = old.assign(salary=[bad, bad, "$30,000"])
+        assert replacement_problems(old, new, "team", ("team", "player_id"), scrape_bbref.SALARY_PARSERS), bad
+    assert replacement_problems(old, old.assign(pos=["", "F", "C"]), "team")            # texto vacío también
+    # el mismo CSV releído como texto (celdas vacías = '') no se considera pérdida
+    reread = old.assign(pos=["G", "F", "C"], salary=["$10,000", "$20,000", "$30,000"])
+    assert replacement_problems(old.assign(pos=["G", "", "C"]), reread.assign(pos=["G", "", "C"]), "team") == []
+
+
+def test_replacement_problems_business_keys():
+    """Un jugador sustituido por una segunda fila de un compañero conserva filas y equipos, pero pierde su clave."""
+    old = pd.DataFrame({"team_id": ["ATL", "ATL", "BOS"], "player_id": ["alexani01", "bradlto01", "tatumja01"],
+                        "pts": ["82", "10", "200"]})
+    swapped = old.copy()
+    swapped.loc[0] = swapped.loc[1]
+    problems = replacement_problems(old, swapped, "team_id", ("team_id", "player_id"))
+    assert any("claves perdidas" in p and "alexani01" in p for p in problems)
+    assert replacement_problems(old, old.iloc[[2, 0, 1]], "team_id", ("team_id", "player_id")) == []  # orden da igual
+    assert replacement_problems(old, old.drop(columns="player_id"), "team_id", ("team_id", "player_id"))
+
+
+def test_replacement_uses_silver_conversions():
+    """5ª revisión: '82%', '8 2' o '82,' no son números para Silver, así que tampoco cuentan como conocidos aquí."""
+    from src.common.numbers import money, to_number
+    from src.silver import salaries
+
+    assert salaries._money is money
+    assert to_number(pd.Series(["82", "82%", "8 2", "82,", ".380"])).isna().tolist() == [False, True, True, True, False]
+    old = pd.DataFrame({"team_id": ["ATL", "ATL"], "player_id": ["a", "b"], "pts": ["82", "10"]})
+    for bad in ("82%", "8 2", "82,"):
+        assert replacement_problems(old, old.assign(pts=[bad, "10"]), "team_id", ("team_id", "player_id")), bad
+
+
+def test_replacement_compensated_loss_and_duplicates():
+    """5ª revisión: perder el salario de un jugador y ganar uno de un compañero deja igual el recuento del equipo,
+    pero no el del jugador; y una fila de más de una clave existente cambiaría los agregados de Silver."""
+    old = pd.DataFrame({"team": ["BOS", "BOS", "BOS"], "player_id": ["tatumja01", "luisrj01", "brownja02"],
+                        "salary": ["$54,126,450", "", "$53,000,000"]})
+    keys, parsers = ("team", "player_id"), scrape_bbref.SALARY_PARSERS
+    compensated = old.assign(salary=["", "$100,000", "$53,000,000"])
+    assert any("por jugador" in p for p in replacement_problems(old, compensated, "team", keys, parsers))
+    duplicated = pd.concat([old, old.iloc[[0]]], ignore_index=True)
+    assert any("filas de más" in p for p in replacement_problems(old, duplicated, "team", keys, parsers))
+    # completar un valor que faltaba, o añadir un jugador nuevo, sí se permite
+    assert replacement_problems(old, old.assign(salary=["$54,126,450", "$1,000", "$53,000,000"]), "team", keys, parsers) == []
+    newcomer = pd.concat([old, pd.DataFrame({"team": ["BOS"], "player_id": ["nuevo01"], "salary": ["$1"]})])
+    assert replacement_problems(old, newcomer, "team", keys, parsers) == []
+    # contratos múltiples legítimos que ya existían no son "filas de más"
+    multi = pd.concat([old, old.iloc[[2]]], ignore_index=True)
+    assert replacement_problems(multi, multi, "team", keys, parsers) == []
+
+
+def test_replacement_rejects_new_duplicates():
+    """6ª revisión: (A) el contrato vacío de Wallace sustituido por una copia exacta del otro; (B) un jugador que
+    faltaba aparece dos veces en playoffs. Los contratos múltiples con importes distintos siguen permitidos."""
+    keys, parsers = ("team", "player_id"), scrape_bbref.SALARY_PARSERS
+    old = pd.DataFrame({"team": ["ATL", "ATL", "ATL"], "player_id": ["wallake01", "wallake01", "x01"],
+                        "salary": ["$2,296,274", "", "$1,000"]})
+    copied = old.copy()
+    copied.loc[1] = copied.loc[0]
+    assert any("idénticas" in p for p in replacement_problems(old, copied, "team", keys, parsers))
+    other_contract = old.assign(salary=["$2,296,274", "$50,000", "$1,000"])
+    assert replacement_problems(old, other_contract, "team", keys, parsers) == []
+
+    po_keys = ("team_id", "player_id")
+    po_old = pd.DataFrame({"team_id": ["ATL", "ATL"], "player_id": ["bradlto01", "x01"], "pts": ["10", "5"]})
+    aw = pd.DataFrame({"team_id": ["ATL"], "player_id": ["alexani01"], "pts": ["82"]})
+    twice = pd.concat([po_old, aw, aw], ignore_index=True)
+    unique = ("player_id",)
+    assert any("duplicadas" in p for p in replacement_problems(po_old, twice, "team_id", po_keys, unique_keys=unique))
+    assert replacement_problems(po_old, pd.concat([po_old, aw]), "team_id", po_keys, unique_keys=unique) == []
+    # 7ª revisión: el mismo jugador en dos equipos son claves (equipo, jugador) distintas, pero Silver exige una fila
+    # por jugador y temporada en playoffs
+    aw_bos = aw.assign(team_id="BOS")
+    both = pd.concat([po_old, aw, aw_bos], ignore_index=True)
+    assert any("duplicadas" in p for p in replacement_problems(po_old, both, "team_id", po_keys, unique_keys=unique))
+
+
+def test_safe_write_first_write_rejects_duplicates(tmp_path):
+    po_keys, unique = ("team_id", "player_id"), ("player_id",)
+    df = pd.DataFrame({"team_id": ["ATL", "ATL"], "player_id": ["a", "a"], "pts": ["1", "2"]})
+    assert not safe_write(df, tmp_path / "x.csv", group_col="team_id", key_cols=po_keys, unique_keys=unique)
+    two_teams = df.assign(team_id=["ATL", "BOS"])                       # 7ª revisión: también en dos equipos
+    assert not safe_write(two_teams, tmp_path / "x.csv", group_col="team_id", key_cols=po_keys, unique_keys=unique)
+    # las filas sin player_id no cuentan como duplicadas (no se pueden cruzar, pero tampoco se suman dos veces)
+    no_id = pd.DataFrame({"team_id": ["ATL", "BOS"], "player_id": ["", ""], "pts": ["1", "2"]})
+    assert safe_write(no_id, tmp_path / "y.csv", group_col="team_id", key_cols=po_keys, unique_keys=unique)
+    # 7ª revisión: primera escritura de salarios con el contrato de Wallace copiado dos veces
+    wallace = pd.DataFrame({"team": ["ATL", "ATL", "ATL"], "player_id": ["wallake01", "wallake01", "x01"],
+                            "salary": ["$2,296,274", "$2,296,274", "$1,000"]})
+    assert not safe_write(wallace, tmp_path / "s.csv", group_col="team", key_cols=("team", "player_id"),
+                          parsers=scrape_bbref.SALARY_PARSERS)
+    two_contracts = wallace.assign(salary=["$2,296,274", "$50,000", "$1,000"])  # contratos distintos: sí
+    assert safe_write(two_contracts, tmp_path / "s.csv", group_col="team", key_cols=("team", "player_id"),
+                      parsers=scrape_bbref.SALARY_PARSERS)
+    assert not (tmp_path / "x.csv").exists()
+
+
+def test_safe_write_rejects_blank_regeneration(tmp_path):
+    target = tmp_path / "2026.csv"
+    full = pd.DataFrame({"season": 2026, "team": ["BOS", "BOS", "NYK"], "player_id": ["a", "b", "c"],
+                         "salary": ["$10", "$20", "$30"]})
+    assert safe_write(full, target, group_col="team", key_cols=("team", "player_id"))
+    assert not safe_write(full.assign(salary=["", "", "$30"]), target, group_col="team", key_cols=("team", "player_id"))
+    assert pd.read_csv(target)["salary"].tolist() == ["$10", "$20", "$30"]
+
+
+def test_fetch_cache_only_makes_no_request(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path)
+
+    def no_network(*_a, **_k):
+        raise AssertionError("petición HTTP en modo solo caché")
+
+    monkeypatch.setattr(scrape_bbref.requests, "get", no_network)
+    assert scrape_bbref.fetch("/teams/BOS/2026.html", cache_only=True) is None
+    out = capsys.readouterr().out
+    assert "no está en caché" in out and "404" not in out
+
+
+def test_awards_summary_reports_cache_miss_and_rejections(monkeypatch, tmp_path, capsys):
+    """Sin caché no se habla de 404; y el resumen refleja la escritura rechazada."""
+    monkeypatch.setattr(scrape_bbref, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path / "_html_cache")
+    scrape_bbref.scrape_awards([2026], force=True)
+    out = capsys.readouterr().out
+    assert "no está en caché" in out and "sin página" in out and "404" not in out
+
+    html = ('<table id="mvp"><tbody><tr><td data-stat="player" data-append-csv="a01">A</td></tr></tbody></table>'
+            '<table id="leading_all_nba"><tbody><tr><td data-stat="player" data-append-csv="b01">B</td></tr></tbody></table>')
+    monkeypatch.setattr(scrape_bbref, "fetch", lambda *_a, **_k: html)
+    monkeypatch.setattr(scrape_bbref, "safe_write", lambda df, target, **_k: "award_shares" in target.name)
+    (tmp_path / "awards").mkdir(exist_ok=True)
+    (tmp_path / "awards" / "end_of_season_teams_2026.csv").write_text("season\n2026\n", encoding="utf-8")
+    scrape_bbref.scrape_awards([2026], force=True)
+    out = capsys.readouterr().out
+    assert "!! awards 2026: votos 1 escritos, quintetos se conserva el existente" in out
+    # 5ª revisión: sin CSV previo no se puede "conservar el existente"
+    (tmp_path / "awards" / "end_of_season_teams_2026.csv").unlink()
+    scrape_bbref.scrape_awards([2026], force=True)
+    assert "quintetos no se escribe (no había CSV previo)" in capsys.readouterr().out
+
+
+def test_game_minutes_regulation_overtime_and_fallback():
+    df = pd.DataFrame({
+        "game_id": ["A", "A", "B", "B", "C", "C", "D", "D"],
+        "team_minutes": [240, 240, 247, 240, 300, None, 265, 265],   # B: 49,4 min (error); C: 60 (error)
+        "player_minutes": [None, None, None, None, 240.2, 239.9, None, None],
+    })
+    out = resolve_game_minutes(df).tolist()
+    assert out[:2] == [48, 48]          # normal
+    assert out[2:4] == [48, 48]         # el valor imposible se descarta y manda el otro equipo
+    assert out[4:6] == [48, 48]         # respaldo: minutos sumados de los jugadores
+    assert out[6:8] == [53, 53]         # una prórroga
+
+
+def test_starters_only_kept_when_exactly_five():
+    df = pd.DataFrame({
+        "game_id": ["G"] * 13,
+        "franchise_id": [1] * 6 + [2] * 7,
+        "starter": [True] * 5 + [False] + [True] * 7,               # equipo 2: 7 "titulares"
+    })
+    out = validate_starters(df)
+    assert out[:6].tolist() == [True] * 5 + [False]
+    assert out[6:].isna().all()
+
+
+def test_played_filter_keeps_zero_minute_steals():
+    con = duckdb.connect()
+    stats = ["minutes", "pts", "fga", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf", "plus_minus"]
+    rows = pd.DataFrame([
+        {**dict.fromkeys(stats, 0), "name": "dnp"},
+        {**dict.fromkeys(stats, 0), "stl": 1, "name": "robo"},
+        {**dict.fromkeys(stats, 0), "blk": 1, "name": "tapón"},
+        {**dict.fromkeys(stats, 0), "minutes": 0.4, "name": "segundos"},
+        {**dict.fromkeys(stats, 0), "plus_minus": -2, "name": "prosper"},   # 53 s en pista, +/- −2
+        {**dict.fromkeys(stats, 0), "plus_minus": 3, "name": "positivo"},
+    ])
+    con.register("p", rows)
+    kept = {r[0] for r in con.execute(f"SELECT name FROM p WHERE {PLAYED_SQL}").fetchall()}
+    assert kept == {"robo", "tapón", "segundos", "prosper", "positivo"}
+
+
+def test_per100_rename_keeps_ratings_separate():
+    assert _per100_rename("x3p_per_100_poss") == "fg3_per100"
+    assert _per100_rename("fg3_per_poss") == "fg3_per100"
+
+
+def test_round_robin_games_form_their_own_series():
+    """1954: SYR y BOS se cruzan en la liguilla y en la final de conferencia; no deben fusionarse."""
+    games = pd.DataFrame([
+        {**_game(1954, 1, 1, 2, True), "stage": "round_robin"},
+        {**_game(1954, 2, 2, 1, False), "stage": "round_robin"},
+        {**_game(1954, 3, 3, 4, True), "stage": "round_robin"},
+        {**_game(1954, 10, 1, 2, True), "stage": "knockout"},
+        {**_game(1954, 11, 2, 1, False), "stage": "knockout"},
+        {**_game(1954, 20, 1, 3, True), "stage": "knockout"},
+    ])
+    s = series_from_games(games)
+    assert (s["stage"] == "round_robin").sum() == 2
+    knockout = s[s["stage"] == "knockout"].set_index("round_name")
+    assert knockout.loc["Conference Finals", "series_result"] == "2-0"
+    assert knockout.loc["Finals", "round_num"] == 3 and (s["depth_from_finals"] == 0).sum() == 1
+    assert stage_from_game_id("0045300911") == "round_robin" and stage_from_game_id("0045300321") == "knockout"
+
+
+def test_sql_path_escapes_quotes():
+    assert sql_path(Path("C:/O'Neal/data.csv")) == "'C:/O''Neal/data.csv'"
+    assert duckdb.connect().execute(f"SELECT {sql_path(Path('C:/O' + chr(39) + 'Neal'))}").fetchone()[0] == "C:/O'Neal"
+
+
+def test_possessions_formula_symmetric():
+    row = {"fga": 88, "fta": 22, "orb": 10, "fg": 40, "tov": 14, "drb": 34,
+           "opp_fga": 85, "opp_fta": 20, "opp_orb": 9, "opp_fg": 38, "opp_tov": 13, "opp_drb": 33}
+    poss = _possessions(pd.DataFrame([row])).item()
+    assert 90 < poss < 105
+    swapped = {**{k.replace("opp_", "TMP_"): v for k, v in row.items() if k.startswith("opp_")},
+               **{f"opp_{k}": v for k, v in row.items() if not k.startswith("opp_")}}
+    swapped = {k.replace("TMP_", ""): v for k, v in swapped.items()}
+    assert _possessions(pd.DataFrame([swapped])).item() == pytest.approx(poss)
+
+def test_per_game_columns_divide_by_games():
+    """Los promedios por partido son total / g; NULL si g = 0 o si el total no se registraba."""
+    from src.gold.build import OBT_PLAYER_SEASON, PER_GAME_STATS, _per_game
+
+    for stat in PER_GAME_STATS:
+        assert f" AS {stat}_per_g" in OBT_PLAYER_SEASON and f" AS po_{stat}_per_g" in OBT_PLAYER_SEASON
+    for col in ("po_gs", "po_trb", "po_ast", "po_stl", "po_blk", "po_tov", "po_pf", "po_fg_pct", "po_ft_pct"):
+        assert f" AS {col}," in OBT_PLAYER_SEASON or f" AS {col}\n" in OBT_PLAYER_SEASON
+    con = duckdb.connect()
+    con.execute("""CREATE TABLE t AS SELECT * FROM (VALUES
+        (10, 250, 70, 60, 12, 5, 30, 25, 400, 800, 20, 60, 150, 180, 40, 30),
+        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        (4, 40, NULL, NULL, NULL, NULL, NULL, NULL, 16, 40, NULL, NULL, 8, 10, NULL, NULL))
+        AS v(g, pts, trb, ast, stl, blk, tov, pf, fg, fga, fg3, fg3a, ft, fta, orb, drb)""")
+    rows = con.execute(f"SELECT pts_per_g, trb_per_g, stl_per_g FROM (SELECT {_per_game('t')} FROM t)").fetchall()
+    assert rows[0] == (25.0, 7.0, 1.2)
+    assert rows[1] == (None, None, None)
+    assert rows[2] == (10.0, None, None)

@@ -1,4 +1,8 @@
 """
+OBSOLETO: sustituido por la capa Silver (src/silver/player_seasons.py usa los totales y avanzadas de playoffs
+de Basketball-Reference, con IDs de BBRef y sin los huecos de box score anteriores a 1955). Además, este script
+leía con ignore_errors=true, que descarta filas sin avisar. Se conserva solo como histórico.
+
 Copia el dataset histórico de Kaggle 'eoinamoore/historical-nba-data-and-player-box-scores'
 (1947-2026, con 102.249 box scores de jugadores en Playoffs) a data/bronze/kaggle_eoinamoore_historical/
 y genera las 5 tablas espejo de Playoffs (1947-2026) en data/bronze/playoffs_historical_1947_2026/:

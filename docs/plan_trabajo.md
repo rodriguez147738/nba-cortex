@@ -60,3 +60,30 @@ Las skills canónicas viven en `.agents/skills/`. `python scripts/sync_skills.py
 Los scripts de hooks están en `scripts/hooks/`, son de Python y no dependen de la herramienta. Hay dos:
 - `guard.py`: bloquea escribir en `data/` y en secretos, y hacer push a `main`.
 - `fast_tests.py`: ejecuta los tests rápidos y devuelve el código 2 si fallan.
+
+> Los hooks de Codex y Antigravity siguen el formato de las diapositivas del curso. Comprueba en cada herramienta que se cargan; si alguno no lo hace, los hooks de git (`.githooks/`) siguen protegiendo el repositorio.
+
+## 6. Prompts para arrancar cada IA (copiar y pegar)
+
+Cada IA arranca sin contexto: el prompt dice dónde está todo, qué está decidido y cuándo ha terminado.
+
+**Codex — T-02, revisar Silver/Gold** (rama `claude/T-01-T-02-datos`):
+> Lee AGENTS.md y aplica la skill cross-review a la rama `claude/T-01-T-02-datos` contra `main`. Contexto: es la capa
+> Silver/Gold (src/silver, src/gold, tests/test_gold_data.py). Las decisiones de fuentes y limpieza están en
+> docs/arquitectura_datos.md; no las discutas salvo que veas un error. Céntrate en src/silver/games.py, playoffs.py,
+> player_seasons.py y team_seasons.py. Ejecuta `pytest -m "not data"` y `pytest -m data`. Has terminado cuando devuelvas
+> los hallazgos por severidad con fichero:línea, o «Sin hallazgos». No edites código.
+
+**Codex — T-04, ampliar los tests de datos** (rama `codex/T-04-tests-gold`, con el subagente test-engineer):
+> Lee AGENTS.md, docs/contratos_gold.md y tests/test_gold_data.py. Añade tests @pytest.mark.data para invariantes que
+> aún no se comprueban, por ejemplo: totales de jugador de playoffs = suma de su box score desde 1997; victorias de
+> temporada regular de fact_team_season = victorias en fact_game desde 1958; ningún jugador con más minutos que su equipo;
+> obt_team_season.champion único por temporada. No cambies código de src/. Si un invariante falla, déjalo como xfail con el
+> motivo y abre una tarea en docs/TAREAS.md. Has terminado cuando pytest -m data esté en verde o en xfail documentado.
+
+**Antigravity — T-03, memoria breve del Capstone (entrega antes del 18 de diciembre)** (rama `ag/T-03-memoria`, con el subagente docs-writer):
+> Lee AGENTS.md, README.md, docs/plan_trabajo.md, docs/arquitectura_datos.md y docs/cobertura_datos.md. Escribe en
+> docs/memoria/memoria_capstone.md una memoria breve (2-3 páginas) con: problema y objetivo, datos (cifras reales de
+> docs/cobertura_datos.md), las 4 funcionalidades del MVP, la arquitectura (Medallion → ML → API/MCP → web), cómo se aplica cada
+> bloque del curso y el uso de 3 IAs con harness compartido. Sin inventar cifras. Has terminado cuando el documento esté
+> escrito y hayas listado al final las afirmaciones que conviene verificar.

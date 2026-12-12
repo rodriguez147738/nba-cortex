@@ -1,0 +1,250 @@
+﻿"""Contratos de datos (Pandera) de la capa Silver: completitud, unicidad, consistencia y rangos."""
+from __future__ import annotations
+
+import pandera.pandas as pa
+from pandera.pandas import Check, Column, DataFrameSchema
+
+from src.common.paths import FIRST_SEASON, LAST_COMPLETE_SEASON
+
+SEASON = Column(int, Check.in_range(FIRST_SEASON, LAST_COMPLETE_SEASON + 1))
+SEASON_TYPE = Column(str, Check.isin(["regular", "playoffs", "play_in"]))
+PCT = lambda hi=1.0: Column(float, Check.in_range(0, hi), nullable=True)  # noqa: E731
+NONNEG_INT = Column("Int64", Check.ge(0), nullable=True)
+NONNEG_FLOAT = Column(float, Check.ge(0), nullable=True)
+
+
+def _box_consistent(d) -> bool:
+    """Invariantes del box score cuando todos sus términos se conocen: aciertos ≤ intentos, triples ≤ canastas,
+    canastas de 2 ≤ intentos de 2, orb + drb = trb, orb ≤ trb, drb ≤ trb y pts = 2·FG + 3P + FT."""
+    bad = [d[made] > d[att] for made, att in (("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta"), ("fg3", "fg"), ("fg3a", "fga"))]
+    bad += [d["fg"] - d["fg3"] > d["fga"] - d["fg3a"], d["orb"] + d["drb"] != d["trb"],
+            d["orb"] > d["trb"], d["drb"] > d["trb"],  # también con el otro componente NULL
+            2 * d["fg"] + d["fg3"] + d["ft"] != d["pts"]]
+    return not any(b.fillna(False).astype(bool).any() for b in bad)
+
+
+BOX_CONSISTENT = Check(_box_consistent, error="box score imposible (aciertos > intentos, rebotes o puntos que no suman)")
+
+TEAM_SEASONS_XREF = DataFrameSchema(
+    {
+        "season": SEASON,
+        "lg": Column(str, Check.isin(["NBA", "BAA"])),
+        "team_abbr": Column(str, Check.str_length(3, 3)),
+        "team_name": Column(str),
+        "franchise_id": Column("Int64", nullable=False),
+        "season_complete": Column(bool),
+    },
+    unique=["season", "team_abbr"],
+    strict=True,
+)
+
+PLAYER_XREF = DataFrameSchema(
+    {
+        "player_id": Column(str, unique=True),
+        "nba_person_id": Column("int64", unique=True),
+        "match_method": Column(str, Check.isin(["name+birth", "birth+last_name", "name+debut"])),
+    },
+    strict=True,
+)
+
+PLAYERS = DataFrameSchema(
+    {
+        "player_id": Column(str, unique=True),
+        "player_name": Column(str),
+        "height_in": Column("Int64", Check.in_range(60, 95), nullable=True),
+        "weight_lb": Column("Int64", Check.in_range(120, 400), nullable=True),
+        "from_season": Column(int, Check.in_range(FIRST_SEASON, LAST_COMPLETE_SEASON + 1)),
+        "to_season": Column(int, Check.in_range(FIRST_SEASON, LAST_COMPLETE_SEASON + 1)),
+        "nba_person_id": Column("Int64", nullable=True),
+    },
+    checks=Check(lambda d: (d["from_season"] <= d["to_season"]).all(), error="from_season > to_season"),
+)
+
+GAMES = DataFrameSchema(
+    {
+        "game_id": Column(str, Check.str_length(10, 10), unique=True),
+        "season": SEASON,
+        "season_type": SEASON_TYPE,
+        "home_team_abbr": Column(str, nullable=False),
+        "away_team_abbr": Column(str, nullable=False),
+        "home_pts": Column(int, Check.in_range(0, 200)),
+        "away_pts": Column(int, Check.in_range(0, 200)),
+        "home_win": Column(bool),
+        "source": Column(str, Check.isin(["eoin", "wyatt", "eoin+wyatt_fix"])),
+    },
+    checks=[
+        Check(lambda d: (d["home_franchise_id"] != d["away_franchise_id"]).all(), error="equipo contra sí mismo"),
+        Check(lambda d: (d["home_pts"] != d["away_pts"]).all(), error="empate en un partido NBA"),
+    ],
+)
+
+TEAM_GAMES = DataFrameSchema(
+    {
+        "game_id": Column(str),
+        "season": SEASON,
+        "season_type": SEASON_TYPE,
+        "team_abbr": Column(str, nullable=False),
+        "opp_team_abbr": Column(str, nullable=False),
+        "pts": Column(int, Check.in_range(0, 200)),
+        # 48 minutos + 5 por prórroga
+        "game_minutes": Column(float, [Check.in_range(48, 80), Check(lambda s: ((s - 48) % 5).eq(0))], nullable=True),
+    },
+    unique=["game_id", "franchise_id"],
+    checks=[
+        Check(lambda d: d.groupby("game_id").size().eq(2).all(), error="cada partido debe tener 2 equipos"),
+        Check(lambda d: d.groupby("game_id")["game_minutes"].nunique().le(1).all(),
+              error="los dos equipos de un partido con duración distinta"),
+        BOX_CONSISTENT,
+    ],
+)
+
+PLAYER_GAMES = DataFrameSchema(
+    {
+        "game_id": Column(str),
+        "season": SEASON,
+        "season_type": SEASON_TYPE,
+        "nba_person_id": Column("int64"),
+        "franchise_id": Column("Int64", nullable=False, coerce=True),
+        "team_abbr": Column(str, nullable=True),
+        "is_home": Column("boolean", nullable=False, coerce=True),
+        "win": Column("boolean", nullable=False, coerce=True),
+        "starter": Column("boolean", nullable=True, coerce=True),
+        "minutes": Column(float, Check.in_range(0, 70), nullable=True),
+        "pts": Column("Int64", Check.in_range(0, 110), nullable=True, coerce=True),
+    },
+    unique=["game_id", "nba_person_id"],
+    checks=[
+        BOX_CONSISTENT,
+        Check(lambda d: d[d["starter"].fillna(False).astype(bool)].groupby(["game_id", "franchise_id"]).size().eq(5).all(),
+              error="un equipo con un número de titulares distinto de 5"),
+    ],
+)
+
+PLAYER_SEASONS = DataFrameSchema(
+    {
+        "season": SEASON,
+        "season_type": Column(str, Check.isin(["regular", "playoffs"])),
+        "lg": Column(str, Check.isin(["NBA", "BAA"])),
+        "player_id": Column(str),
+        "team_abbr": Column(str),
+        "is_season_total": Column(bool),
+        "n_teams": Column("int64", Check.in_range(1, 6)),
+        "g": Column("Int64", Check.in_range(0, 90), nullable=True),
+        "mp": NONNEG_FLOAT,
+        "pts": NONNEG_INT,
+        "fg_pct": PCT(),
+        "fg3_pct": PCT(),
+        "ft_pct": PCT(),
+        "ts_pct": PCT(1.6),
+        "usg_pct": PCT(2.0),
+        "trb_pct": PCT(),
+        "ast_pct": PCT(),
+    },
+    unique=["season", "season_type", "player_id", "team_abbr"],
+    checks=Check(lambda d: d[d["is_season_total"]].duplicated(["season", "season_type", "player_id"]).sum() == 0,
+                 error="más de una fila total por jugador y temporada"),
+)
+
+TEAM_SEASONS = DataFrameSchema(
+    {
+        "season": SEASON,
+        "season_type": Column(str, Check.isin(["regular", "playoffs"])),
+        "team_abbr": Column(str),
+        "franchise_id": Column("Int64", nullable=False),
+        "w": Column("Int64", Check.ge(0)),
+        "l": Column("Int64", Check.ge(0)),
+        "win_pct": PCT(),
+        "off_rtg": Column(float, Check.in_range(60, 140), nullable=True),
+        "def_rtg": Column(float, Check.in_range(60, 140), nullable=True),
+        "pace": Column(float, Check.in_range(70, 140), nullable=True),
+    },
+    unique=["season", "season_type", "team_abbr"],
+)
+
+PLAYOFF_SERIES = DataFrameSchema(
+    {
+        "series_id": Column(str, unique=True),
+        "season": SEASON,
+        "stage": Column(str, Check.isin(["knockout", "round_robin"])),
+        "round_num": Column(int, Check.ge(1)),
+        "winner_abbr": Column(str, nullable=False),
+        "loser_abbr": Column(str, nullable=False),
+        "winner_wins": Column(int, Check.ge(1)),
+        "loser_wins": Column(int, Check.ge(0)),
+    },
+    checks=[
+        Check(lambda d: (d["winner_wins"] >= d["loser_wins"]).all(), error="el ganador tiene menos victorias"),
+        Check(lambda d: d.groupby("season")["depth_from_finals"].apply(lambda s: (s == 0).sum() == 1).all(),
+              error="cada temporada debe tener exactamente una Final"),
+    ],
+)
+
+CHAMPIONS = DataFrameSchema(
+    {
+        "season": Column(int, Check.in_range(FIRST_SEASON, LAST_COMPLETE_SEASON), unique=True),
+        "champion_abbr": Column(str),
+        "runner_up_abbr": Column(str),
+        # True = coincide con data/reference; NA = sin referencia. Nunca False.
+        "verified_vs_reference": Column("boolean", Check(lambda s: s.fillna(True).all()), nullable=True),
+    },
+    checks=Check(lambda d: len(d) == LAST_COMPLETE_SEASON - FIRST_SEASON + 1, error="falta algún campeón"),
+)
+
+AWARD_VOTES = DataFrameSchema(
+    {
+        "season": SEASON,
+        "award": Column(str, Check.isin(["mvp", "roy", "dpoy", "smoy", "mip", "clutch_poy"])),
+        "player_id": Column(str),
+        "award_share": PCT(),
+        "winner": Column(bool),
+    },
+    unique=["season", "award", "player_id"],
+)
+
+ALL_LEAGUE_TEAMS = DataFrameSchema(
+    {
+        "season": SEASON,
+        "selection_type": Column(str, Check.isin(["All-NBA", "All-Defense", "All-Rookie", "All-BAA"])),
+        "team_number": Column("int64", Check.isin([1, 2, 3])),
+        "player_id": Column(str, nullable=True),
+    },
+)
+
+PLAYER_SALARIES = DataFrameSchema(
+    {
+        "season": Column(int, Check.in_range(1991, LAST_COMPLETE_SEASON + 1)),
+        "player_name": Column(str),
+        "salary": Column("int64", Check.gt(0)),
+        "source": Column(str, Check.isin(["kaggle_loganlauton", "bbref"])),
+    },
+)
+
+TEAM_PAYROLLS = DataFrameSchema(
+    {
+        "season": Column(int, Check.in_range(1991, LAST_COMPLETE_SEASON + 1)),
+        "team_abbr": Column(str, nullable=False),
+        "payroll": Column("int64", Check.gt(0)),
+    },
+    unique=["season", "team_abbr"],
+)
+
+
+def validate(name: str, schema: DataFrameSchema | None, df):
+    """Valida en modo lazy: recoge todos los errores y los muestra juntos antes de fallar."""
+    # DuckDB devuelve INTEGER como int32; el contrato trabaja con int64
+    df = df.astype({c: "int64" for c in df.columns if str(df[c].dtype) == "int32"})
+    df = df.astype({c: "Int64" for c in df.columns if str(df[c].dtype) == "Int32"})
+    if schema is None:
+        return df
+    try:
+        return schema.validate(df, lazy=True)
+    except pa.errors.SchemaErrors as err:
+        cases = err.failure_cases
+        summary = (
+            cases.groupby(["column", "check"], dropna=False)["failure_case"]
+            .agg(n="size", ejemplos=lambda s: ", ".join(map(str, s.drop_duplicates().head(5))))
+            .reset_index()
+        )
+        print(f"\n[Pandera] silver.{name}: {len(cases)} fallos de contrato")
+        print(summary.to_string(index=False))
+        raise RuntimeError(f"Contrato Pandera roto en silver.{name} (ver resumen arriba)") from None

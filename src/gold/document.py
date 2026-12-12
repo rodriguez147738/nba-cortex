@@ -1,0 +1,75 @@
+"""Genera docs/contratos_gold.md a partir del esquema real de Gold (así no se desincroniza)."""
+from __future__ import annotations
+
+import duckdb
+
+from src.common import paths
+
+TABLES = {
+    "dim_season": ("1 fila por temporada", "season", "Liga, nº de equipos, partidos por tipo, campeón y flags de era (triple, posesiones)."),
+    "dim_franchise": ("1 fila por franquicia NBA", "franchise_id", "Nombre y abreviatura actuales, primera y última temporada."),
+    "dim_team_season": ("1 fila por equipo y temporada", "season, team_abbr", "Cruce abreviatura BBRef ↔ franchise_id; ¿jugó playoffs?"),
+    "dim_player": ("1 fila por jugador NBA/BAA", "player_id", "Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`)."),
+    "fact_game": ("1 fila por partido", "game_id", "Regular, playoffs y play-in 1947–2027. Marcador, local/visitante y asistencia."),
+    "fact_team_game": ("1 fila por equipo y partido", "game_id, franchise_id", "Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL."),
+    "fact_player_game": ("1 fila por jugador y partido jugado", "game_id, nba_person_id", "Box score individual (Eoin). `player_id` es nulo si no hay cruce."),
+    "fact_player_season": ("1 fila por jugador, temporada, tipo y equipo", "season, season_type, player_id, team_abbr",
+                           "Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa."),
+    "fact_player_season_shooting": ("1 fila por jugador, temporada y equipo (regular, 1997+)", "season, player_id, team_abbr", "Distribución de tiro por distancia y % asistido."),
+    "fact_player_season_pbp": ("1 fila por jugador, temporada y equipo (regular, 1997+)", "season, player_id, team_abbr", "Minutos por posición, on/off y tipos de pérdida o falta."),
+    "fact_team_season": ("1 fila por equipo, temporada y tipo", "season, season_type, team_abbr", "Balance, SRS, ratings, ritmo, cuatro factores y totales propios y del rival."),
+    "fact_playoff_series": ("1 fila por serie", "series_id", "Ronda (por profundidad del cuadro), ganador, perdedor, resultado y fechas."),
+    "fact_award_vote": ("1 fila por votado, premio y temporada", "season, award, player_id", "MVP, ROY, DPOY, SMOY, MIP y Clutch, con cuota de voto y ganador."),
+    "fact_all_league": ("1 fila por jugador seleccionado", "season, selection_type, team_number, player_id", "All-NBA, All-Defense y All-Rookie (1º, 2º y 3º quinteto)."),
+    "fact_all_star": ("1 fila por selección All-Star", "season, player_id", ""),
+    "fact_draft_pick": ("1 fila por elección del draft",
+                        "season, overall_pick; si overall_pick es NULL: season, COALESCE(round, -1), player_name",
+                        ("BBRef no numera parte de las elecciones de 1947-1949 y 1952-1953 (`overall_pick` NULL; "
+                         "en 17 tampoco consta la ronda). 1950 y 1951 sí están numeradas.")),
+    "fact_salary": ("1 fila por contrato y temporada (1991+)", "—", "Antes de 2023 no hay equipo; `player_id` cruzado por nombre."),
+    "fact_payroll": ("1 fila por equipo y temporada (1991+)", "season, team_abbr", "Masa salarial (y ajustada por inflación hasta 2022)."),
+    "obt_player_season": ("1 fila por jugador y temporada regular", "season, player_id",
+                          ("**Tabla para ML (arquetipos)**: totales y promedios por partido (`*_per_g`), avanzadas, por 100 posesiones, "
+                           "tiro, posición, bio, premios, salario y playoffs (`po_*`: las mismas estadísticas de jugador que en "
+                           "regular; la distribución de tiro por distancia, los tiros asistidos, los minutos por posición y el +/- "
+                           "en pista solo existen en temporada regular). "
+                           "Para entrenar: `season_complete AND qualified_500_min` (en la temporada en curso los "
+                           "premios son NULL).")),
+    "obt_team_season": ("1 fila por equipo y temporada regular", "season, team_abbr",
+                        "**Tabla para ML (victoria y Montecarlo)**: fuerza en temporada regular, resultado en playoffs (`playoff_series_won`, `champion`; NULL si `season_complete` es false) y nómina."),
+}
+
+
+def build_doc() -> str:
+    con = duckdb.connect(str(paths.GOLD_DB), read_only=True)
+    lines = [
+        "# Contrato de Gold (`data/gold/nba_cortex.duckdb`)",
+        "",
+        "Generado con `python -m src.gold.document` a partir del esquema real. Cambiar Gold exige una PR revisada por Codex",
+        "(ver `docs/plan_trabajo.md`). Conexión de lectura: `duckdb.connect('data/gold/nba_cortex.duckdb', read_only=True)`.",
+        "",
+        "Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs, play_in} · porcentajes en 0–1 ·",
+        "`player_id` = ID BBRef · `nba_person_id` = ID NBA · `team_abbr` = abreviatura BBRef de esa temporada · `franchise_id` = ID NBA.",
+        "",
+        "| Tabla | Grano | Clave | Filas | Descripción |",
+        "|---|---|---|---:|---|",
+    ]
+    for name, (grain, key, desc) in TABLES.items():
+        n = con.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+        lines.append(f"| `{name}` | {grain} | `{key}` | {n:,} | {desc} |")
+    lines.append("")
+    for name in TABLES:
+        cols = con.execute(f"DESCRIBE {name}").fetchall()
+        lines += [f"### `{name}`", "", ", ".join(f"`{c[0]}` {c[1].lower()}" for c in cols), ""]
+    con.close()
+    return "\n".join(lines)
+
+
+def main() -> None:
+    out = paths.DOCS_DIR / "contratos_gold.md"
+    out.write_text(build_doc(), encoding="utf-8", newline="\n")  # LF también en Windows (git diff --check)
+    print(f"Contrato escrito en {out}")
+
+
+if __name__ == "__main__":
+    main()

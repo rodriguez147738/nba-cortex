@@ -1,0 +1,110 @@
+# Contrato de Gold (`data/gold/nba_cortex.duckdb`)
+
+Generado con `python -m src.gold.document` a partir del esquema real. Cambiar Gold exige una PR revisada por Codex
+(ver `docs/plan_trabajo.md`). Conexión de lectura: `duckdb.connect('data/gold/nba_cortex.duckdb', read_only=True)`.
+
+Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs, play_in} · porcentajes en 0–1 ·
+`player_id` = ID BBRef · `nba_person_id` = ID NBA · `team_abbr` = abreviatura BBRef de esa temporada · `franchise_id` = ID NBA.
+
+| Tabla | Grano | Clave | Filas | Descripción |
+|---|---|---|---:|---|
+| `dim_season` | 1 fila por temporada | `season` | 81 | Liga, nº de equipos, partidos por tipo, campeón y flags de era (triple, posesiones). |
+| `dim_franchise` | 1 fila por franquicia NBA | `franchise_id` | 45 | Nombre y abreviatura actuales, primera y última temporada. |
+| `dim_team_season` | 1 fila por equipo y temporada | `season, team_abbr` | 1,754 | Cruce abreviatura BBRef ↔ franchise_id; ¿jugó playoffs? |
+| `dim_player` | 1 fila por jugador NBA/BAA | `player_id` | 5,164 | Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`). |
+| `fact_game` | 1 fila por partido | `game_id` | 73,527 | Regular, playoffs y play-in 1947–2027. Marcador, local/visitante y asistencia. |
+| `fact_team_game` | 1 fila por equipo y partido | `game_id, franchise_id` | 147,054 | Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL. |
+| `fact_player_game` | 1 fila por jugador y partido jugado | `game_id, nba_person_id` | 1,451,694 | Box score individual (Eoin). `player_id` es nulo si no hay cruce. |
+| `fact_player_season` | 1 fila por jugador, temporada, tipo y equipo | `season, season_type, player_id, team_abbr` | 43,925 | Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa. |
+| `fact_player_season_shooting` | 1 fila por jugador, temporada y equipo (regular, 1997+) | `season, player_id, team_abbr` | 18,744 | Distribución de tiro por distancia y % asistido. |
+| `fact_player_season_pbp` | 1 fila por jugador, temporada y equipo (regular, 1997+) | `season, player_id, team_abbr` | 18,744 | Minutos por posición, on/off y tipos de pérdida o falta. |
+| `fact_team_season` | 1 fila por equipo, temporada y tipo | `season, season_type, team_abbr` | 2,743 | Balance, SRS, ratings, ritmo, cuatro factores y totales propios y del rival. |
+| `fact_playoff_series` | 1 fila por serie | `series_id` | 914 | Ronda (por profundidad del cuadro), ganador, perdedor, resultado y fechas. |
+| `fact_award_vote` | 1 fila por votado, premio y temporada | `season, award, player_id` | 3,426 | MVP, ROY, DPOY, SMOY, MIP y Clutch, con cuota de voto y ganador. |
+| `fact_all_league` | 1 fila por jugador seleccionado | `season, selection_type, team_number, player_id` | 2,099 | All-NBA, All-Defense y All-Rookie (1º, 2º y 3º quinteto). |
+| `fact_all_star` | 1 fila por selección All-Star | `season, player_id` | 1,850 |  |
+| `fact_draft_pick` | 1 fila por elección del draft | `season, overall_pick; si overall_pick es NULL: season, COALESCE(round, -1), player_name` | 8,443 | BBRef no numera parte de las elecciones de 1947-1949 y 1952-1953 (`overall_pick` NULL; en 17 tampoco consta la ronda). 1950 y 1951 sí están numeradas. |
+| `fact_salary` | 1 fila por contrato y temporada (1991+) | `—` | 17,517 | Antes de 2023 no hay equipo; `player_id` cruzado por nombre. |
+| `fact_payroll` | 1 fila por equipo y temporada (1991+) | `season, team_abbr` | 1,056 | Masa salarial (y ajustada por inflación hasta 2022). |
+| `obt_player_season` | 1 fila por jugador y temporada regular | `season, player_id` | 26,237 | **Tabla para ML (arquetipos)**: totales y promedios por partido (`*_per_g`), avanzadas, por 100 posesiones, tiro, posición, bio, premios, salario y playoffs (`po_*`: las mismas estadísticas de jugador que en regular; la distribución de tiro por distancia, los tiros asistidos, los minutos por posición y el +/- en pista solo existen en temporada regular). Para entrenar: `season_complete AND qualified_500_min` (en la temporada en curso los premios son NULL). |
+| `obt_team_season` | 1 fila por equipo y temporada regular | `season, team_abbr` | 1,753 | **Tabla para ML (victoria y Montecarlo)**: fuerza en temporada regular, resultado en playoffs (`playoff_series_won`, `champion`; NULL si `season_complete` es false) y nómina. |
+
+### `dim_season`
+
+`season` bigint, `league` varchar, `season_complete` boolean, `n_teams` bigint, `games_regular` bigint, `games_playoffs` bigint, `games_play_in` bigint, `champion_abbr` varchar, `runner_up_abbr` varchar, `finals_result` varchar, `champion_verified` boolean, `has_three_point_line` boolean, `has_possession_stats` boolean
+
+### `dim_franchise`
+
+`franchise_id` bigint, `current_abbr` varchar, `current_name` varchar, `first_season` bigint, `last_season` bigint, `n_abbreviations` bigint, `active` boolean
+
+### `dim_team_season`
+
+`season` bigint, `lg` varchar, `team_abbr` varchar, `team_name` varchar, `franchise_id` bigint, `season_complete` boolean, `made_playoffs` boolean, `played_play_in` boolean
+
+### `dim_player`
+
+`player_id` varchar, `player_name` varchar, `position` varchar, `height_in` bigint, `weight_lb` bigint, `birth_date` timestamp, `colleges` varchar, `from_season` bigint, `to_season` bigint, `hall_of_fame` boolean, `nba_person_id` bigint, `country` varchar, `draft_year` bigint, `draft_round` bigint, `draft_number` bigint
+
+### `fact_game`
+
+`game_id` varchar, `season` bigint, `season_type` varchar, `game_date` timestamp, `home_franchise_id` bigint, `home_team_abbr` varchar, `away_franchise_id` bigint, `away_team_abbr` varchar, `home_pts` bigint, `away_pts` bigint, `home_win` boolean, `game_label` varchar, `series_game_number` bigint, `attendance` bigint, `source` varchar
+
+### `fact_team_game`
+
+`game_id` varchar, `season` bigint, `season_type` varchar, `game_date` timestamp, `franchise_id` bigint, `team_abbr` varchar, `opp_franchise_id` bigint, `opp_team_abbr` varchar, `is_home` boolean, `win` boolean, `pts` bigint, `opp_pts` bigint, `game_minutes` double, `fg` bigint, `fga` bigint, `fg3` bigint, `fg3a` bigint, `ft` bigint, `fta` bigint, `orb` bigint, `drb` bigint, `trb` bigint, `ast` bigint, `stl` bigint, `blk` bigint, `tov` bigint, `pf` bigint, `source` varchar
+
+### `fact_player_game`
+
+`game_id` varchar, `season` bigint, `season_type` varchar, `game_date` timestamp, `nba_person_id` bigint, `player_id` varchar, `player_name` varchar, `franchise_id` bigint, `team_abbr` varchar, `opp_franchise_id` bigint, `is_home` boolean, `win` boolean, `starter` boolean, `minutes` double, `pts` bigint, `fg` bigint, `fga` bigint, `fg3` bigint, `fg3a` bigint, `ft` bigint, `fta` bigint, `orb` bigint, `drb` bigint, `trb` bigint, `ast` bigint, `stl` bigint, `blk` bigint, `tov` bigint, `pf` bigint, `plus_minus` bigint
+
+### `fact_player_season`
+
+`season` bigint, `season_type` varchar, `lg` varchar, `player_id` varchar, `player_name` varchar, `team_abbr` varchar, `is_season_total` boolean, `n_teams` bigint, `age` bigint, `pos` varchar, `experience` bigint, `g` bigint, `gs` bigint, `mp` double, `fg` bigint, `fga` bigint, `fg3` bigint, `fg3a` bigint, `fg2` bigint, `fg2a` bigint, `ft` bigint, `fta` bigint, `orb` bigint, `drb` bigint, `trb` bigint, `ast` bigint, `stl` bigint, `blk` bigint, `tov` bigint, `pf` bigint, `pts` bigint, `fg_pct` double, `fg3_pct` double, `fg2_pct` double, `efg_pct` double, `ft_pct` double, `per` double, `ts_pct` double, `fg3a_rate` double, `fta_rate` double, `orb_pct` double, `drb_pct` double, `trb_pct` double, `ast_pct` double, `stl_pct` double, `blk_pct` double, `tov_pct` double, `usg_pct` double, `ows` double, `dws` double, `ws` double, `ws_per_48` double, `obpm` double, `dbpm` double, `bpm` double, `vorp` double, `fg_per100` double, `fga_per100` double, `fg3_per100` double, `fg3a_per100` double, `fg2_per100` double, `fg2a_per100` double, `ft_per100` double, `fta_per100` double, `orb_per100` double, `drb_per100` double, `ast_per100` double, `stl_per100` double, `blk_per100` double, `tov_per100` double, `pf_per100` double, `pts_per100` double, `trb_per100` double, `off_rtg` double, `def_rtg` double
+
+### `fact_player_season_shooting`
+
+`season` bigint, `lg` varchar, `player_id` varchar, `player_name` varchar, `team_abbr` varchar, `fg_pct` double, `avg_dist_fga` double, `percent_fga_from_x2p_range` double, `percent_fga_from_x0_3_range` double, `percent_fga_from_x3_10_range` double, `percent_fga_from_x10_16_range` double, `percent_fga_from_x16_3p_range` double, `percent_fga_from_x3p_range` double, `fg_pct_from_x2p_range` double, `fg_pct_from_x0_3_range` double, `fg_pct_from_x3_10_range` double, `fg_pct_from_x10_16_range` double, `fg_pct_from_x16_3p_range` double, `fg_pct_from_x3p_range` double, `percent_assisted_x2p_fg` double, `percent_assisted_x3p_fg` double, `percent_dunks_of_fga` double, `num_of_dunks` bigint, `percent_corner_3s_of_3pa` double, `corner_3_point_pct` double, `num_heaves_attempted` bigint, `num_heaves_made` bigint
+
+### `fact_player_season_pbp`
+
+`season` bigint, `lg` varchar, `player_id` varchar, `player_name` varchar, `team_abbr` varchar, `pg_pct` double, `sg_pct` double, `sf_pct` double, `pf_pct` double, `c_pct` double, `on_court_plus_minus_per_100_poss` double, `net_plus_minus_per_100_poss` double, `bad_pass_turnover` bigint, `lost_ball_turnover` bigint, `shooting_foul_committed` bigint, `offensive_foul_committed` bigint, `shooting_foul_drawn` bigint, `offensive_foul_drawn` bigint, `points_generated_by_assists` bigint, `and1` bigint, `fga_blocked` bigint
+
+### `fact_team_season`
+
+`season` bigint, `season_type` varchar, `lg` varchar, `team_abbr` varchar, `team_name` varchar, `franchise_id` bigint, `g` bigint, `w` bigint, `l` bigint, `win_pct` double, `mov` double, `srs` double, `off_rtg` double, `def_rtg` double, `net_rtg` double, `pace` double, `poss` double, `ts_pct` double, `efg_pct` double, `tov_pct` double, `orb_pct` double, `ft_per_fga` double, `opp_efg_pct` double, `opp_tov_pct` double, `drb_pct` double, `opp_ft_per_fga` double, `fg3a_rate` double, `fta_rate` double, `avg_age` double, `attendance` double, `game_minutes` double, `fg` double, `fga` double, `fg3` double, `fg3a` double, `ft` double, `fta` double, `orb` double, `drb` double, `trb` double, `ast` double, `stl` double, `blk` double, `tov` double, `pf` double, `pts` double, `opp_fg` double, `opp_fga` double, `opp_fg3` double, `opp_fg3a` double, `opp_ft` double, `opp_fta` double, `opp_orb` double, `opp_drb` double, `opp_trb` double, `opp_ast` double, `opp_stl` double, `opp_blk` double, `opp_tov` double, `opp_pf` double, `opp_pts` double
+
+### `fact_playoff_series`
+
+`series_id` varchar, `season` bigint, `stage` varchar, `round_num` bigint, `round_name` varchar, `depth_from_finals` bigint, `winner_abbr` varchar, `loser_abbr` varchar, `winner_franchise_id` bigint, `loser_franchise_id` bigint, `winner_wins` bigint, `loser_wins` bigint, `series_result` varchar, `games` bigint, `start_date` timestamp, `end_date` timestamp
+
+### `fact_award_vote`
+
+`season` bigint, `award` varchar, `player_id` varchar, `player_name` varchar, `age` double, `first_place_votes` double, `points_won` double, `points_max` double, `award_share` double, `winner` boolean
+
+### `fact_all_league`
+
+`season` bigint, `selection_type` varchar, `player_id` varchar, `player_name` varchar, `position` varchar, `team_number` bigint
+
+### `fact_all_star`
+
+`season` bigint, `player_id` varchar, `player_name` varchar, `all_star_team` varchar, `replaced` boolean
+
+### `fact_draft_pick`
+
+`season` bigint, `round` bigint, `overall_pick` bigint, `team_abbr` varchar, `player_id` varchar, `player_name` varchar, `college` varchar
+
+### `fact_salary`
+
+`season` bigint, `player_id` varchar, `player_name` varchar, `team_abbr` varchar, `salary` bigint, `salary_infl_adj` bigint, `source` varchar
+
+### `fact_payroll`
+
+`season` bigint, `team_abbr` varchar, `payroll` bigint, `payroll_infl_adj` bigint, `source` varchar
+
+### `obt_player_season`
+
+`season` bigint, `season_complete` boolean, `player_id` varchar, `player_name` varchar, `lg` varchar, `n_teams` bigint, `main_team_abbr` varchar, `team_abbr` varchar, `age` bigint, `pos` varchar, `experience` bigint, `height_in` bigint, `weight_lb` bigint, `nba_person_id` bigint, `g` bigint, `gs` bigint, `mp` double, `mp_per_g` double, `pts_per_g` double, `trb_per_g` double, `orb_per_g` double, `drb_per_g` double, `ast_per_g` double, `stl_per_g` double, `blk_per_g` double, `tov_per_g` double, `pf_per_g` double, `fg_per_g` double, `fga_per_g` double, `fg3_per_g` double, `fg3a_per_g` double, `ft_per_g` double, `fta_per_g` double, `qualified_500_min` boolean, `fg` bigint, `fga` bigint, `fg3` bigint, `fg3a` bigint, `fg2` bigint, `fg2a` bigint, `ft` bigint, `fta` bigint, `orb` bigint, `drb` bigint, `trb` bigint, `ast` bigint, `stl` bigint, `blk` bigint, `tov` bigint, `pf` bigint, `pts` bigint, `fg_pct` double, `fg3_pct` double, `fg2_pct` double, `efg_pct` double, `ft_pct` double, `per` double, `ts_pct` double, `fg3a_rate` double, `fta_rate` double, `orb_pct` double, `drb_pct` double, `trb_pct` double, `ast_pct` double, `stl_pct` double, `blk_pct` double, `tov_pct` double, `usg_pct` double, `ows` double, `dws` double, `ws` double, `ws_per_48` double, `obpm` double, `dbpm` double, `bpm` double, `vorp` double, `fg_per100` double, `fga_per100` double, `fg3_per100` double, `fg3a_per100` double, `fg2_per100` double, `fg2a_per100` double, `ft_per100` double, `fta_per100` double, `orb_per100` double, `drb_per100` double, `ast_per100` double, `stl_per100` double, `blk_per100` double, `tov_per100` double, `pf_per100` double, `pts_per100` double, `trb_per100` double, `off_rtg` double, `def_rtg` double, `avg_dist_fga` double, `fga_share_0_3ft` double, `fga_share_3_10ft` double, `fga_share_10_16ft` double, `fga_share_16ft_3p` double, `fga_share_3p` double, `assisted_fg2_share` double, `assisted_fg3_share` double, `corner3_share` double, `pg_pct` double, `sg_pct` double, `sf_pct` double, `pf_pct` double, `c_pct` double, `on_court_plus_minus_per_100_poss` double, `net_plus_minus_per_100_poss` double, `mvp` boolean, `mvp_share` double, `dpoy` boolean, `dpoy_share` double, `roy` boolean, `all_nba_team` bigint, `all_defense_team` bigint, `all_star` boolean, `salary` hugeint, `playoff_team_abbr` varchar, `po_g` bigint, `po_gs` bigint, `po_mp` double, `po_mp_per_g` double, `po_pts_per_g` double, `po_trb_per_g` double, `po_orb_per_g` double, `po_drb_per_g` double, `po_ast_per_g` double, `po_stl_per_g` double, `po_blk_per_g` double, `po_tov_per_g` double, `po_pf_per_g` double, `po_fg_per_g` double, `po_fga_per_g` double, `po_fg3_per_g` double, `po_fg3a_per_g` double, `po_ft_per_g` double, `po_fta_per_g` double, `po_fg` bigint, `po_fga` bigint, `po_fg3` bigint, `po_fg3a` bigint, `po_fg2` bigint, `po_fg2a` bigint, `po_ft` bigint, `po_fta` bigint, `po_orb` bigint, `po_drb` bigint, `po_trb` bigint, `po_ast` bigint, `po_stl` bigint, `po_blk` bigint, `po_tov` bigint, `po_pf` bigint, `po_pts` bigint, `po_fg_pct` double, `po_fg3_pct` double, `po_fg2_pct` double, `po_efg_pct` double, `po_ft_pct` double, `po_per` double, `po_ts_pct` double, `po_fg3a_rate` double, `po_fta_rate` double, `po_orb_pct` double, `po_drb_pct` double, `po_trb_pct` double, `po_ast_pct` double, `po_stl_pct` double, `po_blk_pct` double, `po_tov_pct` double, `po_usg_pct` double, `po_ows` double, `po_dws` double, `po_ws` double, `po_ws_per_48` double, `po_obpm` double, `po_dbpm` double, `po_bpm` double, `po_vorp` double, `po_fg_per100` double, `po_fga_per100` double, `po_fg3_per100` double, `po_fg3a_per100` double, `po_fg2_per100` double, `po_fg2a_per100` double, `po_ft_per100` double, `po_fta_per100` double, `po_orb_per100` double, `po_drb_per100` double, `po_ast_per100` double, `po_stl_per100` double, `po_blk_per100` double, `po_tov_per100` double, `po_pf_per100` double, `po_pts_per100` double, `po_trb_per100` double, `po_off_rtg` double, `po_def_rtg` double
+
+### `obt_team_season`
+
+`season` bigint, `lg` varchar, `team_abbr` varchar, `team_name` varchar, `franchise_id` bigint, `season_complete` boolean, `g` bigint, `w` bigint, `l` bigint, `win_pct` double, `mov` double, `srs` double, `off_rtg` double, `def_rtg` double, `net_rtg` double, `pace` double, `efg_pct` double, `tov_pct` double, `orb_pct` double, `ft_per_fga` double, `opp_efg_pct` double, `opp_tov_pct` double, `drb_pct` double, `opp_ft_per_fga` double, `ts_pct` double, `fg3a_rate` double, `fta_rate` double, `avg_age` double, `attendance` double, `made_playoffs` boolean, `played_play_in` boolean, `playoff_series_won` bigint, `reached_finals` boolean, `champion` boolean, `po_g` bigint, `po_w` bigint, `po_l` bigint, `po_mov` double, `po_off_rtg` double, `po_def_rtg` double, `po_net_rtg` double, `po_pace` double, `payroll` bigint, `payroll_infl_adj` bigint
