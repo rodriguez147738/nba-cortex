@@ -288,3 +288,22 @@ def test_possessions_formula_symmetric():
                **{f"opp_{k}": v for k, v in row.items() if not k.startswith("opp_")}}
     swapped = {k.replace("TMP_", ""): v for k, v in swapped.items()}
     assert _possessions(pd.DataFrame([swapped])).item() == pytest.approx(poss)
+
+def test_per_game_columns_divide_by_games():
+    """Los promedios por partido son total / g; NULL si g = 0 o si el total no se registraba."""
+    from src.gold.build import OBT_PLAYER_SEASON, PER_GAME_STATS, _per_game
+
+    for stat in PER_GAME_STATS:
+        assert f" AS {stat}_per_g" in OBT_PLAYER_SEASON and f" AS po_{stat}_per_g" in OBT_PLAYER_SEASON
+    for col in ("po_gs", "po_trb", "po_ast", "po_stl", "po_blk", "po_tov", "po_pf", "po_fg_pct", "po_ft_pct"):
+        assert f" AS {col}," in OBT_PLAYER_SEASON or f" AS {col}\n" in OBT_PLAYER_SEASON
+    con = duckdb.connect()
+    con.execute("""CREATE TABLE t AS SELECT * FROM (VALUES
+        (10, 250, 70, 60, 12, 5, 30, 25, 400, 800, 20, 60, 150, 180, 40, 30),
+        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        (4, 40, NULL, NULL, NULL, NULL, NULL, NULL, 16, 40, NULL, NULL, 8, 10, NULL, NULL))
+        AS v(g, pts, trb, ast, stl, blk, tov, pf, fg, fga, fg3, fg3a, ft, fta, orb, drb)""")
+    rows = con.execute(f"SELECT pts_per_g, trb_per_g, stl_per_g FROM (SELECT {_per_game('t')} FROM t)").fetchall()
+    assert rows[0] == (25.0, 7.0, 1.2)
+    assert rows[1] == (None, None, None)
+    assert rows[2] == (10.0, None, None)

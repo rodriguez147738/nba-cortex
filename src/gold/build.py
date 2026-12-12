@@ -110,6 +110,27 @@ LEFT JOIN fact_payroll pay ON pay.season = rs.season AND pay.team_abbr = rs.team
 ORDER BY rs.season, rs.team_abbr
 """
 
+# Estadísticas básicas que se promedian por partido (total / partidos jugados), en el orden de BBRef.
+PER_GAME_STATS = ("pts", "trb", "orb", "drb", "ast", "stl", "blk", "tov", "pf",
+                  "fg", "fga", "fg3", "fg3a", "ft", "fta")
+# Totales de playoffs que se copian a la OBT (pts ya estaba como po_pts).
+PLAYOFF_TOTALS = ("fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf", "pts")
+PLAYOFF_RATES = ("fg_pct", "fg3_pct", "ft_pct", "efg_pct", "ts_pct", "usg_pct", "per", "bpm", "ws", "vorp")
+
+
+def _per_game(alias: str, prefix: str = "") -> str:
+    """Columnas `<prefix><stat>_per_g` = total / partidos (NULL si el total no se registraba o g = 0)."""
+    return ", ".join(f"{alias}.{c} / NULLIF({alias}.g, 0) AS {prefix}{c}_per_g" for c in PER_GAME_STATS)
+
+
+def _playoff_columns() -> str:
+    cols = ["po.g AS po_g", "po.gs AS po_gs", "po.mp AS po_mp", "po.mp / NULLIF(po.g, 0) AS po_mp_per_g",
+            _per_game("po", "po_")]
+    cols += [f"po.{c} AS po_{c}" for c in PLAYOFF_TOTALS]
+    cols += [f"po.{c} AS po_{c}" for c in PLAYOFF_RATES]
+    return ", ".join(cols)
+
+
 OBT_PLAYER_SEASON = """
 WITH rs AS (SELECT * FROM fact_player_season WHERE season_type = 'regular' AND is_season_total),
      main_team AS (  -- equipo con más minutos (para traspasados); sin minutos (1947-1951), con más partidos
@@ -149,6 +170,7 @@ SELECT rs.season, rs.player_id, rs.player_name, rs.lg, rs.n_teams, mt.main_team_
        COALESCE(mt.main_team_abbr, rs.team_abbr) AS team_abbr,
        rs.age, rs.pos, rs.experience, p.height_in, p.weight_lb, p.nba_person_id,
        rs.g, rs.gs, rs.mp, rs.mp / NULLIF(rs.g, 0) AS mp_per_g,
+       {rs_per_game},
        rs.mp >= 500 AS qualified_500_min,
        rs.* EXCLUDE (season, season_type, lg, player_id, player_name, team_abbr, is_season_total, n_teams,
                      age, pos, experience, g, gs, mp),
@@ -161,8 +183,7 @@ SELECT rs.season, rs.player_id, rs.player_name, rs.lg, rs.n_teams, mt.main_team_
        COALESCE(aw.mvp, FALSE) AS mvp, aw.mvp_share, COALESCE(aw.dpoy, FALSE) AS dpoy, aw.dpoy_share,
        COALESCE(aw.roy, FALSE) AS roy, al.all_nba_team, al.all_defense_team, COALESCE(star.all_star, FALSE) AS all_star,
        sal.salary,
-       lt.playoff_team_abbr, po.g AS po_g, po.mp AS po_mp, po.pts AS po_pts, po.ts_pct AS po_ts_pct,
-       po.usg_pct AS po_usg_pct, po.bpm AS po_bpm, po.ws AS po_ws, po.vorp AS po_vorp
+       lt.playoff_team_abbr, {po_columns}
 FROM rs
 LEFT JOIN dim_player p USING (player_id)
 LEFT JOIN main_team mt USING (season, player_id)
@@ -175,7 +196,7 @@ LEFT JOIN al USING (season, player_id)
 LEFT JOIN star USING (season, player_id)
 LEFT JOIN sal USING (season, player_id)
 ORDER BY rs.season, rs.player_id
-"""
+""".format(rs_per_game=_per_game("rs"), po_columns=_playoff_columns())
 
 EXPORTS = {
     "champions": "SELECT season, champion_abbr, runner_up_abbr, finals_result FROM dim_season WHERE champion_abbr IS NOT NULL ORDER BY season",

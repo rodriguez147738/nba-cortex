@@ -203,6 +203,28 @@ def test_player_ratings_and_main_team_present(gold):
     assert q(gold, "SELECT COUNT(*) FROM obt_player_season WHERE team_abbr = 'TOT' OR main_team_abbr IS NULL")[0][0] == 0
 
 
+def test_player_per_game_averages(gold):
+    """Promedios por partido de regular y playoffs = total / partidos, con valores conocidos de BBRef."""
+    for prefix in ("", "po_"):
+        for stat in ("pts", "trb", "ast", "stl", "blk", "tov", "pf"):
+            bad = q(gold, f"""SELECT COUNT(*) FROM obt_player_season
+                              WHERE {prefix}{stat} IS NOT NULL AND {prefix}g > 0
+                                AND ({prefix}{stat}_per_g IS NULL
+                                     OR ABS({prefix}{stat}_per_g * {prefix}g - {prefix}{stat}) > 1e-6)""")[0][0]
+            assert bad == 0, f"{prefix}{stat}_per_g"
+            # sin el total no se inventa el promedio
+            assert q(gold, f"SELECT COUNT(*) FROM obt_player_season WHERE {prefix}{stat} IS NULL AND {prefix}{stat}_per_g IS NOT NULL")[0][0] == 0
+    # LeBron 2015-16: regular 25,3 pts · 7,4 reb · 6,8 ast; playoffs 26,3 · 9,5 · 7,6 en 21 partidos
+    row = q(gold, """SELECT ROUND(pts_per_g, 1), ROUND(trb_per_g, 1), ROUND(ast_per_g, 1),
+                            po_g, ROUND(po_pts_per_g, 1), ROUND(po_trb_per_g, 1), ROUND(po_ast_per_g, 1),
+                            po_stl, po_blk, po_tov
+                     FROM obt_player_season WHERE season = 2016 AND player_id = 'jamesle01'""")[0]
+    assert row[:7] == (25.3, 7.4, 6.8, 21, 26.3, 9.5, 7.6)
+    assert all(v is not None for v in row[7:])
+    # los que no jugaron playoffs no tienen promedios de playoffs
+    assert q(gold, "SELECT COUNT(*) FROM obt_player_season WHERE po_g IS NULL AND po_pts_per_g IS NOT NULL")[0][0] == 0
+
+
 def test_every_player_has_a_dim_row(gold):
     assert q(gold, "SELECT COUNT(DISTINCT player_id) FROM fact_player_season WHERE player_id NOT IN (SELECT player_id FROM dim_player)")[0][0] == 0
 

@@ -24,12 +24,14 @@ TABLES = {
     "fact_all_star": ("1 fila por selección All-Star", "season, player_id", ""),
     "fact_draft_pick": ("1 fila por elección del draft",
                         "season, overall_pick; si overall_pick es NULL: season, COALESCE(round, -1), player_name",
-                        "BBRef no numera parte de las elecciones de 1947-1949 y 1952-1953 (`overall_pick` NULL; "
-                        "en 17 tampoco consta la ronda). 1950 y 1951 sí están numeradas."),
+                        ("BBRef no numera parte de las elecciones de 1947-1949 y 1952-1953 (`overall_pick` NULL; "
+                         "en 17 tampoco consta la ronda). 1950 y 1951 sí están numeradas.")),
     "fact_salary": ("1 fila por contrato y temporada (1991+)", "—", "Antes de 2023 no hay equipo; `player_id` cruzado por nombre."),
     "fact_payroll": ("1 fila por equipo y temporada (1991+)", "season, team_abbr", "Masa salarial (y ajustada por inflación hasta 2022)."),
     "obt_player_season": ("1 fila por jugador y temporada regular", "season, player_id",
-                          "**Tabla para ML (arquetipos)**: avanzadas, por 100 posesiones, tiro, posición, bio, premios, salario y resumen de playoffs. Filtrar con `qualified_500_min`."),
+                          ("**Tabla para ML (arquetipos)**: totales y promedios por partido (`*_per_g`), avanzadas, por 100 posesiones, "
+                           "tiro, posición, bio, premios, salario y playoffs (`po_*`: totales, promedios por partido y avanzadas). "
+                           "Filtrar con `qualified_500_min`.")),
     "obt_team_season": ("1 fila por equipo y temporada regular", "season, team_abbr",
                         "**Tabla para ML (victoria y Montecarlo)**: fuerza en temporada regular, resultado en playoffs (`playoff_series_won`, `champion`) y nómina."),
 }
