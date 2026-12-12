@@ -23,15 +23,22 @@ PROTECTED_DATA = re.compile(r"(^|[\\/\s\"'=:])data[\\/](bronze|silver|gold)([\\/
 # (.env.example, .env.sample, .env.template): .env.example.local o .env.template.bak pueden llevar secretos.
 _ENV = r"\.env(?!\.(example|sample|template)(?![\w.-]))(\.[\w-]+)*"
 SECRETS = re.compile(r"(^|[\\/\s\"'=:])(" + _ENV + r"(?=$|[\s\"'])|secrets(?=[\\/]|$|[\s\"']))", re.I)
-# en la shell también el directorio a secas (Get-ChildItem secrets | Get-Content), salvo el módulo `secrets` de Python
+# En la shell también el directorio a secas (Get-ChildItem secrets | Get-Content) y pegado a una opción corta
+# (grep -f.env). Se excluye solo el módulo de Python: `import secrets` y `from secrets import …` (6ª revisión: la
+# excepción anterior también dejaba pasar `tar --files-from secrets/keys.txt`).
+_PATH_START = r"(?:(?<![\w.-])|(?<=\s-[A-Za-z]))"
 SECRETS_IN_SHELL = re.compile(
-    r"(?<![\w.-])" + _ENV + r"(?![\w-])|(?<![\w.-])(?<!import )(?<!from )secrets(?=$|[\\/\s\"'|;&)])", re.I)
+    _PATH_START + _ENV + r"(?![\w-])|" + _PATH_START + r"(?<!import )secrets(?!\s+import\b)(?=$|[\\/\s\"'|;&)])",
+    re.I)
 # texto que no es una ruta: mensajes y búsquedas de git (--grep, -S, -G, --author, -m) y selección de tests (-k, -m)
 GIT_TEXT_ARGS = re.compile(r"(?:--grep|--author|--message|-[SGm])(?:=|\s+)(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s|;&]+)")
 PYTEST_TEXT_ARGS = re.compile(r"\s-[km](?:=|\s+)(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s|;&]+)")
 # git push con opciones globales delante (git -C x push, git -c k=v push) y refspecs (HEAD:main, refs/heads/main).
-# Solo cuenta si `push` es el SUBCOMANDO: `git stash push -m main` no publica nada (5ª revisión).
-_PUSH = r"\bgit(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+push\b[^\n;|&]*"
+# Solo cuenta si `push` es el SUBCOMANDO: `git stash push -m main` no publica nada (5ª revisión). También git.exe,
+# "…\git.exe" entre comillas y opciones globales con valores entrecomillados: git -C "Proyecto Capston" push (6ª).
+_QARG = r"(?:\"[^\"\n]*\"|'[^'\n]*'|\S+)"
+_PUSH = (r"\bgit(?:\.exe)?[\"']?(?:\s+(?:-[Cc]\s+" + _QARG + r"|--(?:git-dir|work-tree|namespace|exec-path)\s+" + _QARG
+         + r"|--?[\w-]+(?:=" + _QARG + r")?))*\s+push\b[^\n;|&]*")
 PUSH_MAIN = re.compile(_PUSH + r"(?<![\w-])(main|master)(?![\w/-])", re.I)
 PUSH_FORCE = re.compile(_PUSH + r"(--force|\s-[a-zA-Z]*f[a-zA-Z]*\b|[\s:]\+\S)", re.I)  # -f, --force*, +refspec
 
@@ -79,8 +86,6 @@ UNIX_COPY = {"cp", "rsync", "scp", "install", "ln"}
 WIN_COPY = {"robocopy", "xcopy"}                             # /X solo es opción en estas
 COPY_SOURCE_FLAGS = {"-path", "-literalpath", "-lp", "--source"}
 COPY_DEST_FLAGS = {"-destination", "-destinationpath", "-t", "--target-directory", "-target", "-value"}
-# ruido de shell que no es un argumento: comentario final, redirecciones (2>&1, > log) y & de segundo plano
-SHELL_NOISE = re.compile(r"\s#.*$|\d*>>?&\d+|\d*>>?\s*\S+|\d*<\s*\S+|(?<![&>])&\s*$")
 ARCHIVE_VERB = re.compile(_VERB.format("tar|bsdtar|unzip|7z|7za|expand-archive"), re.I)
 SEARCH_VERB = re.compile(r"(?<![\w-])(rg|grep|egrep|fgrep|findstr|select-string|sls)(\.exe)?(?![\w-])", re.I)
 # Solo se ignora el patrón en la forma simple `rg [opciones conocidas] PATRÓN [rutas]` (5ª revisión: con -e, -f,
@@ -89,8 +94,9 @@ SEARCH_BOOL_LETTERS = set("rRniIlLcwvHhsFEoxqP")
 SEARCH_BOOL_LONG = {"--line-number", "--ignore-case", "--smart-case", "--files-with-matches", "--count", "--recursive",
                     "--word-regexp", "--fixed-strings", "--invert-match", "--hidden", "--no-heading", "--no-ignore",
                     "--only-matching", "--with-filename", "--no-filename", "--extended-regexp", "--perl-regexp"}
-SEARCH_VALUE_FLAGS = {"-g", "--glob", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count",
-                      "--include", "--exclude", "--exclude-dir"}
+# opciones con valor según la herramienta (6ª revisión: en grep, -T es booleana; en rg, --type-not TIPO)
+SEARCH_VALUE_FLAGS = {"-A", "-B", "-C", "-m", "--max-count", "--include", "--exclude", "--exclude-dir"}
+RG_VALUE_FLAGS = SEARCH_VALUE_FLAGS | {"-g", "--glob", "-t", "--type", "-T", "--type-not"}
 SEARCH_VALUE_PREFIXES = ("--glob=", "--type=", "--include=", "--exclude=", "--exclude-dir=", "--max-count=",
                          "--color=", "--colour=")
 # variable que guarda una ruta protegida ($p = "data/bronze/x"; P=data/silver; p = Path('data/gold/x'))
@@ -114,6 +120,7 @@ EXECUTES_TEXT = re.compile(
     re.I,
 )
 STATEMENT_SPLIT = re.compile(r"\r?\n|;|&&|\|\||(?<![&>])&(?![&>\d])")  # también `cmd & otro` (segundo plano)
+PIPE = re.compile(r"\|")
 
 WRITE_TOOLS = re.compile(r"edit|write|patch|create|replace|notebook|save", re.I)
 READ_TOOLS = re.compile(r"read|view|open|cat", re.I)
@@ -163,13 +170,73 @@ def strip_inert_text(cmd: str) -> str:
     return cmd if EXECUTES_TEXT.search(code) else code
 
 
+def _raw_tokens(text: str) -> list[str]:
+    try:
+        return shlex.split(text, posix=False)       # conserva las comillas: "stats #1.csv" es un solo token
+    except ValueError:  # comillas sin cerrar: se analiza igualmente, de forma conservadora
+        return text.split()
+
+
 def _tokens(text: str) -> list[str]:
     """Argumentos respetando comillas (rutas con espacios)."""
-    try:
-        parts = shlex.split(text, posix=False)
-    except ValueError:  # comillas sin cerrar: se analiza igualmente, de forma conservadora
-        parts = text.split()
-    return [p.strip("\"'") for p in parts]
+    return [p.strip("\"'") for p in _raw_tokens(text)]
+
+
+def _args(text: str) -> list[str]:
+    """Argumentos sin el ruido de shell que no es un argumento: comentario final (# fuera de comillas),
+    redirecciones (2>&1, > log, < in) y & de segundo plano (6ª revisión: respetando las comillas)."""
+    out: list[str] = []
+    skip_next = False
+    for raw in _raw_tokens(text):
+        if skip_next:
+            skip_next = False
+            continue
+        if raw.startswith("#"):
+            break
+        if re.fullmatch(r"\d*>>?|\d*<|\*>>?", raw):   # redirección con el destino en el token siguiente
+            skip_next = True
+            continue
+        if re.fullmatch(r"&|(\d|\*)?>>?&\d+|(\d|\*)?>>?\S+|\d*<\S+", raw):
+            continue
+        out.append(raw.strip("\"'"))
+    return out
+
+
+def _quoted_mask(text: str) -> list[bool]:
+    """True en cada carácter que está dentro de comillas simples o dobles."""
+    mask, quote = [], None
+    for ch in text:
+        if quote:
+            mask.append(True)
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            mask.append(True)
+        else:
+            mask.append(False)
+    return mask
+
+
+def _split_outside_quotes(text: str, pattern: re.Pattern) -> list[str]:
+    """Separa por `pattern` solo fuera de comillas (6ª revisión: "A&B.csv" o "C:/R&D/…" no son dos órdenes)."""
+    quoted = _quoted_mask(text)
+    parts, start = [], 0
+    for m in pattern.finditer(text):
+        if m.start() < len(quoted) and quoted[m.start()]:
+            continue
+        parts.append(text[start:m.start()])
+        start = m.end()
+    parts.append(text[start:])
+    return parts
+
+
+def _statements(code: str) -> list[str]:
+    return _split_outside_quotes(code, STATEMENT_SPLIT)
+
+
+def _pipeline(statement: str) -> list[str]:
+    return _split_outside_quotes(statement, PIPE)
 
 
 def _merge_comma_lists(tokens: list[str]) -> list[str]:
@@ -194,7 +261,7 @@ def _copy_destinations(verb: str, args: str, piped: bool) -> list[str]:
     - En robocopy/xcopy, /X son opciones; en el resto, /tmp es una ruta.
     - Una opción con la ruta pegada (--target-directory=data/…, -tdata/…, -Destination:data/…) es destino."""
     verb = verb.lower()
-    tokens = _tokens(SHELL_NOISE.sub(" ", args))
+    tokens = _args(args)
     dests: list[str] = []
     positional: list[str] = []
     explicit_source = target_dir = False
@@ -203,7 +270,8 @@ def _copy_destinations(verb: str, args: str, piped: bool) -> list[str]:
         tok = tokens[i]
         if tok.startswith("-") and len(tok) > 1:
             name, sep, inline = tok.partition("=" if tok.startswith("--") else ":")
-            low = name.lower()
+            # opciones cortas de Unix distinguen mayúsculas (cp -t DIR ≠ cp -T); las de PowerShell no (-Path = -path)
+            low = name if re.fullmatch(r"-[A-Za-z]", name) else name.lower()
             if low in COPY_SOURCE_FLAGS:
                 explicit_source = True
                 i += 1 if sep else 2
@@ -264,7 +332,7 @@ def _archive_writes_protected(verb: str, args: str) -> bool:
         return any(PROTECTED_IN_TEXT.search(d) for d in value_after("-o") + archive)
     # tar / bsdtar, criterio conservador (5ª revisión): listar es lectura; crear permite data/ SOLO como entrada
     # (argumento suelto o tras -C); cualquier otro uso con data/ (extraer, -Cdata/…, -fdata/…, --file=data/…) bloquea.
-    tokens = _tokens(SHELL_NOISE.sub(" ", args))
+    tokens = _args(args)
     if not any(PROTECTED_IN_TEXT.search(t) for t in tokens):
         return False
     letters, archive_idx, inputs = "", set(), set()
@@ -323,12 +391,12 @@ def shell_writes_protected_data(cmd: str) -> bool:
     code = _prepare(cmd)
     if REDIRECT_INTO_DATA.search(code):
         return True
-    for statement in STATEMENT_SPLIT.split(code):
+    for statement in _statements(code):
         if not PROTECTED_IN_TEXT.search(statement):
             continue
         if PIPE_DESTRUCTIVE.search(statement) or CODE_WRITE.search(statement) or FIND_DELETE.search(statement):
             return True
-        for position, element in enumerate(statement.split("|")):
+        for position, element in enumerate(_pipeline(statement)):
             if IN_PLACE.search(element) and PROTECTED_IN_TEXT.search(element):
                 return True
             verb = DESTRUCTIVE_VERB.search(element)
@@ -364,7 +432,7 @@ def _drop_search_patterns(element: str) -> str:
         tok = tokens[i]
         if tool == "findstr" and re.fullmatch(r"/[A-Za-z]+", tok):
             i += 1
-        elif tok in SEARCH_VALUE_FLAGS:
+        elif tok in (RG_VALUE_FLAGS if tool == "rg" else SEARCH_VALUE_FLAGS):
             i += 2
         elif (tok.startswith(SEARCH_VALUE_PREFIXES) or tok in SEARCH_BOOL_LONG
               or (re.fullmatch(r"-[A-Za-z]+", tok) and set(tok[1:]) <= SEARCH_BOOL_LETTERS)):
@@ -378,8 +446,8 @@ def _drop_search_patterns(element: str) -> str:
 
 def shell_touches_secrets(cmd: str) -> bool:
     code = _prepare(cmd)
-    for statement in STATEMENT_SPLIT.split(code):
-        for element in statement.split("|"):
+    for statement in _statements(code):
+        for element in _pipeline(statement):
             if re.search(r"(?<![\w-])git(?![\w-])", element):
                 element = GIT_TEXT_ARGS.sub(" ", element)       # git log --grep secrets, git log -S ".env"
             if re.search(r"(?<![\w-])pytest(?![\w-])", element):

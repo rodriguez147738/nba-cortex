@@ -157,8 +157,15 @@ def _worse(old_known: pd.DataFrame, new_known: pd.DataFrame, old_by: pd.Series, 
     return [f"{g}.{c}" for g, c in flags[flags].index]
 
 
+def _row_labels(df: pd.DataFrame, cols: list[str]) -> pd.Series:
+    """Fila completa normalizada (para detectar filas idénticas repetidas)."""
+    parts = [_as_text(df[c]).fillna("<NA>") for c in cols]
+    return pd.Series(["|".join(t) for t in zip(*parts, strict=True)], index=df.index)
+
+
 def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | None = None,
-                         key_cols: tuple[str, ...] | None = None, parsers: dict | None = None) -> list[str]:
+                         key_cols: tuple[str, ...] | None = None, parsers: dict | None = None,
+                         unique_keys: bool = False) -> list[str]:
     """Motivos por los que `new` perdería información respecto a `old` (lista vacía = se puede sustituir).
 
     - No desaparece ninguna columna ni fila, ni ningún grupo (equipo, premio…).
@@ -166,7 +173,9 @@ def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | 
       Por clave porque, si no, la pérdida del salario de un jugador se compensa con un importe nuevo de un compañero
       (5ª revisión). "Conocido" se mide con las funciones de Silver (ver _known_values).
     - No desaparece ninguna clave de negocio ni aumentan las repeticiones de una clave existente: un jugador sustituido
-      por una segunda fila de un compañero, o una fila duplicada, cambiaría los agregados de Silver."""
+      por una segunda fila de un compañero, o una fila duplicada, cambiaría los agregados de Silver.
+    - Con unique_keys (playoffs, premios) ninguna clave puede repetirse, aunque sea nueva; y en cualquier tabla se
+      rechazan filas completamente idénticas de más."""
     problems = []
     lost_cols = sorted(set(old.columns) - set(new.columns))
     if lost_cols:
@@ -200,6 +209,16 @@ def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | 
         repeated = sorted(k for k, n in new_count.items() if k in old_count and n > old_count[k])
         if repeated:
             problems.append(f"{len(repeated)} claves con filas de más, p. ej. {repeated[:3]}")
+        if unique_keys:  # playoffs/premios: un jugador aparece una vez por equipo, también si es nuevo (6ª revisión)
+            dup = sorted(k for k, n in new_count.items() if n > 1)
+            if dup:
+                problems.append(f"{len(dup)} claves duplicadas, p. ej. {dup[:3]}")
+        # filas idénticas de más (6ª revisión: el contrato vacío de Wallace sustituido por una copia del otro sumaría
+        # dos veces el mismo salario). Los contratos múltiples legítimos tienen importes distintos.
+        old_rows, new_rows = Counter(_row_labels(old, common)), Counter(_row_labels(new, common))
+        copies = [r for r, n in new_rows.items() if n > max(old_rows.get(r, 0), 1)]
+        if copies:
+            problems.append(f"{len(copies)} filas idénticas repetidas")
         by_key = _worse(old_known, new_known, old_keys, new_keys)
         if by_key:
             problems.append("menos valores conocidos por jugador en " + ", ".join(by_key[:5]))
@@ -207,7 +226,8 @@ def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | 
 
 
 def safe_write(df: pd.DataFrame, target: Path, group_col: str | None = None,
-               key_cols: tuple[str, ...] | None = None, parsers: dict | None = None) -> bool:
+               key_cols: tuple[str, ...] | None = None, parsers: dict | None = None,
+               unique_keys: bool = False) -> bool:
     """Escribe el CSV de forma atómica. Si ya existe, solo lo sustituye si el nuevo no pierde información
     (ver replacement_problems). Devuelve False si se niega a escribir."""
     if df.empty:
@@ -217,9 +237,12 @@ def safe_write(df: pd.DataFrame, target: Path, group_col: str | None = None,
     if absent:
         print(f"  !! {target.name}: faltan las columnas {absent}, no se escribe")
         return False
+    if unique_keys and key_cols and _key_labels(df, key_cols).duplicated().any():
+        print(f"  !! {target.name}: claves {key_cols} duplicadas, no se escribe")
+        return False
     if target.exists():
         old = pd.read_csv(target, dtype=str, keep_default_na=False)
-        problems = replacement_problems(old, df, group_col, key_cols, parsers)
+        problems = replacement_problems(old, df, group_col, key_cols, parsers, unique_keys)
         if problems:
             print(f"  !! {target.name}: el nuevo CSV pierde datos ({'; '.join(problems)}); se conserva el existente")
             return False
@@ -246,7 +269,7 @@ def scrape_playoffs(first: int, last: int, force: bool = False) -> None:
             if df.empty:  # algunos años el id de tabla es el genérico de la página
                 df = parse_table(html, kind if kind != "totals" else "totals_stats")
             df.insert(0, "season", season)
-            if safe_write(df, target, group_col="team_id", key_cols=("team_id", "player_id")):
+            if safe_write(df, target, group_col="team_id", key_cols=("team_id", "player_id"), unique_keys=True):
                 print(f"  OK playoffs_{kind} {season}: {len(df)} filas")
 
 
@@ -286,7 +309,7 @@ def scrape_awards(seasons: list[int], force: bool = False) -> None:
             df.insert(0, "season", season)
             file = out / (f"award_shares_{season}.csv" if name == "votos" else f"end_of_season_teams_{season}.csv")
             existed = file.exists()
-            written = safe_write(df, file, group_col=group, key_cols=keys)
+            written = safe_write(df, file, group_col=group, key_cols=keys, unique_keys=True)
             if written:
                 results[name] = f"{len(df)} escritos"
             else:  # 5ª revisión: si no había CSV, no se puede decir que "se conserva"

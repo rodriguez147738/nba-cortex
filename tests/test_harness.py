@@ -124,6 +124,21 @@ spec.loader.exec_module(guard)
         {"tool_name": "Bash", "tool_input": {"command": "grep -f .env src"}},
         {"tool_name": "PowerShell", "tool_input": {"command": "Select-String -Pattern:KEY .env"}},
         {"tool_name": "Bash", "tool_input": {"command": "git show HEAD:.env"}},
+        # 6ª revisión (H15): caracteres de shell dentro de comillas y -T ≠ -t
+        {"tool_name": "Bash", "tool_input": {"command": "cp \"stats #1.csv\" data/bronze/2026.csv"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Copy-Item \"A&B.csv\" data/bronze/2026.csv"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Remove-Item \"C:/R&D/data/silver/x.csv\""}},
+        {"tool_name": "Bash", "tool_input": {"command": "cp -T fresh.csv data/bronze/2026.csv"}},
+        # 6ª revisión (H16): lecturas de secretos
+        {"tool_name": "Bash", "tool_input": {"command": "tar -tf archive.tar --files-from secrets/keys.txt"}},
+        {"tool_name": "Bash", "tool_input": {"command": "rsync -a --exclude-from secrets/keys.txt src/ /tmp/out"}},
+        {"tool_name": "Bash", "tool_input": {"command": "grep -T KEY .env"}},
+        {"tool_name": "Bash", "tool_input": {"command": "grep -f.env src/test.py"}},
+        # 6ª revisión (H17): push en Windows
+        {"tool_name": "PowerShell", "tool_input": {"command": "git.exe push origin main"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "git -C \"Proyecto Capston\" push origin main"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "git -C \"Proyecto Capston\" push --force origin topic"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "& \"C:\\Program Files\\Git\\cmd\\git.exe\" push origin main"}},
     ],
 )
 def test_guard_blocks(event):
@@ -197,6 +212,10 @@ def test_guard_blocks(event):
             "Copy-Item -Path data/gold/exports/a.json, data/gold/exports/b.json -Destination C:/tmp/out"}},
         {"tool_name": "Bash", "tool_input": {"command": "tar -czf /tmp/g.tgz -C data/gold ."}},
         {"tool_name": "Bash", "tool_input": {"command": "python -m pytest -q 2>&1 &"}},
+        # 6ª revisión: lo legítimo sigue pasando
+        {"tool_name": "PowerShell", "tool_input": {"command": "git -C \"Proyecto Capston\" push -u origin claude/T-02"}},
+        {"tool_name": "Bash", "tool_input": {"command": "cp data/gold/exports/champions.json \"/tmp/R&D #1/\""}},
+        {"tool_name": "Bash", "tool_input": {"command": "rg -T js \"\\.env\" src"}},
         {},
     ],
 )

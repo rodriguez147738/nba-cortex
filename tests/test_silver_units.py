@@ -275,6 +275,33 @@ def test_replacement_compensated_loss_and_duplicates():
     assert replacement_problems(multi, multi, "team", keys, parsers) == []
 
 
+def test_replacement_rejects_new_duplicates():
+    """6ª revisión: (A) el contrato vacío de Wallace sustituido por una copia exacta del otro; (B) un jugador que
+    faltaba aparece dos veces en playoffs. Los contratos múltiples con importes distintos siguen permitidos."""
+    keys, parsers = ("team", "player_id"), scrape_bbref.SALARY_PARSERS
+    old = pd.DataFrame({"team": ["ATL", "ATL", "ATL"], "player_id": ["wallake01", "wallake01", "x01"],
+                        "salary": ["$2,296,274", "", "$1,000"]})
+    copied = old.copy()
+    copied.loc[1] = copied.loc[0]
+    assert any("idénticas" in p for p in replacement_problems(old, copied, "team", keys, parsers))
+    other_contract = old.assign(salary=["$2,296,274", "$50,000", "$1,000"])
+    assert replacement_problems(old, other_contract, "team", keys, parsers) == []
+
+    po_keys = ("team_id", "player_id")
+    po_old = pd.DataFrame({"team_id": ["ATL", "ATL"], "player_id": ["bradlto01", "x01"], "pts": ["10", "5"]})
+    aw = pd.DataFrame({"team_id": ["ATL"], "player_id": ["alexani01"], "pts": ["82"]})
+    twice = pd.concat([po_old, aw, aw], ignore_index=True)
+    assert any("duplicadas" in p for p in replacement_problems(po_old, twice, "team_id", po_keys, unique_keys=True))
+    assert replacement_problems(po_old, pd.concat([po_old, aw]), "team_id", po_keys, unique_keys=True) == []
+
+
+def test_safe_write_first_write_rejects_duplicate_keys(tmp_path):
+    df = pd.DataFrame({"team_id": ["ATL", "ATL"], "player_id": ["a", "a"], "pts": ["1", "2"]})
+    assert not safe_write(df, tmp_path / "x.csv", group_col="team_id", key_cols=("team_id", "player_id"),
+                          unique_keys=True)
+    assert not (tmp_path / "x.csv").exists()
+
+
 def test_safe_write_rejects_blank_regeneration(tmp_path):
     target = tmp_path / "2026.csv"
     full = pd.DataFrame({"season": 2026, "team": ["BOS", "BOS", "NYK"], "player_id": ["a", "b", "c"],
