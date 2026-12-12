@@ -176,11 +176,11 @@ def test_historical_threes_kept_when_attempts_unknown(gold):
     lost_made = q(gold, "SELECT COUNT(*) FROM fact_team_game WHERE season BETWEEN 1982 AND 1985 AND fg3 IS NULL AND fg IS NOT NULL")[0][0]
     assert lost_made == 0
     uta = q(gold, "SELECT fg3, fg3a FROM fact_team_season WHERE season = 1984 AND team_abbr = 'UTA' AND season_type = 'playoffs'")[0]
-    assert uta[0] == 21 and uta[1] is None
+    assert uta[0] == 21 and uta[1] == 58   # 8ª revisión: el total de temporada se completa con BBRef (21 de 58)
     # SEA 1983 playoffs: 0 triples anotados (6 intentados por sus jugadores, intento de equipo no registrado)
     sea = q(gold, """SELECT fg, fg3, fg3a, ft, pts FROM fact_team_season
                      WHERE season = 1983 AND team_abbr = 'SEA' AND season_type = 'playoffs'""")[0]
-    assert sea == (79, 0, None, 35, 193)
+    assert sea == (79, 0, 6, 35, 193)   # 8ª revisión: el intento de temporada sale de BBRef
 
 
 # Cobertura de referencia de los años con triples no registrados (4ª revisión, verificada por Codex): una pérdida
@@ -199,6 +199,45 @@ def test_historical_shooting_coverage_reference(gold):
     got = {r[0]: tuple(r[1:5]) for r in rows}
     assert got == HISTORICAL_SHOOTING
     assert all(r[1] == r[5] == r[6] for r in rows)  # fg, fg3 y ft conocidos en las mismas filas
+
+
+# 8ª revisión: robos y tapones de equipo en playoffs = suma de los totales de jugador de BBRef (verificado por Codex)
+PLAYOFF_STEALS_BLOCKS = {1981: (867, 608), 1982: (775, 615), 1983: (684, 517), 1984: (1224, 810), 1985: (1220, 740)}
+
+
+def test_playoff_team_steals_blocks_match_bbref(gold):
+    rows = q(gold, """SELECT season, SUM(stl), SUM(blk), COUNT(stl) = COUNT(*) FROM fact_team_season
+                      WHERE season_type = 'playoffs' AND season BETWEEN 1981 AND 1985 GROUP BY 1""")
+    assert {r[0]: (r[1], r[2]) for r in rows} == PLAYOFF_STEALS_BLOCKS
+    assert all(r[3] for r in rows)
+    atl = q(gold, "SELECT stl, blk FROM fact_team_season WHERE season = 1984 AND season_type = 'playoffs' AND team_abbr = 'ATL'")
+    assert atl == [(39, 23)]
+    # en todas las temporadas con robos y tapones, equipo = suma de BBRef
+    diff = q(gold, """
+        WITH p AS (SELECT season, team_abbr, SUM(stl) stl, SUM(blk) blk FROM fact_player_season
+                   WHERE season_type = 'playoffs' AND NOT (is_season_total AND n_teams > 1) GROUP BY ALL)
+        SELECT COUNT(*) FROM fact_team_season t JOIN p USING (season, team_abbr)
+        WHERE t.season_type = 'playoffs' AND t.season >= 1974 AND (t.stl <> p.stl OR t.blk <> p.blk)""")[0][0]
+    assert diff == 0
+
+
+def test_no_unrecorded_zero_steals_blocks_in_team_games(gold):
+    """8ª revisión: un 0 de equipo con robos/tapones en sus jugadores es un dato no registrado (valor real o NULL)."""
+    bad = q(gold, """
+        WITH p AS (SELECT game_id, team_abbr, SUM(stl) stl, SUM(blk) blk FROM fact_player_game GROUP BY ALL)
+        SELECT COUNT(*) FROM fact_team_game t JOIN p USING (game_id, team_abbr)
+        WHERE (t.stl = 0 AND p.stl > 0) OR (t.blk = 0 AND p.blk > 0)""")[0][0]
+    assert bad == 0
+
+
+def test_unrecorded_player_minutes_are_null(gold):
+    """8ª revisión: Baylor 1960 (64 puntos), Mikan 1952 y Chamberlain 1969 no tienen minutos registrados."""
+    rows = q(gold, """SELECT minutes FROM fact_player_game
+                      WHERE game_id IN ('0025900025', '0025100002', '0026800352') AND pts >= 60""")
+    assert len(rows) == 3 and all(r[0] is None for r in rows)
+    all_zero = q(gold, """SELECT COUNT(*) FROM (SELECT game_id, franchise_id FROM fact_player_game GROUP BY ALL
+                                               HAVING COUNT(minutes) > 0 AND MAX(minutes) = 0)""")[0][0]
+    assert all_zero == 0
 
 
 def test_opponent_gaps_do_not_erase_complete_team_stats(gold):

@@ -2,7 +2,8 @@
 
 - Regular: Sumitro Team Summaries + Team Totals + Opponent Totals (se descartan las filas 'League Average').
 - Playoffs: agregadas desde silver.team_games (no hay tabla de equipo de playoffs completa 1947-2026 en Bronze;
-  la de nba_api solo cubre 1997-2026).
+  la de nba_api solo cubre 1997-2026). Los huecos y los robos/tapones se completan con la suma de los totales de
+  jugador de BBRef (ver fill_from_player_totals).
 Ratings por 100 posesiones con la fórmula de Basketball-Reference; requieren TOV y ORB, disponibles desde 1974.
 """
 from __future__ import annotations
@@ -95,6 +96,7 @@ def build_playoffs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         df.loc[~df[f"_ok_opp_{c}"].astype(bool), f"opp_{c}"] = pd.NA
     df = df.drop(columns=[c for c in df.columns if c.startswith("_ok_")])
     df[BOX + [f"opp_{c}" for c in BOX]] = df[BOX + [f"opp_{c}" for c in BOX]].astype("Float64")
+    df = fill_from_player_totals(df, _player_playoff_totals(con))
     df["mov"] = (df["pts"] - df["opp_pts"]) / df["g"]
     df = _four_factors(df)
     df["poss"] = _possessions(df)
@@ -103,6 +105,78 @@ def build_playoffs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     df["net_rtg"] = df["off_rtg"] - df["def_rtg"]
     df["pace"] = 48 * df["poss"] / (df["g"] * df["game_minutes"])
     return _finish(df, "playoffs")
+
+
+# Totales de playoffs que se completan con la suma de los totales de jugador de BBRef (8ª revisión). Las pérdidas no:
+# el total de equipo incluye pérdidas no atribuidas a ningún jugador, así que la suma de jugadores no es el dato real.
+FILL_FROM_PLAYERS = [c for c in BOX if c not in ("tov", "pts")]
+# Robos y tapones: BBRef manda aunque haya suma de partidos, porque los box de 1982-85 tienen ceros no registrados
+PLAYERS_WIN = ["stl", "blk"]
+
+
+def _player_playoff_totals(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """Suma por equipo de los totales de jugador de BBRef en playoffs. Una columna solo vale si TODOS los jugadores del
+    equipo tienen el dato (si no, la suma se quedaría corta). En playoffs no hay traspasos: una fila por jugador."""
+    return con.execute(
+        f"""
+        SELECT season, team_abbr,
+               {', '.join(f'CASE WHEN COUNT({c}) = COUNT(*) THEN SUM({c}) END AS {c}' for c in FILL_FROM_PLAYERS)}
+        FROM silver_player_seasons
+        WHERE season_type = 'playoffs' AND NOT (is_season_total AND n_teams > 1)
+        GROUP BY ALL
+        """
+    ).df()
+
+
+SHOOTING = ["fg", "fga", "fg3", "fg3a", "ft", "fta"]
+REBOUNDS = ["orb", "drb", "trb"]
+FILL_GROUPS = [SHOOTING, REBOUNDS, ["ast"], ["pf"], ["stl"], ["blk"]]
+
+
+def _group_is_consistent(df: pd.DataFrame, group: list[str]) -> pd.Series:
+    """Las mismas invariantes que exige Gold: aciertos ≤ intentos, puntos = 2·FG + 3P + FT y orb + drb = trb.
+    Sin línea de triples (antes de 1980) un triple desconocido cuenta como 0."""
+    def never(cond: pd.Series) -> pd.Series:   # con un dato desconocido la invariante no se puede incumplir
+        return ~cond.fillna(False).astype(bool)
+
+    ok = pd.Series(True, index=df.index)
+    if group == SHOOTING:
+        fg3 = df["fg3"].where(df["fg3"].notna() | (df["season"] >= 1980), 0)
+        for made, att in (("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta")):
+            ok &= never(df[made] > df[att])
+        ok &= never(df["fg3"] > df["fg"])
+        ok &= never(df["fg"] - df["fg3"] > df["fga"] - df["fg3a"])
+        ok &= never(2 * df["fg"] + fg3 + df["ft"] != df["pts"])
+    elif group == REBOUNDS:
+        ok &= never(df["orb"] + df["drb"] != df["trb"])
+        ok &= never((df["orb"] > df["trb"]) | (df["drb"] > df["trb"]))
+    return ok
+
+
+def fill_from_player_totals(df: pd.DataFrame, players: pd.DataFrame) -> pd.DataFrame:
+    """Completa los totales de playoffs con la suma de los totales de jugador de BBRef (8ª revisión):
+
+    - Robos y tapones: BBRef manda (ceros no registrados en los box de 1982-85: 1984, 191 robos en vez de 1.224).
+    - Resto: solo donde la suma de partidos tiene huecos (box incompleto, 1947-1984). Cada grupo (tiro, rebotes) se
+      toma ENTERO de BBRef para no mezclar fuentes en una fila, y solo si cuadra con el marcador (puntos de los
+      partidos) y las invariantes; si no, se deja como estaba. Los valores ya completos no se tocan."""
+    p = df[["season", "team_abbr"]].merge(players, on=["season", "team_abbr"], how="left")
+    p.index = df.index
+    for group in FILL_GROUPS:
+        bbref = p[group].apply(pd.to_numeric, errors="coerce").astype("Float64")
+        usable = bbref.notna()
+        if group[0] in PLAYERS_WIN:
+            take = usable[group[0]]
+        else:
+            # hay huecos en el grupo que BBRef puede rellenar (lo que BBRef no tiene, p. ej. orb/drb antes de 1974,
+            # se queda como estaba)
+            take = (df[group].isna() & usable).any(axis=1)
+        candidate = df.copy()
+        for c in group:
+            candidate.loc[take & usable[c], c] = bbref.loc[take & usable[c], c]
+        take &= _group_is_consistent(candidate, group)
+        df.loc[take, group] = candidate.loc[take, group]
+    return df
 
 
 def _finish(df: pd.DataFrame, season_type: str) -> pd.DataFrame:

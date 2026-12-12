@@ -16,6 +16,7 @@ from src.silver.games import (
     clean_box_zeros,
     clean_impossible,
     clean_player_rebounds,
+    clean_unrecorded_minutes,
     reconcile_team_with_players,
     resolve_game_minutes,
     validate_starters,
@@ -23,7 +24,7 @@ from src.silver.games import (
 from src.silver.player_seasons import _per100_rename
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
-from src.silver.team_seasons import _possessions
+from src.silver.team_seasons import FILL_FROM_PLAYERS, _possessions, fill_from_player_totals
 
 BOX = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
 
@@ -176,17 +177,67 @@ def test_clean_impossible_two_point_and_points_invariants():
 def test_reconcile_team_with_players_decides_which_value_is_wrong():
     base = {"fg": 40, "fga": 85, "fg3": 5, "fg3a": 15, "ft": 15, "fta": 20, "orb": 10, "drb": 30, "trb": 40,
             "ast": 20, "stl": 5, "blk": 4, "tov": 12, "pf": 20, "pts": 100,
-            "p_fg": 40, "p_fg3": 5, "p_fg3a": 15, "p_ft": 15, "p_orb": 10, "p_drb": 30}
+            "p_fg": 40, "p_fg3": 5, "p_fg3a": 15, "p_ft": 15, "p_orb": 10, "p_drb": 30,
+            "p_stl": 5, "p_blk": 4, "p_pts": 100, "n_players": 10, "n_stl": 10, "n_blk": 10}
     df = pd.DataFrame([
         {**base, "trb": 38},                                      # total erróneo; los jugadores corroboran el desglose
         # UTA 1984: 21 triples de 0 intentados; sus jugadores, 21 de 58. Intento no registrado; los 21 se conservan
         {**base, "fg3": 21, "fg3a": 0, "p_fg3": 21, "p_fg3a": 58, "fg": 32, "p_fg": 32, "pts": 100},
         {**base, "fg": 12, "p_fg": 40},                           # MNL 1952: 12 canastas; los jugadores suman 40
+        # 8ª revisión: robos y tapones a 0 en el equipo con datos en sus jugadores (1982-85)
+        {**base, "stl": 0, "blk": 0, "p_stl": 9, "p_blk": 6},     # box de jugadores completo: su suma es el real
+        {**base, "stl": 0, "blk": 0, "p_stl": 9, "p_blk": 6, "p_pts": 90},   # faltan jugadores: NULL
+        {**base, "stl": 0, "p_stl": 9, "n_stl": 9},               # a un jugador le falta el dato: NULL
+        {**base, "stl": 0, "blk": 0, "p_stl": 0, "p_blk": 0},     # 0 corroborado por los jugadores: se conserva
     ]).astype({c: "Int64" for c in base})
     out = reconcile_team_with_players(df)
     assert out.loc[0, "trb"] == 40
     assert out.loc[1, "fg3"] == 21 and pd.isna(out.loc[1, "fg3a"])
     assert out.loc[2, "fg"] == 40
+    assert (out.loc[3, "stl"], out.loc[3, "blk"]) == (9, 6)
+    assert pd.isna(out.loc[4, "stl"]) and pd.isna(out.loc[4, "blk"])
+    assert pd.isna(out.loc[5, "stl"]) and out.loc[5, "blk"] == 4
+    assert (out.loc[6, "stl"], out.loc[6, "blk"]) == (0, 0)
+
+
+def test_unrecorded_player_minutes_become_null():
+    """8ª revisión: un equipo con 0 minutos en todos sus jugadores no registró minutos (Baylor 1960, 64 puntos);
+    un 0 aislado es un redondeo legítimo (Prosper, 53 s)."""
+    df = pd.DataFrame({"game_id": ["g1"] * 4 + ["g2"] * 2, "franchise_id": [1, 1, 2, 2, 1, 1],
+                       "minutes": [0.0, 0.0, 0.0, None, 30.0, 0.0]})
+    out = clean_unrecorded_minutes(df)
+    assert out[:4].isna().all()
+    assert out[4:].tolist() == [30.0, 0.0]
+
+
+def test_playoff_team_totals_filled_from_bbref_players():
+    """8ª revisión: robos y tapones de BBRef corrigen los ceros no registrados; el resto solo rellena huecos."""
+    na = pd.NA
+    cols = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "pf", "stl", "blk", "pts"]
+    teams = pd.DataFrame(
+        [[170, 404, 1, 3, 80, 100, na, na, 190, 90, 120, 0, 0, 421],          # ATL 1984: rebotes sin desglose
+         [1003, 1879, 5, 20, 400, 500, 300, 603, 903, 600, 500, 170, 143, 2411],
+         [na, na, na, na, na, na, na, na, na, na, na, na, na, 300],           # BOS 1960: box incompleto
+         [na, na, na, na, na, na, na, na, na, na, na, na, na, 301]],          # BBRef no cuadra con el marcador
+        columns=cols).astype("Float64")
+    teams.insert(0, "team_abbr", ["ATL", "LAL", "BOS", "SYR"])
+    teams.insert(0, "season", [1984, 1984, 1960, 1960])
+    players = pd.DataFrame(
+        [[171, 404, 1, 3, 79, 100, 60, 130, 190, 91, 120, 39, 23, 421],
+         [1003, 1879, 5, 20, 400, 500, 300, 600, 900, 600, 500, 173, 143, 2411],
+         [110, 250, None, None, 80, 100, None, None, 200, 50, 70, None, None, 300],
+         [110, 250, None, None, 80, 100, None, None, 200, 50, 70, None, None, 300]],
+        columns=cols)
+    players.insert(0, "team_abbr", ["ATL", "LAL", "BOS", "SYR"])
+    players.insert(0, "season", [1984, 1984, 1960, 1960])
+    out = fill_from_player_totals(teams.copy(), players[["season", "team_abbr", *FILL_FROM_PLAYERS]])
+    assert (out.loc[0, "stl"], out.loc[0, "blk"], out.loc[1, "stl"]) == (39, 23, 173)   # BBRef manda
+    assert pd.isna(out.loc[2, "stl"])                                  # antes de 1974 no se registraban
+    assert out.loc[0, "fg"] == 170 and out.loc[1, "drb"] == 603        # grupos completos: no se tocan
+    assert (out.loc[0, "orb"], out.loc[0, "drb"], out.loc[0, "trb"]) == (60, 130, 190)  # hueco: grupo entero
+    assert (out.loc[2, "fg"], out.loc[2, "fga"], out.loc[2, "trb"]) == (110, 250, 200)
+    assert pd.isna(out.loc[2, "fg3"])                                  # sin línea de triples
+    assert pd.isna(out.loc[3, "fg"]) and out.loc[3, "trb"] == 200      # 2·110 + 80 ≠ 301: el tiro no se rellena
 
 
 def test_ranges_compacts_seasons():

@@ -55,6 +55,15 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   - Un componente de rebote conocido nunca supera al total, aunque el otro sea nulo (`orb ≤ trb`, `drb ≤ trb`).
   - Los agregados de playoffs solo suman una columna si está completa en todos los partidos, por separado para el
     equipo y para su rival (un partido dudoso de IND no borra las estadísticas completas de ATL).
+  - **Totales de equipo en playoffs con BBRef**: los huecos de la suma de partidos (box incompletos, 1947-1984) se
+    rellenan con la suma de los totales de jugador de BBRef. Cada grupo (tiro, rebotes) se toma entero de una sola
+    fuente y solo si cuadra con el marcador oficial; si no, queda nulo. Robos y tapones salen siempre de BBRef (en
+    1974-2026 coinciden equipo a equipo). Las pérdidas no se rellenan: el total de equipo incluye pérdidas no
+    atribuidas a ningún jugador.
+  - **Robos y tapones de 1982-85 a 0**: un 0 de equipo con robos o tapones en sus jugadores no se registró. Si el box
+    de jugadores está completo (sus puntos suman el marcador), el valor real es su suma; si no, nulo.
+  - **Minutos de jugador no registrados**: si todos los jugadores de un equipo tienen 0 minutos en un partido (Baylor,
+    64 puntos en 1960), los minutos son nulos; el resto de su línea estadística se conserva.
 - **Errores de origen corregidos**:
   - **Marcadores**: se usa Wyatt en lugar de Eoin cuando Eoin da un empate o cuando Wyatt y la suma de puntos de los
     jugadores coinciden entre sí y no con Eoin (corroboración independiente). Son 53 partidos. Con esto, las victorias

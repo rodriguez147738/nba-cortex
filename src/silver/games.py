@@ -135,7 +135,9 @@ def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
             SELECT {bronze.gid('gameId')} AS game_id, CAST(playerteamId AS BIGINT) AS franchise_id,
                    SUM(TRY_CAST(numMinutes AS DOUBLE)) AS player_minutes,
                    SUM(fieldGoalsMade) AS p_fg, SUM(threePointersMade) AS p_fg3, SUM(threePointersAttempted) AS p_fg3a,
-                   SUM(freeThrowsMade) AS p_ft, SUM(reboundsOffensive) AS p_orb, SUM(reboundsDefensive) AS p_drb
+                   SUM(freeThrowsMade) AS p_ft, SUM(reboundsOffensive) AS p_orb, SUM(reboundsDefensive) AS p_drb,
+                   SUM(steals) AS p_stl, SUM(blocks) AS p_blk, SUM(points) AS p_pts, COUNT(*) AS n_players,
+                   COUNT(steals) AS n_stl, COUNT(blocks) AS n_blk
             FROM {bronze.eoin('PlayerStatistics')} GROUP BY ALL
         )
         -- el marcador y la victoria salen siempre de silver.games (ya corregido), no del box score de equipo
@@ -198,7 +200,8 @@ def clean_box_zeros(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-_PLAYER_SUMS = ["p_fg", "p_fg3", "p_fg3a", "p_ft", "p_orb", "p_drb"]
+_PLAYER_SUMS = ["p_fg", "p_fg3", "p_fg3a", "p_ft", "p_orb", "p_drb", "p_stl", "p_blk", "p_pts",
+                "n_players", "n_stl", "n_blk"]
 
 
 def _mask(cond: pd.Series) -> pd.Series:
@@ -211,8 +214,17 @@ def reconcile_team_with_players(df: pd.DataFrame) -> pd.DataFrame:
     - Rebotes: si los jugadores corroboran ofensivos y defensivos, el total erróneo se recalcula (orb + drb).
     - Triples de 1982-85: 0 intentados en el equipo con intentos en sus jugadores = intento no registrado (NULL).
       Los anotados se conservan: cuadran con el marcador y con sus jugadores (UTA 1984: 21).
-    - Puntos ≠ 2·FG + 3P + FT: si las canastas sumadas de los jugadores sí cuadran con el marcador, se toman de ellos."""
+    - Puntos ≠ 2·FG + 3P + FT: si las canastas sumadas de los jugadores sí cuadran con el marcador, se toman de ellos.
+    - Robos y tapones de 1982-85 (8ª revisión): 0 en el equipo con robos/tapones en sus jugadores es un dato no
+      registrado. Si el box de jugadores está completo (sus puntos suman el marcador y todos tienen el dato), el valor
+      real es su suma (cuadra con los totales de BBRef: playoffs 1984, 1.224 robos); si no, NULL."""
     df = df.copy()
+    players_complete = df["p_pts"] == df["pts"]
+    for c in ("stl", "blk"):
+        false_zero = _mask((df[c] == 0) & (df[f"p_{c}"] > 0))
+        known = _mask(players_complete & (df[f"n_{c}"] == df["n_players"]))
+        df.loc[false_zero & known, c] = df.loc[false_zero & known, f"p_{c}"]
+        df.loc[false_zero & ~known, c] = pd.NA
     split = df["orb"] + df["drb"]
     fix_trb = _mask((split > 0) & (split != df["trb"]) & (df["p_orb"] == df["orb"]) & (df["p_drb"] == df["drb"]))
     df.loc[fix_trb, "trb"] = split[fix_trb]
@@ -337,7 +349,17 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         """
     ).df()
     df["starter"] = validate_starters(df)
+    df["minutes"] = clean_unrecorded_minutes(df)
     return clean_impossible(clean_player_rebounds(df))
+
+
+def clean_unrecorded_minutes(df: pd.DataFrame) -> pd.Series:
+    """8ª revisión: si TODOS los jugadores de un equipo en un partido tienen 0 minutos, los minutos no se registraron
+    (Baylor 1960, 64 puntos con 0 minutos): NULL para ese equipo. Un 0 aislado es un redondeo legítimo (Prosper,
+    53 s) y se conserva."""
+    minutes = pd.to_numeric(df["minutes"], errors="coerce").astype(float)
+    none_recorded = minutes.fillna(0).eq(0).groupby([df["game_id"], df["franchise_id"]], dropna=False).transform("all")
+    return minutes.mask(none_recorded.astype(bool))
 
 
 def validate_starters(df: pd.DataFrame) -> pd.Series:
