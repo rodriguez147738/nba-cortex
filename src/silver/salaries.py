@@ -10,14 +10,13 @@ import duckdb
 import pandas as pd
 
 from src.common import bronze, paths
+from src.common.numbers import money
 from src.common.text import normalize_name
 
 # Nombres de ciudad del dataset de nóminas -> abreviatura BBRef según temporada
 PAYROLL_CITY_FIXES = {"LA Lakers": "Los Angeles Lakers", "LA Clippers": "Los Angeles Clippers"}
 
-
-def _money(s: pd.Series) -> pd.Series:
-    return pd.to_numeric(s.astype(str).str.replace(r"[$,\s]", "", regex=True), errors="coerce")
+_money = money  # misma conversión que el control de sustitución de Bronze (src/common/numbers.py)
 
 
 def build_player_salaries(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:

@@ -23,11 +23,15 @@ PROTECTED_DATA = re.compile(r"(^|[\\/\s\"'=:])data[\\/](bronze|silver|gold)([\\/
 # (.env.example, .env.sample, .env.template): .env.example.local o .env.template.bak pueden llevar secretos.
 _ENV = r"\.env(?!\.(example|sample|template)(?![\w.-]))(\.[\w-]+)*"
 SECRETS = re.compile(r"(^|[\\/\s\"'=:])(" + _ENV + r"(?=$|[\s\"'])|secrets(?=[\\/]|$|[\s\"']))", re.I)
-# en la shell también el directorio a secas (Get-ChildItem secrets | Get-Content), salvo `import secrets` de Python
+# en la shell también el directorio a secas (Get-ChildItem secrets | Get-Content), salvo el módulo `secrets` de Python
 SECRETS_IN_SHELL = re.compile(
-    r"(?<![\w.-])" + _ENV + r"(?![\w-])|(?<![\w.-])(?<!import )secrets(?=$|[\\/\s\"'|;&)])", re.I)
-# git push con opciones globales delante (git -C x push, git -c k=v push) y refspecs (HEAD:main, refs/heads/main)
-_PUSH = r"\bgit\b[^\n;|&]*?\spush\b[^\n;|&]*"
+    r"(?<![\w.-])" + _ENV + r"(?![\w-])|(?<![\w.-])(?<!import )(?<!from )secrets(?=$|[\\/\s\"'|;&)])", re.I)
+# texto que no es una ruta: mensajes y búsquedas de git (--grep, -S, -G, --author, -m) y selección de tests (-k, -m)
+GIT_TEXT_ARGS = re.compile(r"(?:--grep|--author|--message|-[SGm])(?:=|\s+)(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s|;&]+)")
+PYTEST_TEXT_ARGS = re.compile(r"\s-[km](?:=|\s+)(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s|;&]+)")
+# git push con opciones globales delante (git -C x push, git -c k=v push) y refspecs (HEAD:main, refs/heads/main).
+# Solo cuenta si `push` es el SUBCOMANDO: `git stash push -m main` no publica nada (5ª revisión).
+_PUSH = r"\bgit(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+push\b[^\n;|&]*"
 PUSH_MAIN = re.compile(_PUSH + r"(?<![\w-])(main|master)(?![\w/-])", re.I)
 PUSH_FORCE = re.compile(_PUSH + r"(--force|\s-[a-zA-Z]*f[a-zA-Z]*\b|[\s:]\+\S)", re.I)  # -f, --force*, +refspec
 
@@ -50,9 +54,10 @@ PIPE_DESTRUCTIVE = re.compile(r"\|[^\n;]*" + _VERB.format(
 FIND_DELETE = re.compile(r"(?<![\w-])find(?![\w-])[^|]*\s-(delete\b|exec(dir)?\s+(rm|mv|shred|truncate)\b)", re.I)
 IN_PLACE = re.compile(r"(?<![\w-])(sed|perl|ruby)(?![\w-])[^|]*\s-\w*i|(?<![\w-])dd(?![\w-])[^|]*\bof=", re.I)
 # Escrituras desde código (Python, .NET): da igual si la ruta va antes o después del método.
-# Los métodos que también existen con otro sentido solo cuentan con un argumento posicional:
-# df.to_json() devuelve texto, df.copy() / str.replace(a, b) / df.rename(columns=…) no escriben ficheros.
-_WITH_ARG = r"\s*\((?!\s*\))(?!\s*(?!path\b|path_or_buf\b|excel_writer\b)\w+\s*=[^=])"
+# Criterio conservador (5ª revisión): con CUALQUIER argumento cuentan como escritura (to_csv(index=False, path_or_buf=…),
+# shutil.copy(src=…, dst=…)). Solo se excluye la llamada vacía, que no escribe: df.to_json() devuelve texto y
+# df.copy() copia en memoria. str.replace(a, b) tampoco: rename/replace solo cuentan con un argumento.
+_WITH_ARG = r"\s*\((?!\s*\))"
 _ONE_ARG = r"\s*\(\s*[^,()=]+\)"
 CODE_WRITE = re.compile(
     r"write_text|write_bytes|rmtree|unlink|"
@@ -70,16 +75,24 @@ CODE_WRITE = re.compile(
 )
 COPY_VERB = re.compile(_VERB.format(
     "cp|copy|copy-item|cpi|xcopy|robocopy|rsync|scp|install|ln|compress-archive"), re.I)
-UNIX_COPY = {"cp", "rsync", "scp", "install", "ln"}          # destino = último argumento (o -t)
-WIN_COPY = {"robocopy", "xcopy"}                             # origen destino [ficheros] /opciones
+UNIX_COPY = {"cp", "rsync", "scp", "install", "ln"}
+WIN_COPY = {"robocopy", "xcopy"}                             # /X solo es opción en estas
 COPY_SOURCE_FLAGS = {"-path", "-literalpath", "-lp", "--source"}
 COPY_DEST_FLAGS = {"-destination", "-destinationpath", "-t", "--target-directory", "-target", "-value"}
+# ruido de shell que no es un argumento: comentario final, redirecciones (2>&1, > log) y & de segundo plano
+SHELL_NOISE = re.compile(r"\s#.*$|\d*>>?&\d+|\d*>>?\s*\S+|\d*<\s*\S+|(?<![&>])&\s*$")
 ARCHIVE_VERB = re.compile(_VERB.format("tar|bsdtar|unzip|7z|7za|expand-archive"), re.I)
 SEARCH_VERB = re.compile(r"(?<![\w-])(rg|grep|egrep|fgrep|findstr|select-string|sls)(\.exe)?(?![\w-])", re.I)
-SEARCH_PATTERN_FLAGS = {"-e", "--regexp", "-pattern"}
-SEARCH_VALUE_FLAGS = {"-g", "--glob", "-t", "--type", "-T", "--type-not", "-a", "-A", "-B", "-C", "-m", "--max-count",
-                      "--include", "--exclude", "--exclude-dir", "-include", "-exclude", "-encoding", "-context",
-                      "-path", "-literalpath"}
+# Solo se ignora el patrón en la forma simple `rg [opciones conocidas] PATRÓN [rutas]` (5ª revisión: con -e, -f,
+# --regexp=… o una opción desconocida delante, el primer posicional puede ser ya un fichero y no se quita nada).
+SEARCH_BOOL_LETTERS = set("rRniIlLcwvHhsFEoxqP")
+SEARCH_BOOL_LONG = {"--line-number", "--ignore-case", "--smart-case", "--files-with-matches", "--count", "--recursive",
+                    "--word-regexp", "--fixed-strings", "--invert-match", "--hidden", "--no-heading", "--no-ignore",
+                    "--only-matching", "--with-filename", "--no-filename", "--extended-regexp", "--perl-regexp"}
+SEARCH_VALUE_FLAGS = {"-g", "--glob", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count",
+                      "--include", "--exclude", "--exclude-dir"}
+SEARCH_VALUE_PREFIXES = ("--glob=", "--type=", "--include=", "--exclude=", "--exclude-dir=", "--max-count=",
+                         "--color=", "--colour=")
 # variable que guarda una ruta protegida ($p = "data/bronze/x"; P=data/silver; p = Path('data/gold/x'))
 PATH_ASSIGN = re.compile(
     r"(?:(?<![\w$])\$\{?(?P<ps>\w+)\}?|(?<![\w$.\-])(?P<bare>[A-Za-z_]\w*))\s*=(?!=)\s*(?P<rhs>[^\n;]*)")
@@ -100,7 +113,7 @@ EXECUTES_TEXT = re.compile(
     r"|<<",                                                                          # heredoc: siempre es código
     re.I,
 )
-STATEMENT_SPLIT = re.compile(r"\r?\n|;|&&|\|\|")
+STATEMENT_SPLIT = re.compile(r"\r?\n|;|&&|\|\||(?<![&>])&(?![&>\d])")  # también `cmd & otro` (segundo plano)
 
 WRITE_TOOLS = re.compile(r"edit|write|patch|create|replace|notebook|save", re.I)
 READ_TOOLS = re.compile(r"read|view|open|cat", re.I)
@@ -171,19 +184,20 @@ def _merge_comma_lists(tokens: list[str]) -> list[str]:
 
 
 def _copy_destinations(verb: str, args: str, piped: bool) -> list[str]:
-    """Destinos de una copia según la familia de la herramienta (4ª revisión: una ruta Unix corta como /tmp no es
-    una opción, y con el origen por tubería el primer argumento de Copy-Item ya es el destino).
+    """Posibles destinos de una copia. Criterio conservador (5ª revisión): el ÚNICO argumento que se da por origen es
+    el primero (o -Path); cualquier otro puede ser un destino. Así no importa si detrás vienen opciones con valor,
+    redirecciones o comentarios. Copiar desde data/ a otro sitio se permite; copiar varios ficheros de data/ con cp
+    se bloquea (usar Copy-Item a, b destino, o un fichero cada vez).
 
-    - cp, rsync, scp, install, ln: el destino es -t/--target-directory o, si no, el ÚLTIMO argumento.
-    - robocopy, xcopy: `origen destino [ficheros] /opciones`; /X solo es opción en estas.
-    - Copy-Item, copy, Compress-Archive: -Destination(Path) o el 2º posicional; con -Path explícito o con el origen
-      por tubería, cualquier posicional.
-    En todas, una opción con la ruta pegada (--target-directory=data/…, -tdata/…, -Destination:data/…) es destino."""
+    - Con el origen por tubería (… | Copy-Item x) o con -Path explícito, todos los posicionales son destinos.
+    - Con -t/--target-directory (cp, rsync), los posicionales son todos orígenes.
+    - En robocopy/xcopy, /X son opciones; en el resto, /tmp es una ruta.
+    - Una opción con la ruta pegada (--target-directory=data/…, -tdata/…, -Destination:data/…) es destino."""
     verb = verb.lower()
-    tokens = _tokens(args)
+    tokens = _tokens(SHELL_NOISE.sub(" ", args))
     dests: list[str] = []
     positional: list[str] = []
-    explicit_source = has_dest_flag = False
+    explicit_source = target_dir = False
     i = 0
     while i < len(tokens):
         tok = tokens[i]
@@ -193,9 +207,11 @@ def _copy_destinations(verb: str, args: str, piped: bool) -> list[str]:
             if low in COPY_SOURCE_FLAGS:
                 explicit_source = True
                 i += 1 if sep else 2
+                while not sep and i < len(tokens) and tokens[i - 1].endswith(","):  # -Path a, b, c
+                    i += 1
                 continue
             if low in COPY_DEST_FLAGS:
-                has_dest_flag = True
+                target_dir = target_dir or low in ("-t", "--target-directory")
                 dests.append(inline if sep else (tokens[i + 1] if i + 1 < len(tokens) else ""))
                 i += 1 if sep else 2
                 continue
@@ -208,15 +224,10 @@ def _copy_destinations(verb: str, args: str, piped: bool) -> list[str]:
             continue
         positional.append(tok)
         i += 1
-    if verb in UNIX_COPY:
-        if not has_dest_flag and len(positional) >= 2:
-            dests.append(positional[-1])
-    elif verb in WIN_COPY:
-        dests += positional[1:]
-    else:
-        positional = _merge_comma_lists(positional)
-        dests += positional if (explicit_source or piped) else positional[1:]
-    return dests
+    positional = _merge_comma_lists(positional)
+    if verb in UNIX_COPY and target_dir:
+        return dests
+    return dests + (positional if (explicit_source or piped) else positional[1:])
 
 
 def _archive_writes_protected(verb: str, args: str) -> bool:
@@ -251,28 +262,34 @@ def _archive_writes_protected(verb: str, args: str) -> bool:
         positional = [t for t in tokens if not t.startswith("-")]
         archive = positional[1:2] if command in ("a", "u", "d", "rn") else []
         return any(PROTECTED_IN_TEXT.search(d) for d in value_after("-o") + archive)
-    # tar / bsdtar (distingue mayúsculas: -c crea, -C cambia de directorio)
-    letters, archive, dirs = "", [], []
+    # tar / bsdtar, criterio conservador (5ª revisión): listar es lectura; crear permite data/ SOLO como entrada
+    # (argumento suelto o tras -C); cualquier otro uso con data/ (extraer, -Cdata/…, -fdata/…, --file=data/…) bloquea.
+    tokens = _tokens(SHELL_NOISE.sub(" ", args))
+    if not any(PROTECTED_IN_TEXT.search(t) for t in tokens):
+        return False
+    letters, archive_idx, inputs = "", set(), set()
     long_modes = {"--extract": "x", "--get": "x", "--create": "c", "--append": "r", "--update": "u", "--list": "t"}
     for j, tok in enumerate(tokens):
-        nxt = tokens[j + 1] if j + 1 < len(tokens) else ""
         if tok in ("-C", "--directory"):
-            dirs.append(nxt)
-        elif tok.startswith("--directory="):
-            dirs.append(tok.split("=", 1)[1])
-        elif tok == "--file":
-            archive.append(nxt)
-        elif tok.startswith("--file="):
-            archive.append(tok.split("=", 1)[1])
+            inputs.add(j + 1)                        # en modo creación, -C dir es de dónde se lee
+        elif tok == "--file" or tok == "-f":
+            archive_idx.add(j + 1)
         elif tok.startswith("--"):
             letters += long_modes.get(tok, "")
         elif (tok.startswith("-") or j == 0) and re.fullmatch(r"-?[A-Za-z]+", tok):
             letters += tok.lstrip("-")
             if tok.endswith("f"):
-                archive.append(nxt)
-    if "x" in letters and any(PROTECTED_IN_TEXT.search(d) for d in dirs):
-        return True
-    return any(c in letters for c in "cru") and any(PROTECTED_IN_TEXT.search(a) for a in archive)
+                archive_idx.add(j + 1)
+    if "t" in letters and not any(c in letters for c in "xcru"):
+        return False                                 # solo listar
+    if "c" not in letters or any(c in letters for c in "xru"):
+        return True                                  # extraer / añadir / modo desconocido con data/ delante
+    for j, tok in enumerate(tokens):
+        if not PROTECTED_IN_TEXT.search(tok):
+            continue
+        if j in archive_idx or (tok.startswith("-") and j not in inputs):
+            return True                              # el archivo creado o una opción con la ruta pegada
+    return False
 
 
 def _inline_path_variables(code: str) -> str:
@@ -333,36 +350,40 @@ def _drop_search_patterns(element: str) -> str:
     m = SEARCH_VERB.search(element)
     if not m:
         return element
+    tool = m.group(1).lower()
     tokens = _tokens(element[m.end():])
-    pattern_given = any(t.lower() in SEARCH_PATTERN_FLAGS for t in tokens)
-    kept: list[str] = []
+    head = element[:m.end()]
+    if tool in ("select-string", "sls"):
+        # solo la forma -Pattern X (token aparte); -Path sigue siendo un fichero
+        for i, tok in enumerate(tokens[:-1]):
+            if tok.lower() == "-pattern":
+                return head + " " + " ".join(tokens[:i] + tokens[i + 2:])
+        return element
     i = 0
     while i < len(tokens):
-        tok, low = tokens[i], tokens[i].lower()
-        if low in SEARCH_PATTERN_FLAGS:
-            i += 2
-            continue
-        if low.split("=")[0] in SEARCH_PATTERN_FLAGS:
+        tok = tokens[i]
+        if tool == "findstr" and re.fullmatch(r"/[A-Za-z]+", tok):
             i += 1
-            continue
-        if low in SEARCH_VALUE_FLAGS:
-            kept += tokens[i:i + 2]
+        elif tok in SEARCH_VALUE_FLAGS:
             i += 2
-            continue
-        if tok.startswith("-") or (m.group(1).lower() == "findstr" and re.fullmatch(r"/\w+(:\S*)?", tok)):
-            kept.append(tok)
-        elif not pattern_given:
-            pattern_given = True                    # el primer posicional es el patrón
+        elif (tok.startswith(SEARCH_VALUE_PREFIXES) or tok in SEARCH_BOOL_LONG
+              or (re.fullmatch(r"-[A-Za-z]+", tok) and set(tok[1:]) <= SEARCH_BOOL_LETTERS)):
+            i += 1                                  # opción booleana conocida (-rn, --ignore-case) o --glob=…
+        elif tok.startswith("-") or (tool == "findstr" and tok.startswith("/")):
+            return element                          # -e, -f, --regexp=…, /c:… u opción desconocida: no se quita nada
         else:
-            kept.append(tok)
-        i += 1
-    return element[:m.end()] + " " + " ".join(kept)
+            return head + " " + " ".join(tokens[:i] + tokens[i + 1:])   # el primer posicional es el patrón
+    return element
 
 
 def shell_touches_secrets(cmd: str) -> bool:
     code = _prepare(cmd)
     for statement in STATEMENT_SPLIT.split(code):
         for element in statement.split("|"):
+            if re.search(r"(?<![\w-])git(?![\w-])", element):
+                element = GIT_TEXT_ARGS.sub(" ", element)       # git log --grep secrets, git log -S ".env"
+            if re.search(r"(?<![\w-])pytest(?![\w-])", element):
+                element = PYTEST_TEXT_ARGS.sub(" ", element)    # pytest -k secrets
             if SECRETS_IN_SHELL.search(_drop_search_patterns(element)):
                 return True
     return False

@@ -223,9 +223,9 @@ def test_replacement_problems_blank_cells_are_missing():
     y valores no numéricos en una columna numérica cuentan como pérdida."""
     old = pd.DataFrame({"team": ["BOS", "BOS", "NYK"], "player_id": ["a", "b", "c"],
                         "salary": ["$10,000", "$20,000", "$30,000"], "pos": ["G", "F", "C"]})
-    for bad in ("", "   ", "--", "abc"):
+    for bad in ("", "   ", "--", "abc", "20%"):
         new = old.assign(salary=[bad, bad, "$30,000"])
-        assert replacement_problems(old, new, "team", ("team", "player_id")), bad
+        assert replacement_problems(old, new, "team", ("team", "player_id"), scrape_bbref.SALARY_PARSERS), bad
     assert replacement_problems(old, old.assign(pos=["", "F", "C"]), "team")            # texto vacío también
     # el mismo CSV releído como texto (celdas vacías = '') no se considera pérdida
     reread = old.assign(pos=["G", "F", "C"], salary=["$10,000", "$20,000", "$30,000"])
@@ -242,6 +242,37 @@ def test_replacement_problems_business_keys():
     assert any("claves perdidas" in p and "alexani01" in p for p in problems)
     assert replacement_problems(old, old.iloc[[2, 0, 1]], "team_id", ("team_id", "player_id")) == []  # orden da igual
     assert replacement_problems(old, old.drop(columns="player_id"), "team_id", ("team_id", "player_id"))
+
+
+def test_replacement_uses_silver_conversions():
+    """5ª revisión: '82%', '8 2' o '82,' no son números para Silver, así que tampoco cuentan como conocidos aquí."""
+    from src.common.numbers import money, to_number
+    from src.silver import salaries
+
+    assert salaries._money is money
+    assert to_number(pd.Series(["82", "82%", "8 2", "82,", ".380"])).isna().tolist() == [False, True, True, True, False]
+    old = pd.DataFrame({"team_id": ["ATL", "ATL"], "player_id": ["a", "b"], "pts": ["82", "10"]})
+    for bad in ("82%", "8 2", "82,"):
+        assert replacement_problems(old, old.assign(pts=[bad, "10"]), "team_id", ("team_id", "player_id")), bad
+
+
+def test_replacement_compensated_loss_and_duplicates():
+    """5ª revisión: perder el salario de un jugador y ganar uno de un compañero deja igual el recuento del equipo,
+    pero no el del jugador; y una fila de más de una clave existente cambiaría los agregados de Silver."""
+    old = pd.DataFrame({"team": ["BOS", "BOS", "BOS"], "player_id": ["tatumja01", "luisrj01", "brownja02"],
+                        "salary": ["$54,126,450", "", "$53,000,000"]})
+    keys, parsers = ("team", "player_id"), scrape_bbref.SALARY_PARSERS
+    compensated = old.assign(salary=["", "$100,000", "$53,000,000"])
+    assert any("por jugador" in p for p in replacement_problems(old, compensated, "team", keys, parsers))
+    duplicated = pd.concat([old, old.iloc[[0]]], ignore_index=True)
+    assert any("filas de más" in p for p in replacement_problems(old, duplicated, "team", keys, parsers))
+    # completar un valor que faltaba, o añadir un jugador nuevo, sí se permite
+    assert replacement_problems(old, old.assign(salary=["$54,126,450", "$1,000", "$53,000,000"]), "team", keys, parsers) == []
+    newcomer = pd.concat([old, pd.DataFrame({"team": ["BOS"], "player_id": ["nuevo01"], "salary": ["$1"]})])
+    assert replacement_problems(old, newcomer, "team", keys, parsers) == []
+    # contratos múltiples legítimos que ya existían no son "filas de más"
+    multi = pd.concat([old, old.iloc[[2]]], ignore_index=True)
+    assert replacement_problems(multi, multi, "team", keys, parsers) == []
 
 
 def test_safe_write_rejects_blank_regeneration(tmp_path):
@@ -277,9 +308,15 @@ def test_awards_summary_reports_cache_miss_and_rejections(monkeypatch, tmp_path,
             '<table id="leading_all_nba"><tbody><tr><td data-stat="player" data-append-csv="b01">B</td></tr></tbody></table>')
     monkeypatch.setattr(scrape_bbref, "fetch", lambda *_a, **_k: html)
     monkeypatch.setattr(scrape_bbref, "safe_write", lambda df, target, **_k: "award_shares" in target.name)
+    (tmp_path / "awards").mkdir(exist_ok=True)
+    (tmp_path / "awards" / "end_of_season_teams_2026.csv").write_text("season\n2026\n", encoding="utf-8")
     scrape_bbref.scrape_awards([2026], force=True)
     out = capsys.readouterr().out
     assert "!! awards 2026: votos 1 escritos, quintetos se conserva el existente" in out
+    # 5ª revisión: sin CSV previo no se puede "conservar el existente"
+    (tmp_path / "awards" / "end_of_season_teams_2026.csv").unlink()
+    scrape_bbref.scrape_awards([2026], force=True)
+    assert "quintetos no se escribe (no había CSV previo)" in capsys.readouterr().out
 
 
 def test_game_minutes_regulation_overtime_and_fallback():

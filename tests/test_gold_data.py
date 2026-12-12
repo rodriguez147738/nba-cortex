@@ -239,6 +239,20 @@ def test_player_ratings_and_main_team_present(gold):
     assert q(gold, "SELECT COUNT(*) FROM obt_player_season WHERE team_abbr = 'TOT' OR main_team_abbr IS NULL")[0][0] == 0
 
 
+def test_incomplete_season_has_unknown_player_awards(gold):
+    """5ª revisión: en la temporada en curso los premios individuales son desconocidos (NULL), no false."""
+    rows = gold.execute("""SELECT COUNT(*), COUNT(mvp), COUNT(dpoy), COUNT(roy), COUNT(all_star),
+                                  BOOL_AND(NOT season_complete)
+                           FROM obt_player_season WHERE season = ?""", [paths.LAST_COMPLETE_SEASON + 1]).fetchone()
+    assert rows[0] > 0 and rows[1:] == (0, 0, 0, 0, True)
+    complete = q(gold, """SELECT COUNT(*) FROM obt_player_season WHERE season_complete
+                          AND (mvp IS NULL OR dpoy IS NULL OR roy IS NULL OR all_star IS NULL)""")[0][0]
+    assert complete == 0
+    # un MVP por temporada desde 1956 (primera edición del premio) hasta la última completa
+    mvps = q(gold, "SELECT COUNT(*), COUNT(DISTINCT season), MIN(season) FROM obt_player_season WHERE mvp")[0]
+    assert mvps == (paths.LAST_COMPLETE_SEASON - 1956 + 1,) * 2 + (1956,)
+
+
 def test_player_per_game_averages(gold):
     """Promedios por partido de regular y playoffs = total / partidos, con valores conocidos de BBRef."""
     for prefix in ("", "po_"):

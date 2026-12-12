@@ -11,7 +11,9 @@ import duckdb
 import pandas as pd
 
 from src.common import bronze
+from src.common.numbers import to_number
 
+TEXT_COLUMNS = ("season_type", "lg", "player_id", "player_name", "team_abbr", "pos", "is_season_total")
 COUNTING = ["fg", "fga", "fg3", "fg3a", "fg2", "fg2a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf", "pts"]
 SHOOTING_PCT = ["fg_pct", "fg3_pct", "fg2_pct", "efg_pct", "ft_pct"]
 ADVANCED = [
@@ -51,13 +53,13 @@ def finalize(df: pd.DataFrame, season_type: str) -> pd.DataFrame:
     df = df.copy()
     df["season_type"] = season_type
     for col in PCT_0_100:
-        df[col] = pd.to_numeric(df[col], errors="coerce") / 100.0
+        df[col] = to_number(df[col]) / 100.0
     for col in COLUMNS:
         if col not in df.columns:
             df[col] = pd.NA
-    numeric = [c for c in COLUMNS if c not in ("season_type", "lg", "player_id", "player_name", "team_abbr", "pos", "is_season_total")]
+    numeric = [c for c in COLUMNS if c not in TEXT_COLUMNS]
     for col in numeric:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+        df[col] = to_number(df[col])  # misma conversión que el control de sustitución de Bronze
     for col in ("season", "n_teams"):
         df[col] = df[col].astype("int64")
     int_cols = ("season", "n_teams", "g", "gs", "age", "experience", *COUNTING)

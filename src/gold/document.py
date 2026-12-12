@@ -31,7 +31,8 @@ TABLES = {
     "obt_player_season": ("1 fila por jugador y temporada regular", "season, player_id",
                           ("**Tabla para ML (arquetipos)**: totales y promedios por partido (`*_per_g`), avanzadas, por 100 posesiones, "
                            "tiro, posición, bio, premios, salario y playoffs (`po_*`: totales, promedios por partido y avanzadas). "
-                           "Filtrar con `qualified_500_min`.")),
+                           "Para entrenar: `season_complete AND qualified_500_min` (en la temporada en curso los "
+                           "premios son NULL).")),
     "obt_team_season": ("1 fila por equipo y temporada regular", "season, team_abbr",
                         "**Tabla para ML (victoria y Montecarlo)**: fuerza en temporada regular, resultado en playoffs (`playoff_series_won`, `champion`; NULL si `season_complete` es false) y nómina."),
 }

@@ -28,6 +28,8 @@ import pandas as pd
 import requests
 from bs4 import BeautifulSoup, Comment
 
+from src.common.numbers import money, to_number
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = PROJECT_ROOT / "data" / "bronze" / "bbref"
 CACHE_DIR = OUT_DIR / "_html_cache"
@@ -108,7 +110,13 @@ def league_prefix(season: int) -> str:
 
 # Lo que BBRef (o un CSV releído) usa para "sin dato": cuenta como ausente, no como valor (4ª revisión de Codex).
 MISSING_TOKENS = frozenset({"", "-", "--", "—", "–", "nan", "NaN", "None", "none", "null", "NULL", "N/A", "n/a", "<NA>"})
-NUMERIC_SHARE = 0.95  # una columna es numérica si lo es al menos el 95 % de sus valores en el CSV existente
+# Columnas de texto de los CSV de BBRef; todas las demás son números y se leen con las funciones de Silver
+# (src/common/numbers.py): así "conocido" significa lo mismo aquí que al construir Silver (5ª revisión de Codex).
+TEXT_COLUMNS = frozenset({
+    "player", "player_id", "pos", "team_id", "team_abbr_link", "team", "award", "type",
+    "all_nba_team", "all_defense_team", "all_rookie_team", "rank", "ranker", "DUMMY",
+})
+SALARY_PARSERS = {"salary": money}
 
 
 def _as_text(s: pd.Series) -> pd.Series:
@@ -117,44 +125,48 @@ def _as_text(s: pd.Series) -> pd.Series:
     return text.mask(text.isin(MISSING_TOKENS))
 
 
-def _as_number(text: pd.Series) -> pd.Series:
-    """Número como lo leería Silver ('$30,666,666' -> 30666666; '.380' -> 0.38); NaN si no es un número."""
-    return pd.to_numeric(text.str.replace(r"[$,%\s]", "", regex=True), errors="coerce")
-
-
-def _known_values(df: pd.DataFrame, cols: list[str], numeric: set[str]) -> pd.DataFrame:
-    """Matriz booleana de valores conocidos: no ausentes y, en columnas numéricas, convertibles a número."""
-    known = {}
+def _known_values(old: pd.DataFrame, new: pd.DataFrame, cols: list[str],
+                  parsers: dict | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Valores conocidos de cada celda, medidos como en Silver: texto no vacío en las columnas de texto y, en las
+    numéricas, convertible con la misma función que usa Silver ('82%', '8 2' o '20%' en un salario son nulos)."""
+    parsers = parsers or {}
+    old_known, new_known = {}, {}
     for c in cols:
-        text = _as_text(df[c])
-        known[c] = (_as_number(text).notna() if c in numeric else text.notna()).to_numpy()
-    return pd.DataFrame(known, index=df.index)
+        old_text, new_text = _as_text(old[c]), _as_text(new[c])
+        if c in TEXT_COLUMNS:
+            o, n = old_text.notna(), new_text.notna()
+        else:
+            parse = parsers.get(c, to_number)
+            o, n = parse(old_text).notna(), parse(new_text).notna()
+            if not o.any() and old_text.notna().any():   # columna de texto no declarada: basta con que haya valor
+                o, n = old_text.notna(), new_text.notna()
+        old_known[c], new_known[c] = o.to_numpy(), n.to_numpy()
+    return pd.DataFrame(old_known, index=old.index), pd.DataFrame(new_known, index=new.index)
 
 
-def _numeric_columns(df: pd.DataFrame, cols: list[str]) -> set[str]:
-    out = set()
-    for c in cols:
-        text = _as_text(df[c]).dropna()
-        if len(text) and _as_number(text).notna().mean() >= NUMERIC_SHARE:
-            out.add(c)
-    return out
-
-
-def _keys(df: pd.DataFrame, key_cols: tuple[str, ...]) -> Counter:
+def _key_labels(df: pd.DataFrame, key_cols: tuple[str, ...]) -> pd.Series:
     parts = [_as_text(df[c]).fillna("<NA>") for c in key_cols]
-    return Counter(zip(*parts, strict=True))
+    return pd.Series(["|".join(t) for t in zip(*parts, strict=True)], index=df.index)
+
+
+def _worse(old_known: pd.DataFrame, new_known: pd.DataFrame, old_by: pd.Series, new_by: pd.Series) -> list[str]:
+    """Grupos (equipo, jugador…) y columnas con menos valores conocidos en el CSV nuevo."""
+    old_cov = old_known.groupby(old_by.to_numpy()).sum()
+    new_cov = new_known.groupby(new_by.to_numpy()).sum().reindex(old_cov.index, fill_value=0)
+    flags = (new_cov < old_cov).stack()
+    return [f"{g}.{c}" for g, c in flags[flags].index]
 
 
 def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | None = None,
-                         key_cols: tuple[str, ...] | None = None) -> list[str]:
+                         key_cols: tuple[str, ...] | None = None, parsers: dict | None = None) -> list[str]:
     """Motivos por los que `new` perdería información respecto a `old` (lista vacía = se puede sustituir).
 
     - No desaparece ninguna columna ni fila, ni ningún grupo (equipo, premio…).
-    - Ninguna columna tiene menos valores conocidos, en total y dentro de cada grupo. "Conocido" se mide como lo leerá
-      Silver: '', espacios o '--' son ausencias, y en columnas numéricas el valor tiene que poder convertirse a número.
-      (4ª revisión: una página de Boston con las celdas de salario vacías pasaba el control porque '' contaba como dato.)
-    - No desaparece ninguna clave de negocio (p. ej. equipo + jugador), contando repeticiones: un jugador sustituido
-      por una segunda fila de un compañero conserva filas y equipos, pero pierde una clave."""
+    - Ninguna columna tiene menos valores conocidos, en total, por grupo ni por clave de negocio (equipo + jugador).
+      Por clave porque, si no, la pérdida del salario de un jugador se compensa con un importe nuevo de un compañero
+      (5ª revisión). "Conocido" se mide con las funciones de Silver (ver _known_values).
+    - No desaparece ninguna clave de negocio ni aumentan las repeticiones de una clave existente: un jugador sustituido
+      por una segunda fila de un compañero, o una fila duplicada, cambiaría los agregados de Silver."""
     problems = []
     lost_cols = sorted(set(old.columns) - set(new.columns))
     if lost_cols:
@@ -162,8 +174,7 @@ def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | 
     if len(new) < len(old):
         problems.append(f"{len(old)} -> {len(new)} filas")
     common = [c for c in old.columns if c in new.columns]
-    numeric = _numeric_columns(old, common)
-    old_known, new_known = _known_values(old, common, numeric), _known_values(new, common, numeric)
+    old_known, new_known = _known_values(old, new, common, parsers)
     worse = [c for c in common if new_known[c].sum() < old_known[c].sum()]
     if worse:
         problems.append(f"menos valores conocidos en {worse[:5]}")
@@ -174,24 +185,29 @@ def replacement_problems(old: pd.DataFrame, new: pd.DataFrame, group_col: str | 
         lost_groups = sorted(set(old_groups) - set(new_groups))
         if lost_groups:
             problems.append(f"grupos perdidos {lost_groups[:5]}")
-        old_cov = old_known.groupby(old_groups.to_numpy()).sum()
-        new_cov = new_known.groupby(new_groups.to_numpy()).sum().reindex(old_cov.index, fill_value=0)
-        by_group = (new_cov < old_cov).stack()
-        by_group = by_group[by_group]
-        if len(by_group):
-            problems.append("menos valores conocidos en " + ", ".join(f"{g}.{c}" for g, c in by_group.index[:5]))
+        by_group = _worse(old_known, new_known, old_groups, new_groups)
+        if by_group:
+            problems.append("menos valores conocidos en " + ", ".join(by_group[:5]))
     if key_cols:
         missing = [c for c in key_cols if c not in new.columns or c not in old.columns]
         if missing:
             return [*problems, f"faltan las columnas clave {missing}"]
-        lost_keys = _keys(old, key_cols) - _keys(new, key_cols)
+        old_keys, new_keys = _key_labels(old, key_cols), _key_labels(new, key_cols)
+        old_count, new_count = Counter(old_keys), Counter(new_keys)
+        lost_keys = old_count - new_count
         if lost_keys:
             problems.append(f"{sum(lost_keys.values())} claves perdidas, p. ej. {sorted(lost_keys)[:3]}")
+        repeated = sorted(k for k, n in new_count.items() if k in old_count and n > old_count[k])
+        if repeated:
+            problems.append(f"{len(repeated)} claves con filas de más, p. ej. {repeated[:3]}")
+        by_key = _worse(old_known, new_known, old_keys, new_keys)
+        if by_key:
+            problems.append("menos valores conocidos por jugador en " + ", ".join(by_key[:5]))
     return problems
 
 
 def safe_write(df: pd.DataFrame, target: Path, group_col: str | None = None,
-               key_cols: tuple[str, ...] | None = None) -> bool:
+               key_cols: tuple[str, ...] | None = None, parsers: dict | None = None) -> bool:
     """Escribe el CSV de forma atómica. Si ya existe, solo lo sustituye si el nuevo no pierde información
     (ver replacement_problems). Devuelve False si se niega a escribir."""
     if df.empty:
@@ -202,7 +218,8 @@ def safe_write(df: pd.DataFrame, target: Path, group_col: str | None = None,
         print(f"  !! {target.name}: faltan las columnas {absent}, no se escribe")
         return False
     if target.exists():
-        problems = replacement_problems(pd.read_csv(target, dtype=str, keep_default_na=False), df, group_col, key_cols)
+        old = pd.read_csv(target, dtype=str, keep_default_na=False)
+        problems = replacement_problems(old, df, group_col, key_cols, parsers)
         if problems:
             print(f"  !! {target.name}: el nuevo CSV pierde datos ({'; '.join(problems)}); se conserva el existente")
             return False
@@ -268,8 +285,12 @@ def scrape_awards(seasons: list[int], force: bool = False) -> None:
             df = pd.concat(frames, ignore_index=True)
             df.insert(0, "season", season)
             file = out / (f"award_shares_{season}.csv" if name == "votos" else f"end_of_season_teams_{season}.csv")
+            existed = file.exists()
             written = safe_write(df, file, group_col=group, key_cols=keys)
-            results[name] = f"{len(df)} escritos" if written else "se conserva el existente"
+            if written:
+                results[name] = f"{len(df)} escritos"
+            else:  # 5ª revisión: si no había CSV, no se puede decir que "se conserva"
+                results[name] = "se conserva el existente" if existed else "no se escribe (no había CSV previo)"
         status = "OK" if all(r.endswith("escritos") for r in results.values()) else "!!"
         print(f"  {status} awards {season}: votos {results['votos']}, quintetos {results['quintetos']}")
 
@@ -298,7 +319,7 @@ def scrape_salaries(seasons: list[int], force: bool = False) -> None:
         if frames:
             df = pd.concat(frames, ignore_index=True)
             df.insert(0, "season", season)
-            if safe_write(df, target, group_col="team", key_cols=("team", "player_id")):
+            if safe_write(df, target, group_col="team", key_cols=("team", "player_id"), parsers=SALARY_PARSERS):
                 print(f"  OK salaries {season}: {len(df)} filas de {len(frames)} equipos")
 
 

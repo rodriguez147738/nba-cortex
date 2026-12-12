@@ -105,6 +105,25 @@ spec.loader.exec_module(guard)
         {"tool_name": "PowerShell", "tool_input": {"command": "Expand-Archive C:/tmp/x.zip -DestinationPath data/silver"}},
         {"tool_name": "Bash", "tool_input": {"command":
             "python -c \"import duckdb; duckdb.sql(\\\"COPY (SELECT 1) TO 'data/gold/x.parquet'\\\")\""}},
+        # 5ª revisión (H9): rutas literales con ruido de shell, alias y argumentos nombrados
+        {"tool_name": "Bash", "tool_input": {"command": "cp /tmp/x.csv data/silver/x.csv 2>&1"}},
+        {"tool_name": "Bash", "tool_input": {"command": "cp /tmp/x.csv data/bronze/x.csv # copia"}},
+        {"tool_name": "Bash", "tool_input": {"command": "cp /tmp/x.csv data/silver/x.csv &"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "cp C:/tmp/x data/silver/x -ErrorAction Stop"}},
+        {"tool_name": "Bash", "tool_input": {"command": "tar -xzf /tmp/x.tgz -Cdata/silver"}},
+        {"tool_name": "Bash", "tool_input": {"command": "tar -czfdata/gold/x.tgz src"}},
+        {"tool_name": "Bash", "tool_input": {"command": "tar --create --file=data/gold/x.tgz src"}},
+        {"tool_name": "Bash", "tool_input": {"command":
+            "python -c \"import pandas as pd; pd.DataFrame().to_csv(index=False, path_or_buf='data/silver/x.csv')\""}},
+        {"tool_name": "Bash", "tool_input": {"command":
+            "python -c \"import shutil; shutil.copy(src='/tmp/x', dst='data/bronze/x')\""}},
+        # 5ª revisión (H10): el fichero leído no es el patrón
+        {"tool_name": "Bash", "tool_input": {"command": "grep --regexp=KEY .env"}},
+        {"tool_name": "Bash", "tool_input": {"command": "grep -eKEY .env"}},
+        {"tool_name": "Bash", "tool_input": {"command": "grep -a KEY .env"}},
+        {"tool_name": "Bash", "tool_input": {"command": "grep -f .env src"}},
+        {"tool_name": "PowerShell", "tool_input": {"command": "Select-String -Pattern:KEY .env"}},
+        {"tool_name": "Bash", "tool_input": {"command": "git show HEAD:.env"}},
     ],
 )
 def test_guard_blocks(event):
@@ -152,7 +171,6 @@ def test_guard_blocks(event):
         {"tool_name": "Bash", "tool_input": {"command": "find data/gold -name '*.json' | xargs wc -l"}},
         {"tool_name": "PowerShell", "tool_input": {"command":
             "Copy-Item data/gold/exports/a.json, data/gold/exports/b.json C:/tmp/out"}},
-        {"tool_name": "Bash", "tool_input": {"command": "cp data/gold/exports/a.json data/gold/exports/b.json /tmp/"}},
         {"tool_name": "PowerShell", "tool_input": {"command": "Get-ChildItem data/gold/exports/*.json | Copy-Item -Destination C:/tmp/out"}},
         {"tool_name": "Bash", "tool_input": {"command": "cp -r data/gold/exports /tmp/x"}},
         {"tool_name": "Bash", "tool_input": {"command": "git commit -m \"docs: prohibido hacer git push a main\""}},
@@ -168,6 +186,17 @@ def test_guard_blocks(event):
         {"tool_name": "Bash", "tool_input": {"command": "git push -u origin claude/fix-main-bug"}},
         {"tool_name": "Bash", "tool_input": {"command": "python -c \"import secrets; print(secrets.token_hex(8))\""}},
         {"tool_name": "PowerShell", "tool_input": {"command": "$g = \"data/gold/exports\"; Get-ChildItem $g"}},
+        # 5ª revisión (H12): falsos positivos de git, pytest y Python
+        {"tool_name": "Bash", "tool_input": {"command": "git stash push -m \"wip antes de volver a main\""}},
+        {"tool_name": "Bash", "tool_input": {"command": "git stash push src/main.py"}},
+        {"tool_name": "Bash", "tool_input": {"command": "git log --oneline --grep \"push a main\""}},
+        {"tool_name": "Bash", "tool_input": {"command": "git log --grep secrets"}},
+        {"tool_name": "Bash", "tool_input": {"command": "python -m pytest -k secrets"}},
+        {"tool_name": "Bash", "tool_input": {"command": "python -c \"from secrets import token_hex; print(token_hex(4))\""}},
+        {"tool_name": "PowerShell", "tool_input": {"command":
+            "Copy-Item -Path data/gold/exports/a.json, data/gold/exports/b.json -Destination C:/tmp/out"}},
+        {"tool_name": "Bash", "tool_input": {"command": "tar -czf /tmp/g.tgz -C data/gold ."}},
+        {"tool_name": "Bash", "tool_input": {"command": "python -m pytest -q 2>&1 &"}},
         {},
     ],
 )

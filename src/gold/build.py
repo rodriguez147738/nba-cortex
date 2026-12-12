@@ -167,7 +167,7 @@ WITH rs AS (SELECT * FROM fact_player_season WHERE season_type = 'regular' AND i
      ),
      star AS (SELECT DISTINCT season, player_id, TRUE AS all_star FROM fact_all_star),
      sal AS (SELECT season, player_id, SUM(salary) AS salary FROM fact_salary WHERE player_id IS NOT NULL GROUP BY ALL)
-SELECT rs.season, rs.player_id, rs.player_name, rs.lg, rs.n_teams, mt.main_team_abbr,
+SELECT rs.season, ds.season_complete, rs.player_id, rs.player_name, rs.lg, rs.n_teams, mt.main_team_abbr,
        COALESCE(mt.main_team_abbr, rs.team_abbr) AS team_abbr,
        rs.age, rs.pos, rs.experience, p.height_in, p.weight_lb, p.nba_person_id,
        rs.g, rs.gs, rs.mp, rs.mp / NULLIF(rs.g, 0) AS mp_per_g,
@@ -181,11 +181,15 @@ SELECT rs.season, rs.player_id, rs.player_name, rs.lg, rs.n_teams, mt.main_team_
        sh.percent_assisted_x3p_fg AS assisted_fg3_share, sh.percent_corner_3s_of_3pa AS corner3_share,
        pb.pg_pct, pb.sg_pct, pb.sf_pct, pb.pf_pct, pb.c_pct,
        pb.on_court_plus_minus_per_100_poss, pb.net_plus_minus_per_100_poss,
-       COALESCE(aw.mvp, FALSE) AS mvp, aw.mvp_share, COALESCE(aw.dpoy, FALSE) AS dpoy, aw.dpoy_share,
-       COALESCE(aw.roy, FALSE) AS roy, al.all_nba_team, al.all_defense_team, COALESCE(star.all_star, FALSE) AS all_star,
+       -- temporada en curso: los premios aún no existen (NULL, no false: serían etiquetas negativas falsas)
+       CASE WHEN ds.season_complete THEN COALESCE(aw.mvp, FALSE) END AS mvp, aw.mvp_share,
+       CASE WHEN ds.season_complete THEN COALESCE(aw.dpoy, FALSE) END AS dpoy, aw.dpoy_share,
+       CASE WHEN ds.season_complete THEN COALESCE(aw.roy, FALSE) END AS roy, al.all_nba_team, al.all_defense_team,
+       CASE WHEN ds.season_complete THEN COALESCE(star.all_star, FALSE) END AS all_star,
        sal.salary,
        lt.playoff_team_abbr, {po_columns}
 FROM rs
+JOIN dim_season ds USING (season)
 LEFT JOIN dim_player p USING (player_id)
 LEFT JOIN main_team mt USING (season, player_id)
 LEFT JOIN last_team lt USING (season, player_id)

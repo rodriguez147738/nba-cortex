@@ -78,9 +78,12 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   En la temporada en curso (`season_complete = false`) la clasificación y el resultado de playoffs
   (`playoff_series_won`, `reached_finals`, `champion`) son nulos, no 0/false: serían etiquetas falsas para ML.
 - **Protección de Bronze al re-descargar** (`scrape_bbref.py --force`): un CSV solo se sustituye si el nuevo no pierde
-  columnas, filas, grupos (equipo, premio), claves de negocio (equipo + jugador) ni valores conocidos en ningún grupo.
-  "Conocido" se mide como lo leerá Silver: celdas vacías, espacios o `--` son ausencias, y en columnas numéricas el valor
-  tiene que poder convertirse a número.
+  columnas, filas, grupos (equipo, premio) ni claves de negocio (equipo + jugador), no añade filas repetidas de una clave
+  existente y no tiene menos valores conocidos en ningún grupo ni en ningún jugador (una pérdida no se compensa con un
+  dato nuevo de un compañero). "Conocido" se mide con las mismas funciones que usa Silver (`src/common/numbers.py`):
+  celdas vacías, espacios o `--` son ausencias, y `82%` o `8 2` no son números.
+- **Temporada en curso en la OBT de jugadores**: `season_complete` está en la tabla y los premios (`mvp`, `dpoy`, `roy`,
+  `all_star`) son nulos hasta que acabe. Para entrenar: `season_complete AND qualified_500_min`.
 - **Playoffs de 1954**: la liguilla (dígito de ronda 9 en el ID) se agrupa aparte de las eliminatorias, porque las mismas
   parejas se cruzaron en las dos fases.
 - **Jugadores traspasados**: Sumitro usa `TOT` o `2TM`/`3TM`… Se unifica en `TOT` con `is_season_total = true`.
