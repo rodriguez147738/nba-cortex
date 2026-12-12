@@ -248,6 +248,9 @@ def test_stats_are_null_before_they_were_recorded(gold):
     assert wilt[0] > 1000 and wilt[1:] == (0, 0, 0)
     assert q(gold, "SELECT COUNT(*) FROM fact_player_game WHERE season < 1980 AND fg3 <> 0")[0][0] == 0
     assert q(gold, "SELECT COUNT(fg3) FROM fact_player_game WHERE season = 1979")[0][0] > 0   # 0 real, no NULL
+    # el agregado de playoffs también: STL 1961 tenía 0 robos y tapones (propios y del rival) de partidos sin el dato
+    assert q(gold, """SELECT stl, blk, opp_stl, opp_blk FROM fact_team_season
+                      WHERE season = 1961 AND team_abbr = 'STL' AND season_type = 'playoffs'""") == [(None, None, None, None)]
 
 
 def test_unrecorded_player_minutes_are_null(gold):
