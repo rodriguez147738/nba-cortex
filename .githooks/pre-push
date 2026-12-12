@@ -1,0 +1,12 @@
+#!/bin/sh
+# Bloquea el push directo a main/master: se integra por PR tras la revisión cruzada.
+# Excepción consciente (p. ej. el primer push del repo): ALLOW_MAIN_PUSH=1 git push ...
+[ "$ALLOW_MAIN_PUSH" = "1" ] && exit 0
+while read local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      echo "[pre-push] Push a main bloqueado: abre una PR desde tu rama." >&2
+      exit 1 ;;
+  esac
+done
+exit 0

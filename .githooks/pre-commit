@@ -1,0 +1,10 @@
+#!/bin/sh
+# Hook de git común a las 3 IAs (y a la persona): se ejecuta sea quien sea quien haga el commit.
+# 1) Nunca versionar datos ni secretos.  2) Tests rápidos en verde.
+blocked=$(git diff --cached --name-only | grep -E '^data/(bronze|silver|gold)/|(^|/)\.env($|\.)|^secrets/')
+if [ -n "$blocked" ]; then
+  echo "[pre-commit] Ficheros bloqueados (datos o secretos):" >&2
+  echo "$blocked" >&2
+  exit 1
+fi
+python scripts/hooks/fast_tests.py --git </dev/null

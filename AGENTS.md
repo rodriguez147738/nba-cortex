@@ -1,0 +1,44 @@
+# NBA Cortex — Instrucciones para agentes
+
+Fuente única de instrucciones para **Claude Code, Codex y Antigravity**. `CLAUDE.md` solo importa este fichero.
+Proyecto Capstone del programa *Desarrollador 10X con IA* (IIA): plataforma de inteligencia NBA con
+arquetipos de jugadores, simulación Montecarlo de anillos, laboratorio de traspasos *what-if* y un agente LLM con MCP.
+
+## Stack
+- Python 3.12 · pandas · DuckDB · Pandera · PyArrow · pytest
+- Datos: Lakehouse Medallion local en `data/` (Bronze → Silver → Gold). Gold = `data/gold/nba_cortex.duckdb`.
+- Fases siguientes (aún no existen): FastAPI (backend), servidor MCP (FastMCP), frontend web, scikit-learn/XGBoost/PyTorch.
+
+## Comandos
+- Entorno: `.venv\Scripts\python.exe` (Windows). Instalar: `pip install -r requirements.txt -r requirements-dev.txt`
+- Tests rápidos (unitarios, sin datos): `python -m pytest -m "not data"`
+- Tests de datos (necesitan Silver/Gold construidos): `python -m pytest -m data`
+- Pipeline completo Silver + Gold: `python -m src.pipeline`  (solo Silver: `--layer silver`; solo Gold: `--layer gold`)
+- Informe de cobertura de datos: `python -m src.quality.coverage_report`
+
+## Estructura
+- `src/ingestion/` descargas a Bronze (Kaggle, nba_api, hoopR, Basketball-Reference).
+- `src/silver/` limpieza, deduplicación y conformado. `src/silver/schemas.py` = contratos Pandera.
+- `src/gold/` modelo dimensional + OBTs en DuckDB.
+- `src/quality/` auditorías e informe de cobertura. `tests/` pytest. `data/reference/` datos de referencia versionados.
+- `docs/` catálogo, cobertura, contratos de Gold y reparto de trabajo (`docs/plan_trabajo.md`).
+
+## Convenciones de datos (obligatorias)
+- `season` = **año de cierre** de la temporada (2026 = temporada 2025-26). La temporada en curso (2027) se marca `season_complete = false`.
+- `season_type` ∈ {`regular`, `playoffs`, `play_in`}. Nunca mezclar tipos en una misma fila agregada.
+- IDs: `player_id` = ID de Basketball-Reference (p. ej. `jamesle01`); `nba_person_id` = ID oficial NBA. Cruce en `silver.player_xref`.
+  Equipos: `team_abbr` = abreviatura de Basketball-Reference de esa temporada; `franchise_id` = ID NBA estable de la franquicia.
+- Solo NBA/BAA (se excluye la ABA). Jugadores traspasados: la fila `TOT`/`2TM` es el total de la temporada (`is_season_total = true`).
+- Columnas en `snake_case`, porcentajes en escala 0–1.
+
+## Reglas de trabajo
+- Rama por tarea: `claude/<tarea>`, `codex/<tarea>`, `ag/<tarea>`. Nunca hacer push a `main`; se integra por PR.
+- **Revisión cruzada**: ninguna IA aprueba su propio código. Ver la matriz en `docs/plan_trabajo.md`.
+- Todo cambio en `src/` trae tests. No se da por terminado sin `pytest -m "not data"` en verde.
+- Commits con Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`).
+- Consultas SQL siempre parametrizadas; las conexiones de lectura a Gold usan `read_only=True`.
+
+## No tocar
+- `data/bronze/` es inmutable (verdad histórica): solo lo escriben los scripts de `src/ingestion/`.
+- `data/silver/` y `data/gold/` se regeneran con el pipeline: no editarlos a mano.
+- `.env`, `secrets/`, claves de API. Nunca subir datos (`data/` está en `.gitignore`, salvo `data/reference/`).

@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)",
+      "PowerShell(git status*)", "PowerShell(git diff*)", "PowerShell(git log*)"
+    ],
+    "ask": [
+      "Bash(git push*)", "PowerShell(git push*)",
+      "Bash(gh pr merge*)", "PowerShell(gh pr merge*)"
+    ],
+    "deny": [
+      "Read(./.env)", "Read(./.env.*)", "Read(./secrets/**)",
+      "Edit(./data/bronze/**)", "Write(./data/bronze/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Read|Bash|PowerShell",
+        "hooks": [{ "type": "command", "command": "python scripts/hooks/guard.py" }]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "implementer",
+        "hooks": [{ "type": "command", "command": "python scripts/hooks/fast_tests.py" }]
+      }
+    ]
+  }
+}

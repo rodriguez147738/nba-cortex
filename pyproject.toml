@@ -1,0 +1,17 @@
+[project]
+name = "nba-cortex"
+version = "0.1.0"
+description = "NBA Cortex: plataforma de inteligencia NBA (Capstone IIA Desarrollador 10X)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "data: necesita data/silver o data/gold construidos (python -m src.pipeline)",
+    "slow: tarda más de 30 s",
+    "network: necesita internet",
+]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
