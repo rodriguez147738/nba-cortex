@@ -114,9 +114,17 @@ ORDER BY rs.season, rs.team_abbr
 # Estadísticas básicas que se promedian por partido (total / partidos jugados), en el orden de BBRef.
 PER_GAME_STATS = ("pts", "trb", "orb", "drb", "ast", "stl", "blk", "tov", "pf",
                   "fg", "fga", "fg3", "fg3a", "ft", "fta")
-# Totales de playoffs que se copian a la OBT (pts ya estaba como po_pts).
-PLAYOFF_TOTALS = ("fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf", "pts")
-PLAYOFF_RATES = ("fg_pct", "fg3_pct", "ft_pct", "efg_pct", "ts_pct", "usg_pct", "per", "bpm", "ws", "vorp")
+# Todas las estadísticas de jugador-temporada (totales, porcentajes, avanzadas y por 100 posesiones), en el orden de
+# fact_player_season. En la OBT se copian con prefijo po_ para playoffs, igual que las de temporada regular.
+# test_obt_has_every_playoff_stat comprueba que no falte ninguna si se añaden columnas a fact_player_season.
+PLAYOFF_STATS = (
+    "fg", "fga", "fg3", "fg3a", "fg2", "fg2a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf",
+    "pts", "fg_pct", "fg3_pct", "fg2_pct", "efg_pct", "ft_pct", "per", "ts_pct", "fg3a_rate", "fta_rate", "orb_pct",
+    "drb_pct", "trb_pct", "ast_pct", "stl_pct", "blk_pct", "tov_pct", "usg_pct", "ows", "dws", "ws", "ws_per_48",
+    "obpm", "dbpm", "bpm", "vorp", "fg_per100", "fga_per100", "fg3_per100", "fg3a_per100", "fg2_per100",
+    "fg2a_per100", "ft_per100", "fta_per100", "orb_per100", "drb_per100", "ast_per100", "stl_per100", "blk_per100",
+    "tov_per100", "pf_per100", "pts_per100", "trb_per100", "off_rtg", "def_rtg",
+)
 
 
 def _per_game(alias: str, prefix: str = "") -> str:
@@ -127,8 +135,7 @@ def _per_game(alias: str, prefix: str = "") -> str:
 def _playoff_columns() -> str:
     cols = ["po.g AS po_g", "po.gs AS po_gs", "po.mp AS po_mp", "po.mp / NULLIF(po.g, 0) AS po_mp_per_g",
             _per_game("po", "po_")]
-    cols += [f"po.{c} AS po_{c}" for c in PLAYOFF_TOTALS]
-    cols += [f"po.{c} AS po_{c}" for c in PLAYOFF_RATES]
+    cols += [f"po.{c} AS po_{c}" for c in PLAYOFF_STATS]
     return ", ".join(cols)
 
 

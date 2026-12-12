@@ -314,6 +314,23 @@ def test_player_per_game_averages(gold):
     assert q(gold, "SELECT COUNT(*) FROM obt_player_season WHERE po_g IS NULL AND po_pts_per_g IS NOT NULL")[0][0] == 0
 
 
+def test_obt_has_every_playoff_stat(gold):
+    """Cada estadística de jugador-temporada está en la OBT para regular (sin prefijo) y para playoffs (po_), con los
+    mismos valores que fact_player_season (LeBron 2016 en playoffs: 21 partidos, PER, WS/48 y por 100 posesiones)."""
+    fact = [r[0] for r in q(gold, "DESCRIBE fact_player_season")]
+    obt = {r[0] for r in q(gold, "DESCRIBE obt_player_season")}
+    keys = {"season", "season_type", "lg", "player_id", "player_name", "team_abbr", "is_season_total", "n_teams",
+            "age", "pos", "experience"}
+    stats = [c for c in fact if c not in keys]
+    assert [c for c in stats if c not in obt] == []
+    assert [c for c in stats if f"po_{c}" not in obt] == []
+    diff = q(gold, f"""
+        SELECT COUNT(*) FROM obt_player_season o
+        JOIN fact_player_season f ON f.season = o.season AND f.player_id = o.player_id AND f.season_type = 'playoffs'
+        WHERE {' OR '.join(f'f.{c} IS DISTINCT FROM o.po_{c}' for c in stats)}""")[0][0]
+    assert diff == 0
+
+
 def test_every_player_has_a_dim_row(gold):
     assert q(gold, "SELECT COUNT(DISTINCT player_id) FROM fact_player_season WHERE player_id NOT IN (SELECT player_id FROM dim_player)")[0][0] == 0
 
