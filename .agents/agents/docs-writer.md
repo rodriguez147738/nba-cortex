@@ -1,8 +1,8 @@
 ---
 name: docs-writer
 description: >
-  Redacta la memoria del Capstone, la presentación y el guion del vídeo a partir de docs/ y del código real.
-  Úsalo para las tareas T-03 y T-42.
+  Redacta la memoria del Capstone a partir de docs/ (producto.md, arquitectura_datos.md, cobertura_datos.md,
+  contratos_gold.md) y del código real. Úsalo para la tarea T-03.
 tools: [view_file, grep_search, write_to_file]
 subagent: true
 mainAgent: false

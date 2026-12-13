@@ -22,7 +22,9 @@ from src.silver.games import (
     resolve_game_minutes,
     validate_starters,
 )
+from src.silver.absences import classify
 from src.silver.player_seasons import _per100_rename
+from src.silver.schemas import _is_competition_ranking
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
 from src.silver.team_seasons import FILL_FROM_PLAYERS, _possessions, fill_from_player_totals
@@ -199,6 +201,143 @@ def test_reconcile_team_with_players_decides_which_value_is_wrong():
     assert pd.isna(out.loc[4, "stl"]) and pd.isna(out.loc[4, "blk"])
     assert pd.isna(out.loc[5, "stl"]) and out.loc[5, "blk"] == 4
     assert (out.loc[6, "stl"], out.loc[6, "blk"]) == (0, 0)
+
+
+def _standings_table(table_id: str, groups: dict[str, list[tuple[str, str, int, int]]]) -> str:
+    body = ""
+    for division, teams in groups.items():
+        body += f'<tr class="thead"><th colspan="8">{division} Division</th></tr>'
+        for abbr, name, w, l in teams:
+            body += (f'<tr class="full_table"><th data-stat="team_name"><a href="/teams/{abbr}/1985.html">{name}</a>*'
+                     f'</th><td data-stat="wins">{w}</td><td data-stat="losses">{l}</td>'
+                     f'<td data-stat="win_loss_pct">.5</td><td data-stat="gb">—</td></tr>')
+    return f'<table id="{table_id}"><tbody>{body}</tbody></table>'
+
+
+def test_parse_standings_both_eras():
+    """Hasta 1970 una tabla sin conferencia y con las divisiones de entonces; desde 1971 una por conferencia.
+    El orden de la tabla (con los desempates de BBRef) es el puesto en la división."""
+    old = scrape_bbref.parse_standings(_standings_table("divs_standings_", {
+        "Eastern": [("BOS", "Boston Celtics", 62, 18), ("NYK", "New York Knicks", 31, 49)],
+        "Western": [("LAL", "Los Angeles Lakers", 49, 31)]}))
+    assert old[["conference", "division", "division_order", "team_abbr_link"]].values.tolist() == [
+        [None, "Eastern", 1, "BOS"], [None, "Eastern", 2, "NYK"], [None, "Western", 1, "LAL"]]
+    assert old["playoff_marker"].tolist() == ["*", "*", "*"]
+    new = scrape_bbref.parse_standings(
+        _standings_table("divs_standings_E", {"Atlantic": [("BOS", "Boston Celtics", 63, 19)]})
+        + _standings_table("divs_standings_W", {"Midwest": [("UTA", "Utah Jazz", 41, 41), ("SAS", "San Antonio Spurs", 41, 41)]}))
+    assert new[["conference", "division", "division_order", "team_abbr_link", "wins"]].values.tolist() == [
+        ["East", "Atlantic", 1, "BOS", "63"], ["West", "Midwest", 1, "UTA", "41"], ["West", "Midwest", 2, "SAS", "41"]]
+
+
+def test_absence_comments_are_classified():
+    comments = pd.Series(["DNP - Coach's Decision", "DND - Sprained Left Ankle", "NWT - Personal", "DND - Rest",
+                          "Inactive - Injury/Illness", "NWT_LEAGUE_SUSPENSION", "DNT - Flu", "DNP_TRADE",
+                          "DND - College Night", "no memo for staff", None, "DNP - Disciplinary Reasons",
+                          "DND - Rest - Sore Lower Back", "DND - Rest (back-to-back)", "DND", "DNP - Herniated Disc",
+                          "NWT - Ruptured Right Patella Tendon", "DND - Bronchitis", "DND - Planned Recovery Day",
+                          "DND - Did Not Dress", "DNP - NWT", "DND - Inactive", "DNP - Separated Lt. Ribs",
+                          "NWT - Personal - Washington"])
+    out = classify(comments)
+    assert out["status"].tolist() == ["dnp", "dnd", "nwt", "dnd", "inactive", "nwt", "dnt", "dnp", "dnd", "other", "other",
+                                      "dnp", "dnd", "dnd", "dnd", "dnp", "nwt", "dnd", "dnd",
+                                      "dnd", "nwt", "inactive", "dnp", "nwt"]
+    assert out["category"].tolist() == ["coach_decision", "injury_illness", "personal", "rest", "injury_illness",
+                                        "suspension", "injury_illness", "not_with_team", "other", "other", "unknown",
+                                        "suspension", "injury_illness", "rest", "unknown", "injury_illness",
+                                        "injury_illness", "injury_illness", "rest",
+                                        "unknown", "not_with_team", "unknown", "injury_illness", "personal"]
+    assert out.loc[1, "reason"] == "Sprained Left Ankle"
+    assert pd.isna(out.loc[10, "reason"])
+    # 3ª revisión de Codex: motivos médicos que caían en other/not_with_team y "Not Yet With Team"
+    extra = classify(pd.Series(["DND - Anemia", "DNP - Chicken Pox", "NWT - Fever", "DND - Pneumothorax",
+                                "Not Yet With Team"]))
+    assert extra["category"].tolist() == ["injury_illness"] * 4 + ["not_with_team"]
+
+
+def test_player_games_contradicted_by_bbref_are_dropped():
+    from src.silver.games import drop_contradicted_by_bbref
+
+    def row(pid, person, team, fid, date, season=1980, game="g", opp=99, home=True, win=True):
+        return {"game_id": game, "season": season, "season_type": "regular", "player_id": pid, "team_abbr": team,
+                "nba_person_id": person, "franchise_id": fid, "opp_franchise_id": opp,
+                "game_date": pd.Timestamp(date), "is_home": home, "win": win}
+
+    games = pd.DataFrame([
+        # Jones: BBRef 1 partido en HOU y 2 en CHI; Eoin le da 2 en HOU, uno el mismo día que juega con CHI
+        row("jones", 1, "HOU", 10, "1980-01-01"), row("jones", 1, "HOU", 10, "1980-01-05"),
+        row("jones", 1, "CHI", 20, "1980-01-05"), row("jones", 1, "CHI", 20, "1980-01-09"),
+        # Smith: BBRef solo lo tiene en POR; la fila de HOU sobra
+        row("smith", 2, "POR", 30, "1980-01-02"), row("smith", 2, "HOU", 10, "1980-01-03"),
+        # Marion: dos equipos el mismo día y cuadra en los dos (partido repetido): se quedan ambos
+        row("marion", 3, "PHO", 40, "1980-01-04"), row("marion", 3, "MIA", 50, "1980-01-04"),
+        # sin player_id, sin BBRef o en la temporada en curso no se toca (BBRef 2027 no lo tiene en HOU)
+        row(None, 4, "HOU", 10, "1980-01-03"), row("nobbref", 5, "HOU", 10, "1980-01-03"),
+        row("smith", 2, "HOU", 10, "2027-01-07", season=2027),
+        # Marciulionis: en origen con CLE en un CLE-DEN; BBRef lo tiene en DEN, el rival: se pasa de lado
+        row("marcis", 6, "CLE", 60, "1980-01-06", game="m", opp=70, home=True, win=False),
+        row("denver", 7, "DEN", 70, "1980-01-06", game="m", opp=60, home=False, win=True),
+    ])
+    bbref = pd.DataFrame({"season": [1980] * 8 + [2027], "season_type": ["regular"] * 9,
+                          "player_id": ["jones", "jones", "jones", "smith", "marion", "marion", "marcis", "denver",
+                                        "smith"],
+                          "team_abbr": ["HOU", "CHI", "TOT", "POR", "PHO", "MIA", "DEN", "DEN", "POR"],
+                          "g": [1, 2, 3, 1, 1, 1, 1, 1, 1]})
+    out = drop_contradicted_by_bbref(games, bbref, last_complete=2026)
+    kept = set(zip(out["player_id"].fillna("-"), out["team_abbr"], out["game_date"].dt.strftime("%m-%d"), strict=True))
+    assert ("jones", "HOU", "01-05") not in kept and ("smith", "HOU", "01-03") not in kept
+    assert {("jones", "HOU", "01-01"), ("jones", "CHI", "01-05"), ("marion", "PHO", "01-04"),
+            ("marion", "MIA", "01-04"), ("-", "HOU", "01-03"), ("nobbref", "HOU", "01-03"),
+            ("smith", "HOU", "01-07")} <= kept
+    assert len(out) == len(games) - 2
+    moved = out[out["player_id"] == "marcis"].iloc[0]
+    assert (moved["team_abbr"], moved["franchise_id"], moved["opp_franchise_id"], moved["is_home"], moved["win"]) == (
+        "DEN", 70, 60, False, True)
+    # sin el límite de temporada, la fila de 2027 (HOU, que BBRef no tiene) sí se quitaría
+    assert len(drop_contradicted_by_bbref(games, bbref, last_complete=2027)) == len(games) - 3
+
+
+def test_participation_from_evidence_truth_table():
+    """Regla de participación sin estadísticas (EVIDENCE_PLAYED_SQL), revisiones finales de la PR #3."""
+    from src.silver.games import EVIDENCE_PLAYED_SQL
+
+    cases = [  # blank, zero_minutes, in_pbp, hoopr_played -> jugó
+        (True, False, True, None, True),     # visto en pista en el jugada a jugada
+        (False, True, True, False, False),   # DNP explícito + sustitución anulada: ni con 0 minutos (Shane Heal)
+        (False, False, True, None, True),    # DNP explícito, en pista y hoopR no dice nada
+        (True, True, None, None, True),      # sin jugada a jugada ni hoopR: 0 minutos en Eoin (Eddie House)
+        (True, True, None, False, False),    # 0 minutos pero hoopR dice que no jugó (inactivos de 2026)
+        (True, False, None, True, True),     # hoopR con minutos
+        (True, False, None, None, False),    # nadie dice nada
+        (False, True, None, True, False),    # DNP explícito sin jugada a jugada: se respeta el comentario
+        (True, False, False, True, False),   # el jugada a jugada manda: no estuvo en pista
+    ]
+    con = duckdb.connect()
+    for blank, zero, pbp, hoopr, expected in cases:
+        got = con.execute(f"SELECT {EVIDENCE_PLAYED_SQL} FROM (SELECT ?::BOOLEAN AS blank, ?::BOOLEAN AS zero_minutes, "
+                          "?::BOOLEAN AS in_pbp, ?::BOOLEAN AS hoopr_played) e",
+                          [blank, zero, pbp, hoopr]).fetchone()[0]
+        assert bool(got) is expected, (blank, zero, pbp, hoopr)
+
+
+def test_names_comparable_between_nba_and_espn():
+    import duckdb
+
+    from src.silver.participation import norm_name_sql
+
+    con = duckdb.connect()
+    names = ["Lonnie Walker IV", "Nikola Jokić", "Juan Toscano-Anderson", "Gary Payton II", "D'Angelo  Russell",
+             "T.J. Ford", "Otto Porter Jr."]
+    got = [con.execute(f"SELECT {norm_name_sql('?')}", [n]).fetchone()[0] for n in names]
+    assert got == ["lonnie walker", "nikola jokic", "juan toscanoanderson", "gary payton", "dangelo russell",
+                   "tj ford", "otto porter"]
+
+
+def test_conference_ranking_allows_ties_only_as_ranking():
+    assert _is_competition_ranking([1, 2, 3, 4])
+    assert _is_competition_ranking([1, 2, 2, 4, 5])        # 1997-2001: empates sin deshacer
+    assert not _is_competition_ranking([1, 2, 2, 3])       # tras un empate no puede seguir el 3
+    assert not _is_competition_ranking([2, 3, 4])
 
 
 def test_unrecorded_stats_by_era_become_null():

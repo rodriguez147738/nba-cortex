@@ -1,6 +1,7 @@
 ﻿"""Contratos de datos (Pandera) de la capa Silver: completitud, unicidad, consistencia y rangos."""
 from __future__ import annotations
 
+import pandas as pd
 import pandera.pandas as pa
 from pandera.pandas import Check, Column, DataFrameSchema
 
@@ -129,6 +130,87 @@ PLAYER_GAMES = DataFrameSchema(
         RECORDED_IN_ERA,
         Check(lambda d: d[d["starter"].fillna(False).astype(bool)].groupby(["game_id", "franchise_id"]).size().eq(5).all(),
               error="un equipo con un número de titulares distinto de 5"),
+    ],
+)
+
+def _is_competition_ranking(ranks) -> bool:
+    """1, 2, 2, 4, 5…: cada puesto es 1 + el número de equipos por delante."""
+    r = sorted(ranks)
+    return all(v == r.index(v) + 1 for v in r)
+
+
+PLAYER_GAME_EVIDENCE = DataFrameSchema(
+    {
+        "game_id": Column(str),
+        "nba_person_id": Column("int64"),
+        "blank": Column(bool),
+        "zero_minutes": Column("boolean"),
+        "in_pbp": Column("boolean", nullable=True),
+        "hoopr_played": Column("boolean", nullable=True),
+    },
+    unique=["game_id", "nba_person_id"],
+)
+
+PLAYER_GAME_ABSENCES = DataFrameSchema(
+    {
+        "game_id": Column(str),
+        "season": SEASON,
+        "season_type": SEASON_TYPE,
+        "nba_person_id": Column("int64"),
+        "franchise_id": Column("Int64", nullable=False),
+        "status": Column(str, Check.isin(["dnp", "dnd", "dnt", "nwt", "inactive", "other"])),
+        "category": Column(str, Check.isin(["suspension", "coach_decision", "rest", "personal", "not_with_team",
+                                            "injury_illness", "other", "unknown"])),
+        "source": Column(str, Check.isin(["eoin", "wyatt"])),
+    },
+    unique=["game_id", "nba_person_id"],
+)
+
+FIRST_CONFERENCE_SEASON = 1971  # hasta 1970 la liga se dividía solo en "divisiones" (Eastern, Western, Central)
+DIVISIONS = {
+    "pre_conference": {"Eastern", "Western", "Central"},
+    "conference": {"Atlantic", "Central", "Midwest", "Pacific", "Southeast", "Northwest", "Southwest"},
+}
+
+
+def _divisions_match_era(d: pd.DataFrame) -> bool:
+    old = d["season"] < FIRST_CONFERENCE_SEASON
+    return bool(d.loc[old, "division"].isin(DIVISIONS["pre_conference"]).all()
+                and d.loc[~old, "division"].isin(DIVISIONS["conference"]).all()
+                and d.loc[old, "conference"].isna().all() and d.loc[old, "conference_rank"].isna().all()
+                and d.loc[~old, "conference"].notna().all() and d.loc[~old, "conference_rank"].notna().all())
+
+
+def _ranked(d: pd.DataFrame, keys: list[str], col: str) -> bool:
+    known = d[d[keys + [col]].notna().all(axis=1)]
+    return bool(known.groupby(keys)[col].apply(lambda s: _is_competition_ranking(s.astype(int).tolist())).all())
+
+
+TEAM_STANDINGS = DataFrameSchema(
+    {
+        "season": Column(int, Check.in_range(FIRST_SEASON, LAST_COMPLETE_SEASON)),
+        "team_abbr": Column(str, nullable=False),
+        "franchise_id": Column("Int64", nullable=False),
+        "conference": Column(str, Check.isin(["East", "West"]), nullable=True),
+        "division": Column(str, nullable=False),
+        "conference_rank": Column("Int64", Check.in_range(1, 15), nullable=True),
+        "division_rank": Column("Int64", Check.in_range(1, 9), nullable=False),
+        "league_rank": Column("Int64", Check.in_range(1, 30), nullable=False),
+        "w": Column(int, Check.ge(0)),
+        "l": Column(int, Check.ge(0)),
+        "win_pct": Column(float, Check.in_range(0, 1)),
+    },
+    unique=["season", "team_abbr"],
+    checks=[
+        Check(_divisions_match_era, error="conferencia o división que no corresponde a la época (conferencias desde 1971)"),
+        # ranking de competición por balance: 1, 2, 2, 4… (empates compartidos); nunca huecos de otro tipo
+        Check(lambda d: _ranked(d, ["season", "conference"], "conference_rank"),
+              error="puestos de conferencia que no forman un ranking (1, 2, 2, 4…)"),
+        Check(lambda d: _ranked(d, ["season"], "league_rank"), error="puestos de liga que no forman un ranking"),
+        # BBRef da el orden con los desempates ya aplicados: 1..n sin repetir
+        Check(lambda d: d.groupby(["season", "division"])["division_rank"]
+              .apply(lambda s: sorted(s.astype(int).tolist()) == list(range(1, len(s) + 1))).all(),
+              error="puestos de división de BBRef que no son 1..n"),
     ],
 )
 
