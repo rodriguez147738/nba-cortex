@@ -186,14 +186,16 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   los equipos y temporadas del ID NBA, ser el único candidato y tener un nombre parecido (mismo apellido, un nombre
   contenido en el otro, como "Nenê" en "Nenê Hilario", o un parecido del nombre completo de al menos 0,85; dos
   apellidos parecidos no bastan: "Deandre Ayton" y "Elfrid Payton" fueron compañeros). Así entran los apodos y los
-  nombres en otro orden (Nenê Hilario, Yi Jianlian). Los equipos, temporadas y días de cada ID NBA son los de
-  `silver.player_games`: misma definición de "jugó" y, sin equipo en origen, el de su lado de la pista (por eso
-  `player_xref` se construye después de partidos y evidencia de participación). Si dos IDs NBA dan con el mismo
+  nombres en otro orden (Nenê Hilario, Yi Jianlian). Los equipos, temporadas y días de cada ID NBA salen del mismo
+  criterio inicial que `silver.player_games` (`played_rows_ctes`: misma definición de "jugó" y, sin equipo en
+  origen, el de su lado de la pista), antes de cuadrar con BBRef (`drop_contradicted_by_bbref`, que necesita el
+  cruce y quita unas 190 filas). Por eso `player_xref` se construye después de partidos y evidencia de participación. Si dos IDs NBA dan con el mismo
   jugador de BBRef (ID duplicado en origen, como Ed O'Bannon 709/77741), el principal es el que ya tenía cruce en
   las pasadas anteriores o, si no había ninguno, el de más partidos; el resto se guarda como `alias`: sirve para
   traducir partidos, pero no entra en `dim_player`. Para no juntar a dos personas, un alias (o varios IDs nuevos
-  para la misma ficha) exige el nombre idéntico, fechas de nacimiento que no difieran más de un año (padre e hijo)
-  y que los dos IDs no jueguen nunca el mismo día (un novato sin ficha y un compañero de su apellido); Silver
+  para la misma ficha) exige el nombre idéntico, que ninguna fecha de nacimiento conocida (la de la ficha BBRef o
+  la de otro ID NBA del mismo jugador) difiera en más de 400 días (padre e hijo) y que los dos IDs no jueguen nunca
+  el mismo día (un novato sin ficha y un compañero de su apellido); Silver
   comprueba además que ningún `player_id` sale dos veces en un partido. Al único ID de un jugador no se le pide la
   fecha: Eoin la tiene mal en varios históricos (Engelstad, Norm Richardson, Hoefer, "Rabbit" Walthour). Antes de
   comparar nombres se pasan a ASCII letras que no se descomponen (ß, ẞ, ı, ð, đ, ø…: Pleiß, Aşık, Guðmundsson) y

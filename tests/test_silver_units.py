@@ -202,6 +202,31 @@ def test_match_by_team_seasons_never_merges_two_people():
     assert 999999 not in out.index
 
 
+@pytest.mark.parametrize(
+    "bb_birth, births, previous, expected",
+    [
+        # segunda ronda de Codex: fechas comparadas también entre los IDs NBA, no solo con la ficha BBRef
+        (None, ["1984-12-30", "2004-10-06"], True, {}),                       # alias de un principal previo
+        (None, ["1984-12-30", "2004-10-06"], False, {}),                      # dos IDs nuevos: no se sabe cuál
+        ("1984-12-30", ["1983-12-30", "1985-12-30"], False, {}),              # cerca de BBRef, 731 días entre sí
+        ("1984-12-30", ["1984-12-30", "2004-10-06"], False, {1: "team+season"}),  # el hijo no encaja con BBRef
+        (None, [None, None], False, {1: "team+season", 2: "alias"}),          # sin fechas: decide el resto
+    ],
+)
+def test_match_by_team_seasons_compares_births_between_nba_ids(bb_birth, births, previous, expected):
+    from src.silver.players import match_by_team_seasons
+
+    nba = pd.DataFrame({"nba_person_id": [1, 2], "norm": ["alex smith"] * 2, "birth_date": pd.to_datetime(births)})
+    bb = pd.DataFrame({"player_id": ["smithal01"], "norm": ["alex smith"], "birth_date": pd.to_datetime([bb_birth])})
+    matched = pd.DataFrame({"player_id": ["smithal01"] if previous else [], "nba_person_id": [1] if previous else []})
+    nba_ts = pd.DataFrame({"nba_person_id": [1, 2], "season": [2025, 2025], "team_abbr": ["LAL", "LAL"],
+                           "games": [5, 3]})
+    bb_ts = pd.DataFrame({"player_id": ["smithal01"], "season": [2025], "team_abbr": ["LAL"]})
+    days = pd.DataFrame({"nba_person_id": [1, 2], "game_date": pd.to_datetime(["2024-11-01", "2024-11-02"])})
+    out = match_by_team_seasons(nba, bb, nba_ts, bb_ts, matched, days)
+    assert dict(zip(out["nba_person_id"], out["match_method"], strict=True)) == expected
+
+
 def test_player_xref_schema_rejects_two_primaries_and_orphan_alias():
     import pandera.errors
     from src.silver.schemas import PLAYER_XREF

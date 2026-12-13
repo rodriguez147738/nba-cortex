@@ -74,6 +74,19 @@ def _one_row_per_id(df: pd.DataFrame, id_col: str, cols: list[str]) -> pd.DataFr
     return out.sort_values([id_col, *cols], na_position="last").drop_duplicates(id_col)
 
 
+def _birth_conflicts(shared: pd.DataFrame, matched: pd.DataFrame, nba: pd.DataFrame) -> pd.Index:
+    """IDs NBA candidatos a compartir player_id cuya fecha de nacimiento dista más de BIRTH_TOLERANCE_DAYS de la de
+    otro ID NBA del mismo jugador: el principal de las pasadas anteriores u otro candidato. Si dos candidatos nuevos
+    se contradicen, caen los dos: no se sabe cuál es el de la ficha."""
+    births = _one_row_per_id(nba, "nba_person_id", ["norm", "birth_date"])[["nba_person_id", "birth_date"]]
+    group = pd.concat([matched[["player_id", "nba_person_id"]], shared[["player_id", "nba_person_id"]]])
+    group = group[group["player_id"].isin(shared["player_id"])].drop_duplicates().merge(births, on="nba_person_id")
+    pairs = shared[["player_id", "nba_person_id", "birth_date"]].merge(group, on="player_id", suffixes=("", "_other"))
+    pairs = pairs[pairs["nba_person_id"] != pairs["nba_person_id_other"]]
+    apart = (pairs["birth_date"] - pairs["birth_date_other"]).abs() > pd.Timedelta(days=BIRTH_TOLERANCE_DAYS)
+    return pd.Index(pairs.loc[apart.fillna(False).astype(bool), "nba_person_id"].unique())
+
+
 def _same_day_conflicts(cand: pd.DataFrame, matched: pd.DataFrame, nba_days: pd.DataFrame) -> pd.Index:
     """IDs NBA candidatos que juegan el mismo día que otro ID asignado al mismo jugador BBRef: una persona no juega
     dos veces el mismo día, así que son dos jugadores distintos (un novato sin ficha y un compañero con su apellido)."""
@@ -90,8 +103,9 @@ def match_by_team_seasons(nba: pd.DataFrame, bb: pd.DataFrame, nba_ts: pd.DataFr
     nombres asiáticos y los IDs NBA duplicados en origen. Si el jugador BBRef ya tenía ID NBA, el nuevo es un `alias`.
 
     Para no juntar a dos personas en un player_id: un alias, o varios IDs nuevos que van al mismo jugador BBRef, exigen
-    el nombre idéntico y fechas de nacimiento que no difieran más de un año (padre e hijo con el mismo nombre); y dos
-    IDs del mismo jugador no pueden jugar el mismo día.
+    el nombre idéntico y que ninguna fecha de nacimiento conocida (la de la ficha BBRef o la de otro ID NBA del mismo
+    jugador) difiera en más de BIRTH_TOLERANCE_DAYS (padre e hijo con el mismo nombre); y dos IDs del mismo jugador
+    no pueden jugar el mismo día.
 
     nba: nba_person_id, norm[, birth_date] · bb: player_id, norm[, birth_date] ·
     nba_ts: nba_person_id, season, team_abbr, games · bb_ts: player_id, season, team_abbr ·
@@ -124,6 +138,9 @@ def match_by_team_seasons(nba: pd.DataFrame, bb: pd.DataFrame, nba_ts: pd.DataFr
     # varios históricos (Engelstad y Norm Richardson, 2 años; Hoefer, 4; "Rabbit" Walthour, 25)
     shared_id = already | several_new
     cand = cand[~shared_id | (exact & ~born_apart.fillna(False).astype(bool))]
+    shared_id = shared_id.loc[cand.index]
+    if shared_id.any():  # y sin fechas contradictorias entre los IDs NBA del mismo jugador (aunque BBRef no la tenga)
+        cand = cand[~cand["nba_person_id"].isin(_birth_conflicts(cand.loc[shared_id], matched, nba))]
     if not cand.empty:
         cand = cand[~cand["nba_person_id"].isin(_same_day_conflicts(cand, matched, nba_days))]
     if cand.empty:

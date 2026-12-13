@@ -642,10 +642,14 @@ def test_player_xref_coverage(gold):
 def test_every_completed_season_game_has_a_bbref_player(gold):
     """T-05: todos los partidos de temporadas cerradas tienen player_id. Solo quedan sin cruce novatos de la temporada
     en curso que aún no tienen ficha en Basketball-Reference."""
-    # sin cruce solo quien no ha jugado ninguna temporada cerrada (novatos sin ficha en BBRef)
+    # sin cruce solo quien no ha jugado ninguna temporada cerrada: los novatos de 2027 que BBRef aún no tiene (lista
+    # explícita, para que perder un cruce de la temporada en curso también falle; revisar al actualizar los datos)
     assert q(gold, f"""SELECT COUNT(*) FROM fact_player_game
                        WHERE nba_person_id IN (SELECT nba_person_id FROM fact_player_game WHERE player_id IS NULL)
                          AND season <= {paths.LAST_COMPLETE_SEASON}""")[0][0] == 0
+    unmatched = {r[0] for r in q(gold, "SELECT DISTINCT nba_person_id FROM fact_player_game WHERE player_id IS NULL")}
+    # Khalifa Diop, Nate Bittle, Zack Austin, Tyler Bilodeau, Ernest Udeh Jr.
+    assert unmatched == {1631215, 1642927, 1643113, 1643548, 1643640}
     # los 34 cruces de T-05, fijados como regresión: letras que NFKD no descompone, apodos y orden del nombre
     # (equipo + temporada) e IDs NBA duplicados en origen (alias: el segundo ID no cambia dim_player)
     cases = {76901: "gudmupe01", 201600: "asikom01", 202353: "pleisti01",
@@ -656,8 +660,10 @@ def test_every_completed_season_game_has_a_bbref_player(gold):
              201937: "rubiori01", 202357: "bjeline01", 202711: "bogdabo02", 600014: "gilmoar01",
              1626245: "feliccr01", 1642905: "yangha01",
              1272: "rambiku01", 77741: "obanned01", 78412: "vaughlo01", 78493: "werdaro01", 78655: "cokerjo01"}
-    got = dict(q(gold, """SELECT nba_person_id, ANY_VALUE(player_id) FROM fact_player_game
-                          WHERE nba_person_id IN (SELECT unnest(?)) GROUP BY 1""", [list(cases)]))
-    assert len(cases) == 34 and got == cases
+    # cada ID, en todas sus filas, con un único player_id y ninguna fila sin cruce
+    rows = q(gold, """SELECT nba_person_id, MIN(player_id), COUNT(DISTINCT player_id), COUNT(*) - COUNT(player_id)
+                      FROM fact_player_game WHERE nba_person_id IN (SELECT unnest(?)) GROUP BY 1""", [list(cases)])
+    assert len(cases) == 34 and {r[0]: r[1] for r in rows} == cases
+    assert all(r[2] == 1 and r[3] == 0 for r in rows)
     assert q(gold, "SELECT nba_person_id FROM dim_player WHERE player_id = 'obanned01'") == [(709,)]
     assert q(gold, "SELECT COUNT(*) = COUNT(DISTINCT player_id) FROM dim_player")[0][0]

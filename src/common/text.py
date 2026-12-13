@@ -23,7 +23,8 @@ def normalize_name(name: str | None) -> str:
     if not name or not isinstance(name, str):
         return ""
     text = strip_accents(name).lower().replace("*", "")
-    text = text.replace("'", "").replace("’", "").replace(".", "")
+    # sin espacios delante: "J.R." al principio tiene que seguir siendo el nombre de pila
+    text = text.replace("'", "").replace("’", "").replace(".", "").strip()
     text = _SUFFIXES.sub(" ", text)
     text = _NON_ALNUM.sub(" ", text)
     return _SPACES.sub(" ", text).strip()
