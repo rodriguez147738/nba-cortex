@@ -8,8 +8,8 @@ Una tarea se considera hecha cuando tiene la PR integrada y los tests en verde.
 |---|---|---|---|---|
 | T-00 | Repositorio, harness multi-IA, hooks | Claude | Codex | hecha |
 | T-01 | Auditoría de cobertura RS/PO 1947–2026 y relleno de huecos | Claude | Codex | hecha |
-| T-02 | Capas Silver y Gold + contratos Pandera + tests de datos | Claude | Codex | en revisión (Codex) |
-| T-03 | **Memoria breve del Capstone (entrega antes del 18 dic)** | Antigravity | Claude | pendiente |
+| T-02 | Capas Silver y Gold + contratos Pandera + tests de datos | Claude | Codex | hecha (PR #1) |
+| T-03 | **Memoria breve del Capstone (entrega el 22 dic, final del día)** | Antigravity | Claude | pendiente |
 | T-04 | Ampliar los tests de datos de Gold (invariantes y casos límite) | Codex | Claude | pendiente |
 | T-05 | Cruce de IDs de box score: 39 jugadores (≈8.000 actuaciones, 0,55 %) sin `player_id` por variantes de nombre (Nene Hilario, Johnny Kerr) o ID NBA duplicado en origen (Ed O'Bannon 709/77741). Tabla de alias muchos-a-uno `nba_person_id → player_id` | Claude | Codex | pendiente |
 

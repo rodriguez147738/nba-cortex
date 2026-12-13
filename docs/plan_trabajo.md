@@ -81,7 +81,7 @@ Cada IA arranca sin contexto: el prompt dice dónde está todo, qué está decid
 > obt_team_season.champion único por temporada. No cambies código de src/. Si un invariante falla, déjalo como xfail con el
 > motivo y abre una tarea en docs/TAREAS.md. Has terminado cuando pytest -m data esté en verde o en xfail documentado.
 
-**Antigravity — T-03, memoria breve del Capstone (entrega antes del 18 de diciembre)** (rama `ag/T-03-memoria`, con el subagente docs-writer):
+**Antigravity — T-03, memoria breve del Capstone (entrega el 22 de diciembre, final del día)** (rama `ag/T-03-memoria`, con el subagente docs-writer):
 > Lee AGENTS.md, README.md, docs/plan_trabajo.md, docs/arquitectura_datos.md y docs/cobertura_datos.md. Escribe en
 > docs/memoria/memoria_capstone.md una memoria breve (2-3 páginas) con: problema y objetivo, datos (cifras reales de
 > docs/cobertura_datos.md), las 4 funcionalidades del MVP, la arquitectura (Medallion → ML → API/MCP → web), cómo se aplica cada
