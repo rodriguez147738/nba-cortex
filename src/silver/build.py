@@ -40,13 +40,14 @@ class SilverTable:
 
 SILVER_TABLES: list[SilverTable] = [
     SilverTable("team_seasons_xref", teams.build_team_seasons_xref, schemas.TEAM_SEASONS_XREF, "xref_teams"),
-    SilverTable("player_xref", players.build_player_xref, schemas.PLAYER_XREF, "xref_players"),
-    SilverTable("players", lambda c: players.build_players(c, c.execute("SELECT * FROM xref_players").df()),
-                schemas.PLAYERS, "silver_players"),
     SilverTable("games", games.build_games, schemas.GAMES, "silver_games"),
     SilverTable("team_games", games.build_team_games, schemas.TEAM_GAMES, "silver_team_games"),
     SilverTable("player_game_evidence", participation.build_participation_evidence, schemas.PLAYER_GAME_EVIDENCE,
                 "silver_player_game_evidence"),
+    # después de partidos y evidencia: el cruce por equipo y temporada usa la misma definición de "jugó"
+    SilverTable("player_xref", players.build_player_xref, schemas.PLAYER_XREF, "xref_players"),
+    SilverTable("players", lambda c: players.build_players(c, c.execute("SELECT * FROM xref_players").df()),
+                schemas.PLAYERS, "silver_players"),
     # antes de player_games: sus partidos por temporada (BBRef) sirven para quitar filas que los contradicen
     SilverTable("player_seasons", player_seasons.build_player_seasons, schemas.PLAYER_SEASONS, "silver_player_seasons"),
     SilverTable("player_games", games.build_player_games, schemas.PLAYER_GAMES, "silver_player_games"),

@@ -4,12 +4,17 @@ from __future__ import annotations
 import re
 import unicodedata
 
-_SUFFIXES = re.compile(r"\b(jr|sr|ii|iii|iv|v)\b\.?", re.I)
+# Sufijos detrás del nombre ("Gary Payton II"); al principio es un nombre de pila ("J.R. Smith" -> "jr smith")
+_SUFFIXES = re.compile(r"(?<=[\s,])(jr|sr|ii|iii|iv|v)\b\.?", re.I)
 _NON_ALNUM = re.compile(r"[^a-z0-9 ]+")
 _SPACES = re.compile(r"\s+")
+# Letras que NFKD no descompone en letra + acento ("Pleiß" quedaría "plei" y "Aşık", "as k"; T-05)
+_LETTERS = str.maketrans({"ß": "ss", "ẞ": "SS", "ı": "i", "ð": "d", "Ð": "D", "đ": "d", "Đ": "D", "þ": "th", "Þ": "Th",
+                          "ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae", "œ": "oe", "Œ": "Oe", "ł": "l", "Ł": "L"})
 
 
 def strip_accents(text: str) -> str:
+    text = text.translate(_LETTERS)
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
 
 
@@ -18,7 +23,8 @@ def normalize_name(name: str | None) -> str:
     if not name or not isinstance(name, str):
         return ""
     text = strip_accents(name).lower().replace("*", "")
-    text = text.replace("'", "").replace("’", "").replace(".", "")
+    # sin espacios delante: "J.R." al principio tiene que seguir siendo el nombre de pila
+    text = text.replace("'", "").replace("’", "").replace(".", "").strip()
     text = _SUFFIXES.sub(" ", text)
     text = _NON_ALNUM.sub(" ", text)
     return _SPACES.sub(" ", text).strip()

@@ -17,9 +17,9 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-02 | Capas Silver y Gold + contratos Pandera + tests de datos | Claude | Codex | hecha (PR #1) |
 | T-03 | **Memoria breve del Capstone (entrega el 22 dic, final del día)** | Antigravity | Claude | pendiente |
 | T-04 | Ampliar los tests de datos de Gold (invariantes y casos límite) | Codex | Claude | pendiente |
-| T-05 | Cruce de IDs de box score: 39 jugadores (≈8.000 actuaciones, 0,55 %) sin `player_id` por variantes de nombre (Nene Hilario, Johnny Kerr) o ID NBA duplicado en origen (Ed O'Bannon 709/77741). Tabla de alias muchos-a-uno `nba_person_id → player_id` | Claude | Codex | pendiente |
-| T-06 | Datos de fase 1: clasificaciones 1947–2026, ausencias por partido, `series_id`, épocas; `producto.md` y contratos de ML y API | Claude | Codex + Antigravity | en revisión |
-| T-07 | Notebook de exploración de Gold (`notebooks/exploracion_datos.ipynb`) | Claude | Codex | en revisión (con T-06) |
+| T-05 | Cruce de IDs de box score: 39 jugadores (≈8.000 actuaciones, 0,55 %) sin `player_id` por variantes de nombre (Nene Hilario, Johnny Kerr) o ID NBA duplicado en origen (Ed O'Bannon 709/77741). Tabla de alias muchos-a-uno `nba_person_id → player_id`. Resultado: 34 cruzados (3 por normalización de letras, 26 por equipo + temporada, 5 alias); quedan 5 novatos de 2027 sin ficha en BBRef | Claude | Codex | en revisión (Codex) |
+| T-06 | Datos de fase 1: clasificaciones 1947–2026, ausencias por partido, `series_id`, épocas; `producto.md` y contratos de ML y API | Claude | Codex + Antigravity | hecha (PR #3) |
+| T-07 | Notebook de exploración de Gold (`notebooks/exploracion_datos.ipynb`) | Claude | Codex | hecha (PR #3) |
 
 ## Fase 1 — Núcleo: partido, simulación, API y web (23 dic – 10 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |

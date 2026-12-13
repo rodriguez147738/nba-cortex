@@ -51,10 +51,18 @@ TEAM_SEASONS_XREF = DataFrameSchema(
 
 PLAYER_XREF = DataFrameSchema(
     {
-        "player_id": Column(str, unique=True),
+        "player_id": Column(str),
         "nba_person_id": Column("int64", unique=True),
-        "match_method": Column(str, Check.isin(["name+birth", "birth+last_name", "name+debut"])),
+        "match_method": Column(str, Check.isin(["name+birth", "birth+last_name", "name+debut", "team+season", "alias"])),
     },
+    # muchos IDs NBA a un jugador (alias, T-05), pero un único ID principal por jugador y ningún alias huérfano
+    checks=[
+        Check(lambda df: ~df.loc[df["match_method"] != "alias", "player_id"].duplicated().any(),
+              element_wise=False, error="un jugador BBRef con dos IDs NBA principales"),
+        Check(lambda df: df.loc[df["match_method"] == "alias", "player_id"]
+              .isin(df.loc[df["match_method"] != "alias", "player_id"]).all(),
+              element_wise=False, error="alias sin ID NBA principal"),
+    ],
     strict=True,
 )
 
@@ -110,6 +118,11 @@ TEAM_GAMES = DataFrameSchema(
     ],
 )
 
+# Varios IDs NBA pueden ir al mismo player_id (alias, T-05): una persona sale una vez por partido
+ONE_ROW_PER_PLAYER_GAME = Check(
+    lambda d: not d.dropna(subset=["player_id"]).duplicated(["game_id", "player_id"]).any(),
+    error="un player_id dos veces en el mismo partido (alias mal cruzado)")
+
 PLAYER_GAMES = DataFrameSchema(
     {
         "game_id": Column(str),
@@ -128,6 +141,7 @@ PLAYER_GAMES = DataFrameSchema(
     checks=[
         BOX_CONSISTENT,
         RECORDED_IN_ERA,
+        ONE_ROW_PER_PLAYER_GAME,
         Check(lambda d: d[d["starter"].fillna(False).astype(bool)].groupby(["game_id", "franchise_id"]).size().eq(5).all(),
               error="un equipo con un número de titulares distinto de 5"),
     ],
@@ -164,6 +178,7 @@ PLAYER_GAME_ABSENCES = DataFrameSchema(
         "source": Column(str, Check.isin(["eoin", "wyatt"])),
     },
     unique=["game_id", "nba_person_id"],
+    checks=ONE_ROW_PER_PLAYER_GAME,
 )
 
 FIRST_CONFERENCE_SEASON = 1971  # hasta 1970 la liga se dividía solo en "divisiones" (Eastern, Western, Central)

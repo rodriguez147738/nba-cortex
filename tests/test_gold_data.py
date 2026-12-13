@@ -12,8 +12,8 @@ pytestmark = pytest.mark.data
 SEASONS = range(paths.FIRST_SEASON, paths.LAST_COMPLETE_SEASON + 1)
 
 
-def q(con, sql):
-    return con.execute(sql).fetchall()
+def q(con, sql, params=None):
+    return con.execute(sql, params).fetchall()
 
 
 @pytest.mark.parametrize(
@@ -327,6 +327,13 @@ def test_participation_and_absences_second_round(gold):
     twice = q(gold, """SELECT nba_person_id, game_date FROM fact_player_game
                        GROUP BY nba_person_id, game_date HAVING COUNT(DISTINCT franchise_id) > 1 ORDER BY 2""")
     assert [(p, str(d)[:10]) for p, d in twice] == [(76774, "1960-02-09"), (1890, "2007-12-19")]
+    # Alias (T-05): dos IDs NBA de un mismo player_id nunca juegan el mismo día, ni salen dos veces en un partido
+    two_ids = q(gold, """SELECT COUNT(*) FROM (SELECT player_id, game_date FROM fact_player_game
+                         WHERE player_id IS NOT NULL GROUP BY ALL HAVING COUNT(DISTINCT nba_person_id) > 1)""")
+    assert two_ids[0][0] == 0
+    for table in ("fact_player_game", "fact_player_game_absence"):
+        assert q(gold, f"""SELECT COUNT(*) FROM (SELECT game_id, player_id FROM {table} WHERE player_id IS NOT NULL
+                           GROUP BY ALL HAVING COUNT(*) > 1)""")[0][0] == 0, table
     # No juegan: técnicas desde el banquillo y DNP con hoopR "no jugó" (Blount, sin minutos en Eoin); ni un DNP
     # explícito por una sustitución anulada en el jugada a jugada de 1997-98
     fake = (("0022000695", "Giannis Antetokounmpo"), ("0021900380", "Devin Booker"),
@@ -381,8 +388,8 @@ def test_player_games_reconcile_with_bbref_season_totals(gold):
 
     1997-2026, en las dos direcciones (también jugadores que BBRef no tiene esa temporada, como un lesionado todo el
     año): solo difieren 11 temporadas de jugador sobre unas 20.600, con un partido de más cada una. Son filas en las
-    que el jugada a jugada y los 0 minutos de Eoin dicen que jugó y hoopR y BBRef que no. Los jugadores sin cruce
-    NBA-BBRef (tarea T-05) quedan fuera. Antes de 1997 Eoin confunde a jugadores con el mismo ID: se quitan los
+    que el jugada a jugada y los 0 minutos de Eoin dicen que jugó y hoopR y BBRef que no. Desde T-05 todos los
+    jugadores de temporadas cerradas tienen cruce NBA-BBRef. Antes de 1997 Eoin confunde a jugadores con el mismo ID: se quitan los
     partidos en equipos en los que BBRef no tiene al jugador (Greg Smith, HOU 1974).
     """
     by_player = """WITH b AS (SELECT season, season_type, player_id, COUNT(*) AS n FROM fact_player_game
@@ -630,3 +637,33 @@ def test_salaries_cover_1991_to_last_season(gold):
 def test_player_xref_coverage(gold):
     rate = q(gold, "SELECT AVG(CASE WHEN nba_person_id IS NOT NULL THEN 1 ELSE 0 END) FROM dim_player WHERE to_season >= 1997")[0][0]
     assert rate > 0.97
+
+
+def test_every_completed_season_game_has_a_bbref_player(gold):
+    """T-05: todos los partidos de temporadas cerradas tienen player_id. Solo quedan sin cruce novatos de la temporada
+    en curso que aún no tienen ficha en Basketball-Reference."""
+    # sin cruce solo quien no ha jugado ninguna temporada cerrada: los novatos de 2027 que BBRef aún no tiene (lista
+    # explícita, para que perder un cruce de la temporada en curso también falle; revisar al actualizar los datos)
+    assert q(gold, f"""SELECT COUNT(*) FROM fact_player_game
+                       WHERE nba_person_id IN (SELECT nba_person_id FROM fact_player_game WHERE player_id IS NULL)
+                         AND season <= {paths.LAST_COMPLETE_SEASON}""")[0][0] == 0
+    unmatched = {r[0] for r in q(gold, "SELECT DISTINCT nba_person_id FROM fact_player_game WHERE player_id IS NULL")}
+    # Khalifa Diop, Nate Bittle, Zack Austin, Tyler Bilodeau, Ernest Udeh Jr.
+    assert unmatched == {1631215, 1642927, 1643113, 1643548, 1643640}
+    # los 34 cruces de T-05, fijados como regresión: letras que NFKD no descompone, apodos y orden del nombre
+    # (equipo + temporada) e IDs NBA duplicados en origen (alias: el segundo ID no cambia dim_player)
+    cases = {76901: "gudmupe01", 201600: "asikom01", 202353: "pleisti01",
+             1917: "zhizhwa01", 2369: "richano01", 2403: "hilarne01", 2775: "seungha01", 2825: "kutluib01",
+             76298: "budkowa01", 76479: "crossch01", 76521: "davisdw01", 76671: "englewa01", 77035: "hoefech01",
+             77248: "kerrre01", 77272: "kingma01", 77325: "kupeccj01", 77510: "mcclate01", 77743: "obriera01",
+             78291: "tanensi01", 78448: "walthis01", 79635: "watsobo01", 201146: "jianlyi01", 201180: "yuesu01",
+             201937: "rubiori01", 202357: "bjeline01", 202711: "bogdabo02", 600014: "gilmoar01",
+             1626245: "feliccr01", 1642905: "yangha01",
+             1272: "rambiku01", 77741: "obanned01", 78412: "vaughlo01", 78493: "werdaro01", 78655: "cokerjo01"}
+    # cada ID, en todas sus filas, con un único player_id y ninguna fila sin cruce
+    rows = q(gold, """SELECT nba_person_id, MIN(player_id), COUNT(DISTINCT player_id), COUNT(*) - COUNT(player_id)
+                      FROM fact_player_game WHERE nba_person_id IN (SELECT unnest(?)) GROUP BY 1""", [list(cases)])
+    assert len(cases) == 34 and {r[0]: r[1] for r in rows} == cases
+    assert all(r[2] == 1 and r[3] == 0 for r in rows)
+    assert q(gold, "SELECT nba_person_id FROM dim_player WHERE player_id = 'obanned01'") == [(709,)]
+    assert q(gold, "SELECT COUNT(*) = COUNT(DISTINCT player_id) FROM dim_player")[0][0]
