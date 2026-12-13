@@ -9,32 +9,44 @@ Este documento dice **quién hace qué, quién revisa a quién y cómo se coordi
 |---|---|---|---|
 | **Claude Code** | Líder técnico · Ingeniería de datos · Backend y agente | Tareas largas y autónomas, orquestación de subagentes. MCP es un protocolo de Anthropic. | `src/ingestion`, `src/silver`, `src/gold`, `src/quality`, `src/api`, `src/mcp_server`, `src/agent`, Docker |
 | **Codex** | Ingeniero de ML · Tests · Revisor principal | Código algorítmico y numérico, `/review` integrado. | `src/ml` (arquetipos, probabilidad de victoria, Montecarlo, what-if), estrategia de tests, auditoría OWASP |
-| **Antigravity** | Frontend · QA en navegador · Documentación | Agente con navegador integrado para probar la web; Gemini, modelo multimodal (vídeo, imágenes, presentaciones). | `web/`, pruebas E2E, `docs/memoria`, presentación y guion del vídeo |
+| **Antigravity** (hasta el 28-12-2026) | Frontend · QA en navegador · Documentación · Segunda revisora | Agente con navegador integrado para probar la web; Gemini, modelo multimodal (vídeo, imágenes, presentaciones). | `web/` (con datos de ejemplo), `docs/memoria`, borrador de la presentación y del vídeo |
+
+**Antigravity caduca el 28-12-2026.** Hasta entonces se usa a fondo: memoria (T-03), web con datos de ejemplo (T-14),
+borrador de presentación (T-35) y segunda revisión de todas las PR. Lo que no esté terminado el 28-12 pasa a Claude
+(web) o a Claude/Codex (documentación), con el estado anotado en `docs/TAREAS.md`.
 
 ## 2. Matriz de revisión cruzada
 
 Ninguna IA aprueba su propio código. El autor abre la PR y el revisor deja sus hallazgos como comentarios con `fichero:línea`.
 
-| Autor ↓ / Revisor → | Claude Code | Codex | Antigravity |
+| Autor ↓ / Revisor → | Claude Code | Codex | Antigravity (hasta el 28-12) |
 |---|---|---|---|
-| Claude Code (datos, API, MCP) | — | **Revisor** | Prueba la API desde la web |
-| Codex (ML, tests) | **Revisor** | — | — |
+| Claude Code (datos, API, MCP, web desde el 29-12) | — | **Revisor** | **Segunda revisora** |
+| Codex (ML, tests) | **Revisor** | — | **Segunda revisora** |
 | Antigravity (web, docs) | **Revisor** | Revisa la seguridad del front | — |
+
+- Antes de abrir la PR, Claude pasa su subagente `reviewer` (no cuenta como revisión cruzada).
+- Cada PR tiene **como máximo 2 rondas** de revisión externa; lo que quede se apunta como tarea en `docs/TAREAS.md`.
+- Codex se lanza por CLI (`codex exec`, solo lectura). Antigravity no tiene CLI: la persona le pega el prompt que
+  prepara Claude y devuelve el resultado.
+- Si las dos revisoras discrepan, decide la persona.
 
 La persona es quien hace el *merge* final a `main`.
 
 ## 3. Contratos entre áreas (lo que permite trabajar en paralelo)
 
 ```
-Bronze ──Claude──▶ Silver ──Claude──▶ Gold (DuckDB) ──▶ Codex: src/ml (lee solo Gold)
-                                            │
-                                            ├──▶ Claude: API REST + servidor MCP
-                                            │              │
-                                            └──▶ data/gold/exports/*.json ──▶ Antigravity: web/ (mock hasta que exista la API)
+Bronze ──Claude──▶ Silver ──Claude──▶ Gold (DuckDB) ──▶ Codex: src/ml ──▶ data/ml/*.parquet
+                                            │                                   │
+                                            └──────▶ Claude: API REST + servidor MCP ◀─┘
+                                                              │
+                                     web/mock/*.json ──▶ web/ (Antigravity hasta el 28-12, luego Claude)
 ```
 
-- **ML solo lee Gold** (`read_only=True`). Si le falta una columna, la pide en `docs/TAREAS.md`; no toca Silver.
-- **La web solo consume la API** (o `data/gold/exports/` mientras la API no exista). El contrato de la API se acuerda en `docs/contratos_api.md` antes de implementarla.
+- **Producto**: qué se construye y con qué método, en `docs/producto.md` (decisiones cerradas por la persona).
+- **ML solo lee Gold** (`read_only=True`) y escribe en `data/ml/` con la forma de `docs/contratos_ml.md`. Si le falta
+  una columna, la pide en `docs/TAREAS.md`; no toca Silver ni Gold.
+- **La web solo consume la API** o, mientras no exista, `web/mock/` con la misma forma JSON (`docs/contratos_api.md`).
 - Esquema de Gold: `docs/contratos_gold.md`. Cambiarlo exige una PR revisada por Codex, porque es quien lo consume.
 
 ## 4. Flujo de una tarea
@@ -67,12 +79,21 @@ Los scripts de hooks están en `scripts/hooks/`, son de Python y no dependen de 
 
 Cada IA arranca sin contexto: el prompt dice dónde está todo, qué está decidido y cuándo ha terminado.
 
-**Codex — T-02, revisar Silver/Gold** (rama `claude/T-01-T-02-datos`):
-> Lee AGENTS.md y aplica la skill cross-review a la rama `claude/T-01-T-02-datos` contra `main`. Contexto: es la capa
-> Silver/Gold (src/silver, src/gold, tests/test_gold_data.py). Las decisiones de fuentes y limpieza están en
-> docs/arquitectura_datos.md; no las discutas salvo que veas un error. Céntrate en src/silver/games.py, playoffs.py,
-> player_seasons.py y team_seasons.py. Ejecuta `pytest -m "not data"` y `pytest -m data`. Has terminado cuando devuelvas
-> los hallazgos por severidad con fichero:línea, o «Sin hallazgos». No edites código.
+**Cualquier revisora — revisión de una PR** (Codex por CLI o Antigravity pegando el texto; sustituir `<rama>`):
+> Lee AGENTS.md y aplica la skill cross-review (.agents/skills/cross-review/SKILL.md) a la rama `<rama>` contra `main`
+> (`git diff main...<rama>`). El contexto de la PR está en su descripción y en docs/producto.md. No edites ficheros.
+> Ejecuta `pytest -m "not data"` y, si Gold está construido, `pytest -m data`. Has terminado cuando devuelvas los
+> hallazgos por gravedad (bloqueante / importante / menor) con fichero:línea y un caso que lo demuestre, o «Sin
+> hallazgos», y un veredicto: APRUEBA o NO APRUEBA.
+
+**Codex — T-10 y T-11, variables por época y modelo de partido** (rama `codex/T-10-T-11-modelo-partido`, con el subagente ml-engineer):
+> Lee AGENTS.md, docs/producto.md (F1, F2, F3), docs/contratos_ml.md y docs/contratos_gold.md. Crea src/ml/features.py
+> con team_strength, player_impact y player_defense (variables de cada época según dim_season.era, estandarizadas
+> dentro de la temporada) y src/ml/game_model.py, que entrena un modelo de probabilidad de victoria por partido con
+> validación temporal y escribe data/ml/game_model/predictions.parquet con la forma del contrato. Compara regresión
+> logística y XGBoost con Brier y log-loss por época. Solo lee Gold con read_only=True; la temporada en curso no
+> entrena ni evalúa. Añade tests en tests/test_ml_*.py (unitarios con datos sintéticos y @pytest.mark.data). Has
+> terminado cuando los tests estén en verde y la PR describa las métricas por época.
 
 **Codex — T-04, ampliar los tests de datos** (rama `codex/T-04-tests-gold`, con el subagente test-engineer):
 > Lee AGENTS.md, docs/contratos_gold.md y tests/test_gold_data.py. Añade tests @pytest.mark.data para invariantes que
@@ -82,8 +103,19 @@ Cada IA arranca sin contexto: el prompt dice dónde está todo, qué está decid
 > motivo y abre una tarea en docs/TAREAS.md. Has terminado cuando pytest -m data esté en verde o en xfail documentado.
 
 **Antigravity — T-03, memoria breve del Capstone (entrega el 22 de diciembre, final del día)** (rama `ag/T-03-memoria`, con el subagente docs-writer):
-> Lee AGENTS.md, README.md, docs/plan_trabajo.md, docs/arquitectura_datos.md y docs/cobertura_datos.md. Escribe en
-> docs/memoria/memoria_capstone.md una memoria breve (2-3 páginas) con: problema y objetivo, datos (cifras reales de
-> docs/cobertura_datos.md), las 4 funcionalidades del MVP, la arquitectura (Medallion → ML → API/MCP → web), cómo se aplica cada
-> bloque del curso y el uso de 3 IAs con harness compartido. Sin inventar cifras. Has terminado cuando el documento esté
+> Lee AGENTS.md, README.md, docs/producto.md, docs/plan_trabajo.md, docs/arquitectura_datos.md y
+> docs/cobertura_datos.md. Escribe en docs/memoria/memoria_capstone.md una memoria breve (2-3 páginas) con: problema y
+> objetivo, datos (cifras reales de docs/cobertura_datos.md y docs/contratos_gold.md), las 8 funcionalidades de
+> docs/producto.md (qué hace cada una y con qué método, sin prometer resultados que aún no existen), la arquitectura
+> (Medallion → ML → API/MCP → web), cómo se aplica cada bloque del curso, el uso de 3 IAs con harness compartido y
+> revisión cruzada, y el calendario hasta el 28-01-2027. Sin inventar cifras. Has terminado cuando el documento esté
 > escrito y hayas listado al final las afirmaciones que conviene verificar.
+
+**Antigravity — T-14, web con datos de ejemplo** (rama `ag/T-14-web-mock`, con los subagentes frontend-dev y browser-qa; terminar antes del 28-12):
+> Lee AGENTS.md, docs/producto.md (F4) y docs/contratos_api.md. Crea en web/ una web de consulta con diseño propio
+> (no copies el aspecto de ninguna web existente) con las páginas: día (partidos de una fecha), partido (box score de
+> los dos equipos y ausencias), jugador (temporadas y premios), equipo-temporada y cuadro de playoffs. Lee los datos de
+> web/mock/*.json, que tienen exactamente la forma JSON de las respuestas de docs/contratos_api.md; si aún no existen,
+> crea unos pocos de ejemplo con esa forma y márcalos como ficticios. Toda la lectura de datos pasa por un único módulo
+> (web/src/api.*) para cambiar luego a la API real sin tocar las páginas. Pruébala en el navegador. Has terminado
+> cuando las 5 páginas funcionen con los mocks, haya capturas en la PR y README de web/ explique cómo arrancarla.

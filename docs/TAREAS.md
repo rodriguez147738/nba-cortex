@@ -1,9 +1,14 @@
 # Tablero de tareas
 
 Estados: `pendiente` · `en curso (<IA>)` · `en revisión (<revisor>)` · `hecha`.
-Una tarea se considera hecha cuando tiene la PR integrada y los tests en verde.
+Una tarea se considera hecha cuando tiene la PR integrada y los tests en verde. Qué es cada funcionalidad (F1–F8):
+`docs/producto.md`.
 
-## Fase 0 — Fundaciones (12–14 dic)
+**Fechas clave**: memoria breve el 22-12-2026 · Antigravity disponible hasta el 28-12-2026 · entrega final el 28-01-2027.
+**Revisión**: hasta el 28-12, las PR de Claude y Codex las revisan **Codex o Claude y además Antigravity** (máximo
+2 rondas por PR). Desde el 29-12, solo la revisión cruzada Claude ↔ Codex.
+
+## Fase 0 — Fundaciones y datos (hasta el 22 dic)
 | ID | Tarea | Responsable | Revisor | Estado |
 |---|---|---|---|---|
 | T-00 | Repositorio, harness multi-IA, hooks | Claude | Codex | hecha |
@@ -12,30 +17,39 @@ Una tarea se considera hecha cuando tiene la PR integrada y los tests en verde.
 | T-03 | **Memoria breve del Capstone (entrega el 22 dic, final del día)** | Antigravity | Claude | pendiente |
 | T-04 | Ampliar los tests de datos de Gold (invariantes y casos límite) | Codex | Claude | pendiente |
 | T-05 | Cruce de IDs de box score: 39 jugadores (≈8.000 actuaciones, 0,55 %) sin `player_id` por variantes de nombre (Nene Hilario, Johnny Kerr) o ID NBA duplicado en origen (Ed O'Bannon 709/77741). Tabla de alias muchos-a-uno `nba_person_id → player_id` | Claude | Codex | pendiente |
+| T-06 | Datos de fase 1: clasificaciones 1947–2026, ausencias por partido, `series_id`, épocas; `producto.md` y contratos de ML y API | Claude | Codex + Antigravity | en revisión |
+| T-07 | Notebook de exploración de Gold (`notebooks/exploracion_datos.ipynb`) | Claude | Codex | en revisión (con T-06) |
 
-## Fase 1 — Modelos (dic–ene)
-| ID | Tarea | Responsable | Revisor | Estado |
-|---|---|---|---|---|
-| T-10 | Arquetipos de jugadores: PCA/UMAP + K-Means/GMM sobre `gold.obt_player_season` | Codex | Claude | pendiente |
-| T-11 | Modelo de probabilidad de victoria por partido (LogReg/RF/XGBoost/MLP + Brier) | Codex | Claude | pendiente |
-| T-12 | Simulador Montecarlo de playoffs (10.000 simulaciones vectorizadas) | Codex | Claude | pendiente |
-| T-13 | Modelo contrafactual de traspaso (*what-if*) | Codex | Claude | pendiente |
+## Fase 1 — Núcleo: partido, simulación, API y web (23 dic – 10 ene)
+| ID | Tarea | F | Responsable | Revisor | Estado |
+|---|---|---|---|---|---|
+| T-10 | Variables por época (`src/ml/features.py`: fuerza de equipo, impacto, defensa) | F1-F3 | Codex | Claude | pendiente |
+| T-11 | Modelo de probabilidad de victoria por partido (LogReg/XGBoost + Brier por época, validación temporal) | F1 | Codex | Claude | pendiente |
+| T-12 | Simulador Montecarlo de playoffs partido a partido (10.000 simulaciones vectorizadas, formato de serie por época) | F1 | Codex | Claude | pendiente |
+| T-13 | API FastAPI de solo lectura: partidos, día, jugador, equipo, playoffs (`docs/contratos_api.md`) | F4 | Claude | Codex | pendiente |
+| T-14 | Web con datos de ejemplo (`web/mock/` con la forma de la API): partido, día, jugador, equipo, cuadro de playoffs | F4 | Antigravity (hasta 28-12) → Claude | Claude | pendiente |
+| T-15 | Exportar los JSON de ejemplo de la web desde Gold (`web/mock/`) | F4 | Claude | Antigravity | pendiente |
 
-## Fase 2 — Producto
-| ID | Tarea | Responsable | Revisor | Estado |
-|---|---|---|---|---|
-| T-20 | Contrato de la API (`docs/contratos_api.md`) | Claude | Antigravity | pendiente |
-| T-21 | API FastAPI de solo lectura sobre Gold | Claude | Codex | pendiente |
-| T-22 | Servidor MCP (FastMCP) con 5 herramientas | Claude | Codex | pendiente |
-| T-23 | Agente orquestador (LangGraph) + RAG | Claude | Codex | pendiente |
-| T-30 | Web: Mapa de ADN (clusters) | Antigravity | Claude | pendiente |
-| T-31 | Web: Multiverso de los anillos | Antigravity | Claude | pendiente |
-| T-32 | Web: Laboratorio del GM | Antigravity | Claude | pendiente |
-| T-33 | Web: chat del AI General Manager | Antigravity | Claude | pendiente |
+## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
+| ID | Tarea | F | Responsable | Revisor | Estado |
+|---|---|---|---|---|---|
+| T-20 | MVP sin votantes: barrido de pesos estadística/clasificación 100/0 … 0/100, desde 1974 | F2 | Codex | Claude | pendiente |
+| T-21 | DPOY sin votantes, mismo método, desde 1974 | F3 | Codex | Claude | pendiente |
+| T-22 | Importancia de cada jugador por serie y dificultad de la serie; camino al anillo | F8 | Codex | Claude | pendiente |
+| T-23 | Servidor MCP (FastMCP) con las herramientas de `docs/contratos_api.md` | F5 | Claude | Codex | pendiente |
+| T-24 | Agente LLM (proveedor por decidir) + RAG del glosario y las notas de datos | F5 | Claude | Codex | pendiente |
+| T-25 | Web: premios con deslizador de pesos, importancia por serie, chat del agente | F2, F3, F5, F8 | Claude | Codex | pendiente |
 
-## Fase 3 — Entrega
-| ID | Tarea | Responsable | Revisor | Estado |
-|---|---|---|---|---|
-| T-40 | Observabilidad (Langfuse) y seguridad (OWASP LLM) | Codex | Claude | pendiente |
-| T-41 | Docker Compose y despliegue | Claude | Antigravity | pendiente |
-| T-42 | Presentación y guion del vídeo | Antigravity | Claude | pendiente |
+## Fase 3 — What-if, similares y entrega (15 – 28 ene)
+| ID | Tarea | F | Responsable | Revisor | Estado |
+|---|---|---|---|---|---|
+| T-30 | Laboratorio *what-if* (Chris Paul 2018; Lillard por Curry 2015–2022) sobre el simulador | F6 | Codex | Claude | pendiente |
+| T-31 | Jugadores similares y mapa de arquetipos | F7 | Codex | Claude | pendiente |
+| T-32 | Web: what-if y similares | F6, F7 | Claude | Codex | pendiente |
+| T-33 | Observabilidad y seguridad (OWASP LLM) | F5 | Codex | Claude | pendiente |
+| T-34 | Docker Compose y despliegue | — | Claude | Codex | pendiente |
+| T-35 | Presentación y guion del vídeo (borrador de Antigravity antes del 28-12) | — | Antigravity → Claude | Claude | pendiente |
+
+## Pendientes de datos
+- Seguimientos de Codex: discrepancias de robos y tapones en 1982-83; LAL con 15 robos frente a 11 pérdidas de PHI.
+- Ausencias: en 2021-22 faltan los DNP por decisión técnica en origen; en 2001, 593 partidos sin ausencias.
