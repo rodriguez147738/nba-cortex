@@ -3,3 +3,6 @@ ruff>=0.6
 # notebooks de exploración (notebooks/)
 ipykernel>=6.29
 itables>=2.0
+matplotlib>=3.9
+nbclient>=0.10
+nbformat>=5.10
