@@ -24,7 +24,10 @@ TABLES = {
                                  "y `reason` de origen."),
     "fact_player_game": ("1 fila por jugador y partido jugado", "game_id, nba_person_id",
                          "Box score individual (Eoin). Incluye a quien jugó unos segundos sin registrar nada (visto en pista en "
-                         "el jugada a jugada de Wyatt o, sin él, en hoopR). `player_id` es nulo si no hay cruce."),
+                         "el jugada a jugada de Wyatt o, sin él, en hoopR o con 0 minutos en Eoin). Sin las filas que "
+                         "Basketball-Reference contradice (equipo en el que no estuvo; antes de 1997). Partidos por "
+                         "jugador y temporada iguales a los de BBRef en 1997-2026 salvo 12 de ~20.600. `player_id` es "
+                         "nulo si no hay cruce."),
     "fact_player_season": ("1 fila por jugador, temporada, tipo y equipo", "season, season_type, player_id, team_abbr",
                            "Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa."),
     "fact_player_season_shooting": ("1 fila por jugador, temporada y equipo (regular, 1997+)", "season, player_id, team_abbr", "Distribución de tiro por distancia y % asistido."),

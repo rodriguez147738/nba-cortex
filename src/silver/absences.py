@@ -7,10 +7,12 @@ Fuentes:
 - Wyatt inactive_players (2005-06 a 2022-23): lista oficial de inactivos, sin motivo. Se añade si Eoin no trae a ese
   jugador en ese partido con comentario.
 - Eoin sin comentario y sin participación (2021-22 entera, unas 1.000 por temporada en las demás): dnp con categoría
-  `unknown` solo si otra fuente confirma que no jugó (jugada a jugada de Wyatt o hoopR; ver participation.py), y
-  salvo que Wyatt lo dé como inactivo.
-Controles (revisión de Codex de la PR #3): el equipo que falta en origen se deduce de la localía; no es ausente quien
-jugó ese mismo día con otro equipo, ni quien esa temporada estuvo en otros equipos y nunca en este.
+  `unknown` solo si otra fuente confirma que no jugó (jugada a jugada de Wyatt o, sin él, hoopR; ver
+  participation.py), y salvo que Wyatt lo dé como inactivo.
+Controles (revisiones de Codex y Antigravity de la PR #3): el equipo que falta en origen se deduce de la localía. Solo
+se descarta una ausencia ante una contradicción comprobada: el jugador jugó ese mismo día con otro equipo; esa
+temporada jugó con un mismo equipo distinto antes y después de la fecha y nunca con este; aún no lo habían elegido en
+el draft y no había jugado; o el partido trae en origen la plantilla de otra temporada (SHIFTED_ROSTER_GAMES).
 La cobertura no es uniforme (ver docs/arquitectura_datos.md).
 Sirve para saber quién faltó y por qué (Chris Paul, partidos 6 y 7 de la final del Oeste de 2018: lesión), base del
 impacto "con y sin" un jugador y de los what-if. Antes de 1996-97 no hay registro de ausencias.
@@ -40,18 +42,23 @@ CATEGORIES = [
                        r"append|lacerat|disloc|stress reaction|cardiac|heart|clot|abdominal|oblique|lumbar|nerve|"
                        r"vertigo|throat|influenza|metacarp|fractu|thigh|cornea|osteitis|health and safety|herniated|"
                        r"bronchit|pneumon|asthma|discectomy|patell|ruptur|surg|pulmonary|lung|kidney|"
+                       r"anemi|chicken ?pox|fever|pneumothorax|"
                        # palabras cortas, solo enteras ("leg" no debe encajar en "college", ni "disc" en "disciplinary")
                        r"\b(?:ill|flu|torn|tear|foot|toe|hip|hand|neck|rib|heel|leg|eye|nose|jaw|acl|mcl|disc|disk|"
                        r"inj)\b|"
                        # "back" es la espalda, no el "back-to-back" del descanso
                        r"(?<!to-)(?<!to )\bback\b(?!-to-back| to back)"),
-    ("not_with_team", r"not with team|g league|assignment|two-way|g-league|\btrade"),
+    ("not_with_team", r"not (?:yet )?with team|g league|assignment|two-way|g-league|\btrade"),
     ("rest", r"\brest\b|load management|recovery day"),
 ]
 # El comentario empieza por el estado: "DNP - Coach's Decision", "DND - Rest", "NWT_LEAGUE_SUSPENSION",
 # "Did Not Dress", "DNT - Flu"…
 STATUS_PREFIX = r"^\W*(DNP|DND|DNT|NWT|Inactive|Did Not Dress|Did Not Play|Did Not Travel|Not With Team)(?![A-Za-z])[\s_-]*"
 STATUS_WORDS = {"did not dress": "DND", "did not play": "DNP", "did not travel": "DNT", "not with team": "NWT"}
+# Partidos cuya lista de ausentes en origen mezcla la plantilla de otra temporada: 0040200111 (playoffs de 2003) trae
+# a Mourning, Damon Jones y Santiago, que llegaron a NJN y MIL en 2003-04 (3ª revisión de Codex de la PR #3). En ellos
+# solo valen las ausencias de quien jugó con ese equipo esa temporada.
+SHIFTED_ROSTER_GAMES = ("0040200111",)
 
 
 def classify(comment: pd.Series) -> pd.DataFrame:
@@ -115,9 +122,14 @@ def build_player_game_absences(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     both = pd.concat([eoin.sort_values("blank", kind="stable"), wyatt], ignore_index=True)
     both = both.drop_duplicates(["game_id", "nba_person_id"])
     con.register("absences_raw", both)
+    con.register("shifted_roster_games", pd.DataFrame({"game_id": list(SHIFTED_ROSTER_GAMES)}))
     df = con.execute(
         """
-        WITH a AS (
+        WITH stints AS (
+            -- primer y último partido de cada jugador con cada equipo en cada temporada
+            SELECT nba_person_id, season, franchise_id, MIN(game_date) AS first_date, MAX(game_date) AS last_date
+            FROM silver_player_games GROUP BY ALL
+        ), a AS (
             -- equipo: el de origen o, si falta (2001, 2022…: 8.385 filas), el de su lado de la pista
             SELECT r.*, g.season, g.season_type, g.game_date,
                    COALESCE(CAST(r.src_franchise_id AS BIGINT),
@@ -136,34 +148,44 @@ def build_player_game_absences(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         WHERE NOT EXISTS (SELECT 1 FROM silver_player_games p
                           WHERE p.game_id = a.game_id AND p.nba_person_id = a.nba_person_id)
           AND a.franchise_id IN (a.home_franchise_id, a.away_franchise_id)
-          -- fila sin comentario: solo desde 1997 y si se confirma que no jugó (el jugada a jugada manda sobre hoopR)
+          -- fila sin comentario: solo desde 1997 y si se confirma que no jugó (el jugada a jugada manda; sin él,
+          -- hoopR, que ya solo dice "no jugó" con DNP explícito o sin el jugador en un partido que tiene)
           AND (NOT a.blank OR (a.season >= 1997
                                AND (e.in_pbp = FALSE OR (e.in_pbp IS NULL AND e.hoopr_played = FALSE))))
           -- Solo se descarta una ausencia ante una contradicción comprobada; no por no haber jugado con ese equipo
           -- (novatos lesionados todo el año: Embiid 2015, Holmgren 2023; fichajes que solo juegan playoffs:
-          -- Shaquille Harrison, LAL 2023). Revisiones de Codex y Antigravity de la PR #3.
+          -- Shaquille Harrison, LAL 2023; traspasados lesionados: Fultz, ORL 2019). Revisiones de la PR #3.
           -- 1) El mismo día jugó con otro equipo (traspaso): la fila de origen está en el equipo equivocado.
           AND NOT EXISTS (SELECT 1 FROM silver_player_games p
                           WHERE p.nba_person_id = a.nba_person_id AND p.game_date = a.game_date
                             AND p.franchise_id <> a.franchise_id)
-          -- 2) Esa temporada jugó con otro equipo antes y después de la fecha y nunca con este (Joe Smith, DNP de
-          --    MIL en los playoffs de 2003 mientras jugaba esos playoffs con MIN).
-          AND NOT (EXISTS (SELECT 1 FROM silver_player_games p
-                           WHERE p.nba_person_id = a.nba_person_id AND p.season = a.season
-                             AND p.franchise_id <> a.franchise_id AND p.game_date < a.game_date)
-                   AND EXISTS (SELECT 1 FROM silver_player_games p
-                               WHERE p.nba_person_id = a.nba_person_id AND p.season = a.season
-                                 AND p.franchise_id <> a.franchise_id AND p.game_date > a.game_date)
+          -- 2) Esa temporada jugó con UN MISMO equipo distinto antes y después de la fecha, y nunca con este (Joe
+          --    Smith, DNP de MIL en los playoffs de 2003 mientras los jugaba con MIN). Con equipos distintos antes y
+          --    después es un paso intermedio real: Westbrook, LAL -> UTA (4 inactivos) -> LAC en 2023; Kenny
+          --    Anderson, POR -> TOR -> BOS en 1998.
+          AND NOT (EXISTS (SELECT 1 FROM stints s
+                           WHERE s.nba_person_id = a.nba_person_id AND s.season = a.season
+                             AND s.franchise_id <> a.franchise_id
+                             AND s.first_date < a.game_date AND s.last_date > a.game_date)
                    AND NOT EXISTS (SELECT 1 FROM silver_player_games p
                                    WHERE p.nba_person_id = a.nba_person_id AND p.season = a.season
                                      AND p.franchise_id = a.franchise_id))
-          -- 3) Aún no lo habían elegido en el draft: la temporada termina el año del draft o antes (0040200111, de
-          --    2003, trae en origen la lista de 2004: T.J. Ford y Planinic, elegidos en el draft de 2003).
-          AND NOT COALESCE(a.season <= (SELECT MAX(pl.draft_year) FROM silver_players pl
-                                        WHERE pl.nba_person_id = a.nba_person_id AND pl.draft_year > 0), FALSE)
+          -- 3) Aún no lo habían elegido en el draft (la temporada termina el año del draft o antes) y no había jugado
+          --    nunca: T.J. Ford y Planinic en 0040200111. Con partidos jugados, el año de draft de origen está mal
+          --    (Randell Jackson, WAS 1999; Reggie Hanson, BOS 1998).
+          AND NOT (COALESCE(a.season <= (SELECT MAX(pl.draft_year) FROM silver_players pl
+                                         WHERE pl.nba_person_id = a.nba_person_id AND pl.draft_year > 0), FALSE)
+                   AND NOT EXISTS (SELECT 1 FROM silver_player_games p
+                                   WHERE p.nba_person_id = a.nba_person_id AND p.season <= a.season))
+          -- 4) Partido con la plantilla de otra temporada en origen: solo quien jugó con ese equipo esa temporada
+          AND NOT (a.game_id IN (SELECT game_id FROM shifted_roster_games)
+                   AND NOT EXISTS (SELECT 1 FROM silver_player_games p
+                                   WHERE p.nba_person_id = a.nba_person_id AND p.season = a.season
+                                     AND p.franchise_id = a.franchise_id))
         ORDER BY a.game_date, a.game_id, t.team_abbr, a.player_name
         """
     ).df()
     con.unregister("absences_raw")
+    con.unregister("shifted_roster_games")
     df["franchise_id"] = df["franchise_id"].astype("Int64")
     return df

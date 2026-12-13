@@ -283,13 +283,18 @@ def test_absences_with_reasons(gold):
     assert q(gold, "SELECT MIN(season) FROM fact_player_game_absence")[0][0] >= 1997
     other = q(gold, "SELECT AVG(CASE WHEN category = 'other' THEN 1 ELSE 0 END) FROM fact_player_game_absence")[0][0]
     assert other < 0.01
-    # cobertura mínima por temporada (ver docs/arquitectura_datos.md): ~4 por partido sin la lista de inactivos de
-    # Wyatt (1997-2005, 2024+), 8-11 con ella. Un hueco como el de 2021-22 sin comentarios bajaría de aquí.
-    # denominador: todos los partidos de la temporada, también los que no tienen ninguna ausencia
-    thin = q(gold, """SELECT g.season FROM fact_game g LEFT JOIN fact_player_game_absence a USING (game_id)
-                      WHERE g.season_type = 'regular' AND g.season BETWEEN 1997 AND 2026 GROUP BY 1
-                      HAVING COUNT(a.game_id) / COUNT(DISTINCT g.game_id) < 3.0""")  # mínimo real: 2000, 3,48
-    assert thin == []
+    # Cobertura mínima por temporada y POR FUENTE (3ª revisión de Codex: con un umbral global podía desaparecer una
+    # fuente entera sin que se notara). Denominador: todos los partidos de la regular, también los que no tienen
+    # ninguna ausencia. Mínimos reales: Eoin 3,44 (2000); Wyatt 2,87 (2012; no tiene 2013 ni 2024+); Eoin con motivo
+    # 1,95 (2001; 2022 viene sin comentarios).
+    per_game = """SELECT g.season FROM fact_game g LEFT JOIN fact_player_game_absence a USING (game_id)
+                  WHERE g.season_type = 'regular' AND g.season BETWEEN {lo} AND {hi} {skip} GROUP BY 1
+                  HAVING COUNT(a.game_id) FILTER (WHERE {cond}) / COUNT(DISTINCT g.game_id) < {min}"""
+    assert q(gold, per_game.format(lo=1997, hi=2026, skip="", cond="a.source = 'eoin'", min=3.0)) == []
+    assert q(gold, per_game.format(lo=2006, hi=2023, skip="AND g.season <> 2013", cond="a.source = 'wyatt'",
+                                   min=2.5)) == []
+    assert q(gold, per_game.format(lo=1997, hi=2026, skip="AND g.season <> 2022",
+                                   cond="a.source = 'eoin' AND a.reason IS NOT NULL", min=1.5)) == []
 
 
 def test_absences_regressions_from_review(gold):
@@ -309,31 +314,83 @@ def test_absences_regressions_from_review(gold):
     # I1: nadie ausente de un equipo el mismo día que juega con otro; ni de un equipo en el que no estuvo
     assert q(gold, """SELECT COUNT(*) FROM fact_player_game_absence a JOIN fact_player_game p
                       USING (nba_person_id, game_date) WHERE a.franchise_id <> p.franchise_id""")[0][0] == 0
-    assert q(gold, """SELECT COUNT(*) FROM fact_player_game_absence
-                      WHERE game_id = '0040200111' AND player_name IN ('Joe Smith', 'T.J. Ford')""")[0][0] == 0
+    # 0040200111 (playoffs de 2003) trae en origen la plantilla de 2003-04: solo quedan los que estaban en el equipo
+    rival = {r[0] for r in q(gold, "SELECT player_name FROM fact_player_game_absence WHERE game_id = '0040200111'")}
+    assert rival == {"Dan Gadzuric", "Jason Caffey", "Anthony Johnson", "Brandon Armstrong"}
 
 
 def test_participation_and_absences_second_round(gold):
-    """Segunda ronda (Codex y Antigravity, PR #3)."""
-    # Nadie juega con dos equipos el mismo día. Única excepción real: Hawks-Heat 0020700367 del 19-12-2007, cuyos
-    # últimos 51,9 s se repitieron en marzo de 2008 con Shawn Marion ya en MIA.
-    twice = q(gold, """SELECT player_name, game_date FROM fact_player_game WHERE season >= 1997
-                       GROUP BY nba_person_id, player_name, game_date HAVING COUNT(DISTINCT franchise_id) > 1""")
-    assert [(n, str(d)[:10]) for n, d in twice] == [("Shawn Marion", "2007-12-19")]
-    # Técnicas, tiempos muertos y DNP con minutos nulos en hoopR no son participación
+    """Segunda y tercera ronda (Codex y Antigravity, PR #3)."""
+    # Nadie juega con dos equipos el mismo día (por ID y fecha, sin el nombre). Excepciones: Hawks-Heat 0020700367
+    # del 19-12-2007, cuyos últimos 51,9 s se repitieron en marzo de 2008 con Shawn Marion ya en MIA (real); y Dave
+    # Gambee, 9-2-1960, que cuadra con BBRef en STL y en CIN y no se puede decidir cuál sobra.
+    twice = q(gold, """SELECT nba_person_id, game_date FROM fact_player_game
+                       GROUP BY nba_person_id, game_date HAVING COUNT(DISTINCT franchise_id) > 1 ORDER BY 2""")
+    assert [(p, str(d)[:10]) for p, d in twice] == [(76774, "1960-02-09"), (1890, "2007-12-19")]
+    # No juegan: técnicas desde el banquillo y DNP con hoopR "no jugó" (Blount, sin minutos en Eoin); ni un DNP
+    # explícito por una sustitución anulada en el jugada a jugada de 1997-98
     fake = (("0022000695", "Giannis Antetokounmpo"), ("0021900380", "Devin Booker"),
-            ("0042000153", "Montrezl Harrell"), ("0040700306", "Eddie House"), ("0020800460", "Mark Blount"))
+            ("0042000153", "Montrezl Harrell"), ("0020800460", "Mark Blount"), ("0029600280", "Shane Heal"),
+            ("0029600896", "Hubert Davis"), ("0029700125", "Horacio Llamas"), ("0029700714", "Keith Closs"))
     assert q(gold, f"SELECT COUNT(*) FROM fact_player_game WHERE (game_id, player_name) IN {fake}")[0][0] == 0
-    assert q(gold, f"SELECT COUNT(*) FROM fact_player_game_absence WHERE (game_id, player_name) IN {fake[:3]}")[0][0] == 3
+    assert q(gold, f"SELECT COUNT(*) FROM fact_player_game_absence WHERE (game_id, player_name) IN {fake}")[0][0] == 8
+    # Sí juegan: unos segundos con 0 minutos en Eoin y minutos vacíos en hoopR (2006-2013), o con un nombre que ESPN
+    # escribe distinto
+    real = (("0040700306", "Eddie House"), ("0040700306", "Arron Afflalo"), ("0021200875", "Timofey Mozgov"),
+            ("0021200244", "Gustavo Ayon"))
+    assert q(gold, f"SELECT COUNT(*) FROM fact_player_game WHERE (game_id, player_name) IN {real}")[0][0] == 4
+    assert q(gold, f"SELECT COUNT(*) FROM fact_player_game_absence WHERE (game_id, player_name) IN {real}")[0][0] == 0
     giannis = q(gold, """SELECT COUNT(*) FROM fact_player_game WHERE player_id = 'antetgi01' AND season = 2021
                          AND season_type = 'regular'""")[0][0]
     assert giannis == 61
-    # Novatos lesionados todo el año y fichajes que solo juegan playoffs conservan sus ausencias
-    kept = dict(q(gold, """SELECT player_name, COUNT(*) FROM fact_player_game_absence
-                           WHERE (player_name, season, team_abbr) IN (('Joel Embiid', 2015, 'PHI'),
-                                 ('Chet Holmgren', 2023, 'OKC'), ('Shaquille Harrison', 2023, 'LAL'))
-                           GROUP BY 1"""))
-    assert kept.get("Joel Embiid", 0) > 70 and kept.get("Chet Holmgren", 0) > 70 and kept.get("Shaquille Harrison", 0) >= 9
+    # Conservan sus ausencias, por tipo de temporada (un total podría esconder la pérdida de una):
+    # novatos lesionados todo el año, fichajes que solo juegan playoffs, pasos intermedios de un traspaso
+    # (A -> B -> C) y jugadores con un año de draft erróneo en origen
+    kept = {(n, t): c for n, t, c in q(gold, """
+        SELECT player_name, season_type, COUNT(*) FROM fact_player_game_absence
+        WHERE (player_name, season, team_abbr) IN (('Joel Embiid', 2015, 'PHI'), ('Chet Holmgren', 2023, 'OKC'),
+              ('Shaquille Harrison', 2023, 'LAL'), ('Russell Westbrook', 2023, 'UTA'), ('Kenny Anderson', 1998, 'TOR'),
+              ('Justin Holiday', 2023, 'HOU'), ('Alonzo Mourning', 2005, 'TOR'), ('Randell Jackson', 1999, 'WAS'),
+              ('Reggie Hanson', 1998, 'BOS'))
+        GROUP BY 1, 2""")}
+    assert kept[("Joel Embiid", "regular")] > 70 and kept[("Chet Holmgren", "regular")] > 70
+    assert (kept[("Shaquille Harrison", "regular")], kept[("Shaquille Harrison", "play_in")],
+            kept[("Shaquille Harrison", "playoffs")]) == (1, 1, 8)
+    assert q(gold, """SELECT COUNT(*) FROM fact_player_game_absence
+                      WHERE game_id = '0022201228' AND player_name = 'Shaquille Harrison'""")[0][0] == 1
+    assert kept[("Russell Westbrook", "regular")] == 4 and kept[("Alonzo Mourning", "regular")] == 5
+    assert kept[("Kenny Anderson", "regular")] >= 1 and kept[("Justin Holiday", "regular")] >= 1
+    assert kept[("Randell Jackson", "regular")] == 15 and kept[("Reggie Hanson", "regular")] == 6
+
+
+def test_player_games_reconcile_with_bbref_season_totals(gold):
+    """Partidos por jugador y temporada = los de Basketball-Reference (3ª revisión de Codex de la PR #3).
+
+    1997-2026: cuadran todos salvo 12 temporadas de jugador sobre unas 20.600 (13 partidos). Casi todas son filas en
+    las que el jugada a jugada y los 0 minutos de Eoin dicen que jugó y hoopR y BBRef que no; y Marciulionis 1997, con
+    un partido asignado en origen a CLE, equipo en el que BBRef no lo tiene. Antes de 1997 Eoin confunde a jugadores
+    con el mismo ID: se quitan los partidos en equipos en los que BBRef no tiene al jugador (Greg Smith, HOU 1974).
+    """
+    by_player = """WITH b AS (SELECT season, season_type, player_id, COUNT(*) AS n FROM fact_player_game
+                              WHERE player_id IS NOT NULL AND season BETWEEN {lo} AND {hi}
+                                AND season_type IN ('regular', 'playoffs') GROUP BY ALL),
+                        s AS (SELECT season, season_type, player_id, g FROM fact_player_season WHERE is_season_total)
+                   SELECT COUNT(*), COALESCE(SUM(ABS(n - g)), 0), COUNT(*) FILTER (WHERE n < g)
+                   FROM b JOIN s USING (season, season_type, player_id) WHERE n <> g"""
+    seasons, games, missing = q(gold, by_player.format(lo=1997, hi=paths.LAST_COMPLETE_SEASON))[0]
+    assert seasons <= 15 and games <= 16 and missing <= 2
+    # ningún partido en un equipo en el que BBRef no tiene a ese jugador esa temporada
+    stray = q(gold, f"""
+        SELECT COUNT(*) FROM fact_player_game p
+        WHERE p.player_id IS NOT NULL AND p.season <= {paths.LAST_COMPLETE_SEASON}
+          AND p.season_type IN ('regular', 'playoffs')
+          AND EXISTS (SELECT 1 FROM fact_player_season s WHERE s.player_id = p.player_id AND s.season = p.season
+                      AND s.season_type = p.season_type)
+          AND NOT EXISTS (SELECT 1 FROM fact_player_season s WHERE s.player_id = p.player_id AND s.season = p.season
+                          AND s.season_type = p.season_type AND s.team_abbr = p.team_abbr)""")[0][0]
+    assert stray == 0
+    assert q(gold, """SELECT team_abbr, COUNT(*) FROM fact_player_game WHERE player_id = 'smithgr01' AND season = 1974
+                      GROUP BY 1""") == [("POR", 67)]
 
 
 def test_conferences_and_eras(gold):

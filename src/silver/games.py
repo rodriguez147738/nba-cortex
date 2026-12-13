@@ -10,7 +10,9 @@ Reglas de limpieza (ver docs/arquitectura_datos.md):
   entre sí y no con Eoin (corroboración independiente); entonces se usa Wyatt.
 - Victoria, localía y rival de equipos y jugadores se derivan siempre del partido consolidado.
 - Valores imposibles (más aciertos que intentos, rebotes que no suman) pasan a NULL: son datos no registrados.
-Requiere la vista `xref_teams` (silver.team_seasons_xref) registrada en la conexión.
+- Jugador-partido: se quitan las filas que contradicen los partidos por temporada de Basketball-Reference
+  (`drop_contradicted_by_bbref`).
+Requiere las vistas `xref_teams` (silver.team_seasons_xref) y, para jugador-partido, `silver_player_seasons`.
 """
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from src.common import bronze
+from src.common import bronze, paths
 
 TEAM_ABBR_JOIN = "LEFT JOIN xref_teams {a} ON {a}.season = {t}.season AND {a}.franchise_id = {t}.{col}"
 
@@ -357,9 +359,14 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
             -- sin estadísticas también jugó si otra fuente lo vio en pista (silver.player_game_evidence): unos
             -- segundos sin registrar nada (Lakers–Grizzlies 0042200151, revisión de Codex de la PR #3)
             LEFT JOIN silver_player_game_evidence e USING (game_id, nba_person_id)
-            -- el jugada a jugada (por ID) manda; hoopR solo cuenta si Wyatt no tiene el partido
-            WHERE ({PLAYED_SQL}) OR COALESCE(e.in_pbp, FALSE)
-               OR (e.in_pbp IS NULL AND COALESCE(e.blank, FALSE) AND COALESCE(e.hoopr_played, FALSE))
+            -- el jugada a jugada (por ID) manda; un comentario de ausencia solo cede si ninguna otra fuente dice que
+            -- no jugó (sustituciones anuladas de 1997-98: Shane Heal 0029600280). Sin jugada a jugada decide hoopR y,
+            -- si no dice nada, los 0 minutos de Eoin (unos segundos en pista: Eddie House 0040700306). Ver
+            -- participation.py.
+            WHERE ({PLAYED_SQL})
+               OR (COALESCE(e.in_pbp, FALSE)
+                   AND (e.blank OR e.zero_minutes OR COALESCE(e.hoopr_played, TRUE)))
+               OR (e.in_pbp IS NULL AND COALESCE(e.blank, FALSE) AND COALESCE(e.hoopr_played, e.zero_minutes))
         )
         SELECT j.game_id, j.season, j.season_type, j.game_date, j.nba_person_id, x.player_id, j.player_name,
                j.franchise_id, t.team_abbr,
@@ -376,9 +383,55 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         LEFT JOIN xref_teams t ON t.season = j.season AND t.franchise_id = j.franchise_id
         """
     ).df()
+    bbref = con.execute("SELECT season, season_type, player_id, team_abbr, g FROM silver_player_seasons").df()
+    df = drop_contradicted_by_bbref(df, bbref)
     df["starter"] = validate_starters(df)
     df["minutes"] = clean_unrecorded_minutes(df)
     return clean_impossible(clean_player_rebounds(clean_unrecorded_by_era(df)))
+
+
+def drop_contradicted_by_bbref(df: pd.DataFrame, bbref: pd.DataFrame,
+                               last_complete: int = paths.LAST_COMPLETE_SEASON) -> pd.DataFrame:
+    """Quita las filas de partido que Basketball-Reference contradice (3ª revisión de Codex de la PR #3).
+
+    Antes de 1997 Eoin confunde a veces dos jugadores con el mismo ID: el "Greg Smith" de HOU en 1974 (73 partidos;
+    BBRef solo lo tiene en POR) o el "Dwight Jones" de HOU en 1980 (69 partidos; BBRef, 21). Con una temporada completa
+    y el jugador presente en BBRef en ese tipo de temporada:
+    1) se quita la fila si BBRef no tiene al jugador en ese equipo esa temporada;
+    2) si el jugador sale con dos equipos el mismo día, se quita la fila del equipo con más partidos de los que da
+       BBRef, siempre que el otro tenga menos exceso (Shawn Marion, 2007-12-19 con PHO y MIA, cuadra en los dos: es el
+       partido Hawks–Heat repetido y se quedan ambos).
+    Sin player_id, sin BBRef (play-in) o en la temporada en curso no se toca nada.
+    """
+    rows = df.assign(_row=range(len(df)))
+    con = duckdb.connect()
+    con.register("pg", rows[["_row", "season", "season_type", "player_id", "team_abbr", "nba_person_id",
+                             "game_date", "franchise_id"]])
+    con.register("bbref", bbref)
+    drop = con.execute(
+        """
+        WITH bb AS (SELECT season, season_type, player_id, team_abbr, g FROM bbref WHERE team_abbr <> 'TOT'),
+        seen AS (SELECT DISTINCT season, season_type, player_id FROM bb),
+        n AS (SELECT season, season_type, player_id, team_abbr, COUNT(*) AS n FROM pg
+              WHERE player_id IS NOT NULL GROUP BY ALL),
+        x AS (SELECT n.season, n.season_type, n.player_id, n.team_abbr, n.n - COALESCE(bb.g, 0) AS excess,
+                     bb.g IS NULL AS team_unknown
+              FROM n JOIN seen USING (season, season_type, player_id)
+              LEFT JOIN bb USING (season, season_type, player_id, team_abbr)),
+        r AS (SELECT pg._row, pg.season, pg.nba_person_id, pg.game_date, pg.franchise_id, x.excess, x.team_unknown
+              FROM pg LEFT JOIN x USING (season, season_type, player_id, team_abbr))
+        SELECT _row FROM r
+        WHERE season <= ? AND excess IS NOT NULL
+          AND (team_unknown
+               OR (excess > 0 AND EXISTS (SELECT 1 FROM r o
+                                          WHERE o.nba_person_id = r.nba_person_id AND o.game_date = r.game_date
+                                            AND o.franchise_id <> r.franchise_id
+                                            AND COALESCE(o.excess, 0) < r.excess)))
+        """,
+        [last_complete],
+    ).df()["_row"]
+    con.close()
+    return df[~rows["_row"].isin(set(drop))].reset_index(drop=True)
 
 
 def clean_unrecorded_minutes(df: pd.DataFrame) -> pd.Series:

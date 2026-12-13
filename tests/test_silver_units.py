@@ -249,6 +249,40 @@ def test_absence_comments_are_classified():
                                         "unknown", "not_with_team", "unknown", "injury_illness", "personal"]
     assert out.loc[1, "reason"] == "Sprained Left Ankle"
     assert pd.isna(out.loc[10, "reason"])
+    # 3ª revisión de Codex: motivos médicos que caían en other/not_with_team y "Not Yet With Team"
+    extra = classify(pd.Series(["DND - Anemia", "DNP - Chicken Pox", "NWT - Fever", "DND - Pneumothorax",
+                                "Not Yet With Team"]))
+    assert extra["category"].tolist() == ["injury_illness"] * 4 + ["not_with_team"]
+
+
+def test_player_games_contradicted_by_bbref_are_dropped():
+    from src.silver.games import drop_contradicted_by_bbref
+
+    def row(pid, person, team, fid, date, season=1980):
+        return {"season": season, "season_type": "regular", "player_id": pid, "team_abbr": team,
+                "nba_person_id": person, "franchise_id": fid, "game_date": pd.Timestamp(date)}
+
+    games = pd.DataFrame([
+        # Jones: BBRef 1 partido en HOU y 2 en CHI; Eoin le da 2 en HOU, uno el mismo día que juega con CHI
+        row("jones", 1, "HOU", 10, "1980-01-01"), row("jones", 1, "HOU", 10, "1980-01-05"),
+        row("jones", 1, "CHI", 20, "1980-01-05"), row("jones", 1, "CHI", 20, "1980-01-09"),
+        # Smith: BBRef solo lo tiene en POR; la fila de HOU sobra
+        row("smith", 2, "POR", 30, "1980-01-02"), row("smith", 2, "HOU", 10, "1980-01-03"),
+        # Marion: dos equipos el mismo día y cuadra en los dos (partido repetido): se quedan ambos
+        row("marion", 3, "PHO", 40, "1980-01-04"), row("marion", 3, "MIA", 50, "1980-01-04"),
+        # sin player_id, sin BBRef o en la temporada en curso no se toca
+        row(None, 4, "HOU", 10, "1980-01-03"), row("nobbref", 5, "HOU", 10, "1980-01-03"),
+        row("smith", 2, "HOU", 10, "2027-01-07", season=2027),
+    ])
+    bbref = pd.DataFrame({"season": [1980] * 6, "season_type": ["regular"] * 6,
+                          "player_id": ["jones", "jones", "jones", "smith", "marion", "marion"],
+                          "team_abbr": ["HOU", "CHI", "TOT", "POR", "PHO", "MIA"], "g": [1, 2, 3, 1, 1, 1]})
+    out = drop_contradicted_by_bbref(games, bbref, last_complete=2026)
+    kept = set(zip(out["player_id"].fillna("-"), out["team_abbr"], out["game_date"].dt.strftime("%m-%d"), strict=True))
+    assert ("jones", "HOU", "01-05") not in kept and ("smith", "HOU", "01-03") not in kept
+    assert {("jones", "HOU", "01-01"), ("jones", "CHI", "01-05"), ("marion", "PHO", "01-04"),
+            ("marion", "MIA", "01-04"), ("-", "HOU", "01-03"), ("nobbref", "HOU", "01-03")} <= kept
+    assert len(out) == len(games) - 2 and (out["season"] == 2027).sum() == 1
 
 
 def test_names_comparable_between_nba_and_espn():

@@ -144,6 +144,7 @@ PLAYER_GAME_EVIDENCE = DataFrameSchema(
         "game_id": Column(str),
         "nba_person_id": Column("int64"),
         "blank": Column(bool),
+        "zero_minutes": Column("boolean"),
         "in_pbp": Column("boolean", nullable=True),
         "hoopr_played": Column("boolean", nullable=True),
     },
