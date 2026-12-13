@@ -253,6 +253,80 @@ def test_stats_are_null_before_they_were_recorded(gold):
                       WHERE season = 1961 AND team_abbr = 'STL' AND season_type = 'playoffs'""") == [(None, None, None, None)]
 
 
+def test_every_playoff_game_belongs_to_its_series(gold):
+    """Cada partido de playoffs tiene su serie y cada serie tiene tantos partidos como su resultado (4-3 = 7)."""
+    games = q(gold, """SELECT season_type, COUNT(*), COUNT(series_id) FROM fact_game GROUP BY 1""")
+    assert all((n == known) if st == "playoffs" else known == 0 for st, n, known in games)
+    bad = q(gold, """SELECT COUNT(*) FROM fact_playoff_series s
+                     LEFT JOIN (SELECT series_id, COUNT(*) n FROM fact_game GROUP BY 1) g USING (series_id)
+                     WHERE COALESCE(g.n, 0) <> s.games""")[0][0]
+    assert bad == 0
+    wcf = q(gold, """SELECT COUNT(*) FROM fact_game g JOIN fact_playoff_series s USING (series_id)
+                     WHERE s.season = 2018 AND s.winner_abbr = 'GSW' AND s.loser_abbr = 'HOU'""")[0][0]
+    assert wcf == 7
+    # 1954: SYR y BOS se cruzaron en la liguilla y en la final del Este; cada partido va a su fase
+    syr_bos = q(gold, """SELECT s.stage, COUNT(*) FROM fact_game g JOIN fact_playoff_series s USING (series_id)
+                         WHERE g.season = 1954 AND 'SYR' IN (s.winner_abbr, s.loser_abbr)
+                           AND 'BOS' IN (s.winner_abbr, s.loser_abbr) GROUP BY 1 ORDER BY 1""")
+    assert [n for _, n in syr_bos] == [2, 2] and len({st for st, _ in syr_bos}) == 2
+
+
+def test_absences_with_reasons(gold):
+    """Ausencias por partido (1997+): Chris Paul, lesionado en los partidos 6 y 7 de la final del Oeste de 2018; nadie
+    figura a la vez como ausente y como participante."""
+    cp3 = q(gold, """SELECT g.game_date, a.category FROM fact_player_game_absence a JOIN fact_game g USING (game_id)
+                     WHERE a.player_id = 'paulch01' AND g.series_id LIKE '2018-%GSW-HOU' ORDER BY 1""")
+    assert [c for _, c in cp3] == ["injury_illness", "injury_illness"]
+    both = q(gold, """SELECT COUNT(*) FROM fact_player_game_absence a
+                      JOIN fact_player_game p USING (game_id, nba_person_id)""")[0][0]
+    assert both == 0
+    assert q(gold, "SELECT MIN(season) FROM fact_player_game_absence")[0][0] >= 1997
+    other = q(gold, "SELECT AVG(CASE WHEN category = 'other' THEN 1 ELSE 0 END) FROM fact_player_game_absence")[0][0]
+    assert other < 0.01
+    # cobertura mínima por temporada (ver docs/arquitectura_datos.md): ~4 por partido sin la lista de inactivos de
+    # Wyatt (1997-2005, 2024+), 8-11 con ella. Un hueco como el de 2021-22 sin comentarios bajaría de aquí.
+    thin = q(gold, """SELECT season FROM fact_player_game_absence WHERE season_type = 'regular' GROUP BY 1
+                      HAVING COUNT(*) / COUNT(DISTINCT game_id) < 3.5""")
+    assert thin == []
+
+
+def test_conferences_and_eras(gold):
+    rows = q(gold, """SELECT team_abbr, conference, division, conference_rank FROM dim_team_season
+                      WHERE season = 2018 AND team_abbr IN ('HOU', 'GSW') ORDER BY 1""")
+    assert rows == [("GSW", "West", "Pacific", 2), ("HOU", "West", "Southwest", 1)]
+    assert q(gold, "SELECT COUNT(*) FROM dim_team_season WHERE season >= 1971 AND conference IS NULL")[0][0] == 0
+    assert q(gold, "SELECT COUNT(conference) FROM dim_team_season WHERE season < 1971")[0][0] == 0
+    assert q(gold, "SELECT COUNT(conference_rank) FROM dim_team_season WHERE NOT season_complete")[0][0] == 0
+    eras = q(gold, "SELECT era, MIN(season), MAX(season) FROM dim_season GROUP BY 1 ORDER BY 1")
+    assert [(e, lo) for e, lo, _ in eras] == [(0, 1947), (1, 1974), (2, 1980), (3, 1997)]
+
+
+def test_final_standings_every_season(gold):
+    """Clasificación final de todas las temporadas completas (BBRef 1947-1996, nba_api 1997+), con el mismo balance
+    que fact_team_season y un único primero de liga o empatados con el mismo % de victorias."""
+    # 1955 BLB está en la dimensión pero sin temporada (la liga anuló su balance): solo se exige a quien la jugó
+    missing = q(gold, """SELECT COUNT(*) FROM dim_team_season d
+                         JOIN fact_team_season f ON f.season = d.season AND f.team_abbr = d.team_abbr
+                                                 AND f.season_type = 'regular'
+                         WHERE d.season_complete
+                           AND (d.division IS NULL OR d.division_rank IS NULL OR d.league_rank IS NULL)""")[0][0]
+    assert missing == 0
+    standings = gold.execute("SELECT * FROM read_parquet(?)", [str(paths.SILVER_DIR / "team_standings.parquet")]).df()
+    regular = gold.execute("SELECT season, team_abbr, w, l FROM fact_team_season WHERE season_type = 'regular'").df()
+    both = standings.merge(regular, on=["season", "team_abbr"], suffixes=("", "_ts"))
+    assert len(both) == len(standings)
+    assert ((both["w"] != both["w_ts"]) | (both["l"] != both["l_ts"])).sum() == 0
+    # 1985 Atlántico: BOS 1.º; Medio Oeste: UTA 4.º y SAS 5.º con el mismo 41-41 (desempate de BBRef); en la
+    # conferencia comparten el 6.º puesto (por delante LAL, DEN, HOU, DAL y POR)
+    rows = q(gold, """SELECT team_abbr, division, division_rank, conference_rank FROM dim_team_season
+                      WHERE season = 1985 AND team_abbr IN ('BOS', 'UTA', 'SAS') ORDER BY 1""")
+    assert rows == [("BOS", "Atlantic", 1, 1), ("SAS", "Midwest", 5, 6), ("UTA", "Midwest", 4, 6)]
+    # 1950: tres grupos (Central, Eastern, Western) y sin conferencias
+    assert q(gold, "SELECT COUNT(DISTINCT division) FROM dim_team_season WHERE season = 1950")[0][0] == 3
+    # 1996: los Bulls de 72-10 son 1.º de liga
+    assert q(gold, "SELECT league_rank FROM dim_team_season WHERE season = 1996 AND team_abbr = 'CHI'")[0][0] == 1
+
+
 def test_unrecorded_player_minutes_are_null(gold):
     """8ª revisión: Baylor 1960 (64 puntos), Mikan 1952 y Chamberlain 1969 no tienen minutos registrados."""
     rows = q(gold, """SELECT minutes FROM fact_player_game

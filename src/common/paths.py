@@ -18,6 +18,7 @@ EOIN = BRONZE_DIR / "kaggle_eoinamoore_historical"
 WYATT = BRONZE_DIR / "kaggle_wyatt_nbadb"
 SALARIES = BRONZE_DIR / "nba_salaries" / "salaries_and_caps"
 BBREF = BRONZE_DIR / "bbref"
+NBA_API_PLAYOFFS = BRONZE_DIR / "playoffs_nba_api"
 
 # Última temporada completa. La siguiente (en curso) se conserva con season_complete = false.
 LAST_COMPLETE_SEASON = 2026

@@ -1,7 +1,8 @@
 """Capa Gold: modelo dimensional + One Big Tables (OBT) en DuckDB (data/gold/nba_cortex.duckdb).
 
 - Dimensiones: dim_season, dim_franchise, dim_team_season, dim_player.
-- Hechos: fact_game, fact_team_game, fact_player_game, fact_player_season(+_shooting, +_pbp), fact_team_season,
+- Hechos: fact_game, fact_team_game, fact_player_game, fact_player_game_absence,
+  fact_player_season(+_shooting, +_pbp), fact_team_season,
   fact_playoff_series, fact_award_vote, fact_all_league, fact_all_star, fact_draft_pick, fact_salary, fact_payroll.
 - OBT listas para ML y la web: obt_player_season (una fila por jugador y temporada regular) y
   obt_team_season (una fila por equipo y temporada con su resultado en playoffs).
@@ -18,9 +19,9 @@ from src.common import paths
 from src.common.bronze import sql_path
 
 FACTS_FROM_SILVER = {
-    "fact_game": "games",
     "fact_team_game": "team_games",
     "fact_player_game": "player_games",
+    "fact_player_game_absence": "player_game_absences",
     "fact_player_season": "player_seasons",
     "fact_player_season_shooting": "player_season_shooting",
     "fact_player_season_pbp": "player_season_pbp",
@@ -34,20 +35,46 @@ FACTS_FROM_SILVER = {
     "fact_payroll": "team_payrolls",
 }
 
+# Épocas según lo que se registraba (docs/producto.md): los modelos usan en cada temporada todo lo disponible.
+ERAS = [  # (primera temporada, id, nombre)
+    (1947, 0, "E0 básico (puntos, tiros, rebotes, asistencias)"),
+    (1974, 1, "E1 + robos, tapones, rebotes ofensivos/defensivos, BPM"),
+    (1980, 2, "E2 + triples y pérdidas"),
+    (1997, 3, "E3 + jugada a jugada, +/-, zonas de tiro y ausencias"),
+]
+
+
+def _era_case(field: str) -> str:
+    """CASE SQL con la época de t.season: su número (field='id') o su descripción (field='name')."""
+    whens = []
+    for first, era_id, name in reversed(ERAS):
+        value = str(era_id) if field == "id" else "'" + name.replace("'", "''") + "'"
+        whens.append(f"WHEN t.season >= {first} THEN {value}")
+    return "CASE " + " ".join(whens) + " END"
+
+
 DIMENSIONS = {
     "dim_player": "SELECT * FROM silver('players')",
     # Clasificación derivada de los partidos jugados (no del indicador de origen). NULL en la temporada en curso.
+    # Clasificación final (silver.team_standings): BBRef 1947-1996 y nba_api 1997+. Sin conferencias antes de 1971
+    # (la "división" de entonces era el grupo de la liga). La temporada en curso hereda la conferencia y la división de
+    # la anterior (no cambian desde 2004-05), nunca los puestos.
     "dim_team_season": """
         WITH tg AS (
             SELECT season, franchise_id,
                    BOOL_OR(season_type = 'playoffs') AS po, BOOL_OR(season_type = 'play_in') AS pi
             FROM silver('team_games') GROUP BY ALL
-        )
+        ), st AS (SELECT * FROM silver('team_standings'))
         SELECT x.*,
                CASE WHEN x.season_complete THEN COALESCE(tg.po, FALSE) END AS made_playoffs,
-               CASE WHEN x.season_complete THEN COALESCE(tg.pi, FALSE) END AS played_play_in
+               CASE WHEN x.season_complete THEN COALESCE(tg.pi, FALSE) END AS played_play_in,
+               COALESCE(st.conference, CASE WHEN NOT x.season_complete THEN prev.conference END) AS conference,
+               COALESCE(st.division, CASE WHEN NOT x.season_complete THEN prev.division END) AS division,
+               st.conference_rank, st.division_rank, st.league_rank
         FROM silver('team_seasons_xref') x
         LEFT JOIN tg USING (season, franchise_id)
+        LEFT JOIN st ON st.season = x.season AND st.franchise_id = x.franchise_id
+        LEFT JOIN st prev ON prev.season = x.season - 1 AND prev.franchise_id = x.franchise_id
     """,
     "dim_franchise": """
         SELECT franchise_id,
@@ -70,7 +97,8 @@ DIMENSIONS = {
         SELECT t.season, ANY_VALUE(t.lg) AS league, BOOL_AND(t.season_complete) AS season_complete,
                n.n_teams, g.games_regular, g.games_playoffs, g.games_play_in,
                c.champion_abbr, c.runner_up_abbr, c.finals_result, c.verified_vs_reference AS champion_verified,
-               t.season >= 1980 AS has_three_point_line, t.season >= 1974 AS has_possession_stats
+               t.season >= 1980 AS has_three_point_line, t.season >= 1974 AS has_possession_stats,
+               """ + _era_case("id") + """ AS era, """ + _era_case("name") + """ AS era_name
         FROM silver('team_seasons_xref') t
         LEFT JOIN g USING (season)
         LEFT JOIN n USING (season)
@@ -80,6 +108,19 @@ DIMENSIONS = {
         ORDER BY t.season
     """,
 }
+
+# Cada partido de playoffs, con la eliminatoria a la que pertenece (misma temporada, misma pareja, dentro de las
+# fechas de la serie y misma fase: la liguilla de 1954 se separa por el dígito 9 del ID). NULL fuera de playoffs.
+FACT_GAME = """
+SELECT g.*, s.series_id
+FROM silver('games') g
+LEFT JOIN silver('playoff_series') s
+  ON g.season_type = 'playoffs' AND s.season = g.season
+ AND LEAST(g.home_team_abbr, g.away_team_abbr) = LEAST(s.winner_abbr, s.loser_abbr)
+ AND GREATEST(g.home_team_abbr, g.away_team_abbr) = GREATEST(s.winner_abbr, s.loser_abbr)
+ AND g.game_date BETWEEN s.start_date AND s.end_date
+ AND (s.stage = 'round_robin') = (SUBSTR(g.game_id, 8, 1) = '9')
+"""
 
 OBT_TEAM_SEASON = """
 WITH rs AS (SELECT * FROM fact_team_season WHERE season_type = 'regular'),
@@ -238,6 +279,7 @@ def build_gold() -> dict:
 
     for name, sql in DIMENSIONS.items():
         create(name, sql.format(last=paths.LAST_COMPLETE_SEASON))
+    create("fact_game", FACT_GAME)
     for name, table in FACTS_FROM_SILVER.items():
         create(name, f"SELECT * FROM silver('{table}')")
     create("obt_team_season", OBT_TEAM_SEASON)

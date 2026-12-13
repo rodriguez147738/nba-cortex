@@ -22,7 +22,9 @@ from src.silver.games import (
     resolve_game_minutes,
     validate_starters,
 )
+from src.silver.absences import classify
 from src.silver.player_seasons import _per100_rename
+from src.silver.schemas import _is_competition_ranking
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
 from src.silver.team_seasons import FILL_FROM_PLAYERS, _possessions, fill_from_player_totals
@@ -199,6 +201,55 @@ def test_reconcile_team_with_players_decides_which_value_is_wrong():
     assert pd.isna(out.loc[4, "stl"]) and pd.isna(out.loc[4, "blk"])
     assert pd.isna(out.loc[5, "stl"]) and out.loc[5, "blk"] == 4
     assert (out.loc[6, "stl"], out.loc[6, "blk"]) == (0, 0)
+
+
+def _standings_table(table_id: str, groups: dict[str, list[tuple[str, str, int, int]]]) -> str:
+    body = ""
+    for division, teams in groups.items():
+        body += f'<tr class="thead"><th colspan="8">{division} Division</th></tr>'
+        for abbr, name, w, l in teams:
+            body += (f'<tr class="full_table"><th data-stat="team_name"><a href="/teams/{abbr}/1985.html">{name}</a>*'
+                     f'</th><td data-stat="wins">{w}</td><td data-stat="losses">{l}</td>'
+                     f'<td data-stat="win_loss_pct">.5</td><td data-stat="gb">—</td></tr>')
+    return f'<table id="{table_id}"><tbody>{body}</tbody></table>'
+
+
+def test_parse_standings_both_eras():
+    """Hasta 1970 una tabla sin conferencia y con las divisiones de entonces; desde 1971 una por conferencia.
+    El orden de la tabla (con los desempates de BBRef) es el puesto en la división."""
+    old = scrape_bbref.parse_standings(_standings_table("divs_standings_", {
+        "Eastern": [("BOS", "Boston Celtics", 62, 18), ("NYK", "New York Knicks", 31, 49)],
+        "Western": [("LAL", "Los Angeles Lakers", 49, 31)]}))
+    assert old[["conference", "division", "division_order", "team_abbr_link"]].values.tolist() == [
+        [None, "Eastern", 1, "BOS"], [None, "Eastern", 2, "NYK"], [None, "Western", 1, "LAL"]]
+    assert old["playoff_marker"].tolist() == ["*", "*", "*"]
+    new = scrape_bbref.parse_standings(
+        _standings_table("divs_standings_E", {"Atlantic": [("BOS", "Boston Celtics", 63, 19)]})
+        + _standings_table("divs_standings_W", {"Midwest": [("UTA", "Utah Jazz", 41, 41), ("SAS", "San Antonio Spurs", 41, 41)]}))
+    assert new[["conference", "division", "division_order", "team_abbr_link", "wins"]].values.tolist() == [
+        ["East", "Atlantic", 1, "BOS", "63"], ["West", "Midwest", 1, "UTA", "41"], ["West", "Midwest", 2, "SAS", "41"]]
+
+
+def test_absence_comments_are_classified():
+    comments = pd.Series(["DNP - Coach's Decision", "DND - Sprained Left Ankle", "NWT - Personal", "DND - Rest",
+                          "Inactive - Injury/Illness", "NWT_LEAGUE_SUSPENSION", "DNT - Flu", "DNP_TRADE",
+                          "DND - College Night", "no memo for staff", None, "DNP - Disciplinary Reasons",
+                          "DND - Rest - Sore Lower Back", "DND - Rest (back-to-back)", "DND", "DNP - Herniated Disc"])
+    out = classify(comments)
+    assert out["status"].tolist() == ["dnp", "dnd", "nwt", "dnd", "inactive", "nwt", "dnt", "dnp", "dnd", "other", "other",
+                                      "dnp", "dnd", "dnd", "dnd", "dnp"]
+    assert out["category"].tolist() == ["coach_decision", "injury_illness", "personal", "rest", "injury_illness",
+                                        "suspension", "injury_illness", "not_with_team", "other", "other", "unknown",
+                                        "suspension", "injury_illness", "rest", "unknown", "injury_illness"]
+    assert out.loc[1, "reason"] == "Sprained Left Ankle"
+    assert pd.isna(out.loc[10, "reason"])
+
+
+def test_conference_ranking_allows_ties_only_as_ranking():
+    assert _is_competition_ranking([1, 2, 3, 4])
+    assert _is_competition_ranking([1, 2, 2, 4, 5])        # 1997-2001: empates sin deshacer
+    assert not _is_competition_ranking([1, 2, 2, 3])       # tras un empate no puede seguir el 3
+    assert not _is_competition_ranking([2, 3, 4])
 
 
 def test_unrecorded_stats_by_era_become_null():

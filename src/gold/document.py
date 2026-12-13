@@ -6,13 +6,21 @@ import duckdb
 from src.common import paths
 
 TABLES = {
-    "dim_season": ("1 fila por temporada", "season", "Liga, nº de equipos, partidos por tipo, campeón y flags de era (triple, posesiones)."),
+    "dim_season": ("1 fila por temporada", "season", "Liga, nº de equipos, partidos por tipo, campeón, flags de era (triple, posesiones) y época de datos (`era` 0-3: E0 1947-73, E1 1974-79, E2 1980-96, E3 1997+)."),
     "dim_franchise": ("1 fila por franquicia NBA", "franchise_id", "Nombre y abreviatura actuales, primera y última temporada."),
-    "dim_team_season": ("1 fila por equipo y temporada", "season, team_abbr", "Cruce abreviatura BBRef ↔ franchise_id; ¿jugó playoffs?"),
+    "dim_team_season": ("1 fila por equipo y temporada", "season, team_abbr",
+                        "Cruce abreviatura BBRef ↔ franchise_id; ¿jugó playoffs? Clasificación final 1947-2026: división y puesto en "
+                        "ella, puesto en la liga (`league_rank`, por % de victorias) y, desde 1971, conferencia y puesto en la conferencia "
+                        "(hasta 1970 la `division` es el grupo de la liga: Eastern, Western, Central). La temporada en curso hereda "
+                        "conferencia y división, no los puestos. En la época del play-in los puestos 7-10 no son la cabeza de serie final. "
+                        "Son puestos finales: no usarlos como variable para predecir esa misma temporada."),
     "dim_player": ("1 fila por jugador NBA/BAA", "player_id", "Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`)."),
-    "fact_game": ("1 fila por partido", "game_id", "Regular, playoffs y play-in 1947–2027. Marcador, local/visitante y asistencia."),
+    "fact_game": ("1 fila por partido", "game_id", "Regular, playoffs y play-in 1947–2027. Marcador, local/visitante, asistencia y `series_id` (la eliminatoria de cada partido de playoffs)."),
     "fact_team_game": ("1 fila por equipo y partido", "game_id, franchise_id", "Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL."),
     "fact_player_game": ("1 fila por jugador y partido jugado", "game_id, nba_person_id", "Box score individual (Eoin). `player_id` es nulo si no hay cruce."),
+    "fact_player_game_absence": ("1 fila por jugador ausente y partido (1997+)", "game_id, nba_person_id",
+                                 "Jugadores del equipo que no jugaron: `status` (dnp, dnd, dnt, nwt, inactive, other), `category` (injury_illness, coach_decision, rest, personal, "
+                                 "suspension, not_with_team, other; unknown en los inactivos de Wyatt sin motivo) y `reason` de origen."),
     "fact_player_season": ("1 fila por jugador, temporada, tipo y equipo", "season, season_type, player_id, team_abbr",
                            "Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa."),
     "fact_player_season_shooting": ("1 fila por jugador, temporada y equipo (regular, 1997+)", "season, player_id, team_abbr", "Distribución de tiro por distancia y % asistido."),

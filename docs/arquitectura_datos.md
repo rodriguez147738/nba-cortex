@@ -23,6 +23,8 @@ de verdad**, la más completa y fiable. Las demás se usan solo para rellenar hu
 | `team_seasons` regular | Sumitro Team Summaries + Team Totals + Opponent Totals | — | `Team/Opponent Stats Per Game/Per 100` (derivables) |
 | `team_seasons` playoffs | Agregado de `team_games` (1947–2026) | — | nba_api `playoffs_teams_*` (solo desde 1997) |
 | `playoff_series`, `champions` | Derivado de `games` de playoffs | — | `playoffs_series_1947_2026` y `nba_champions_1947_2026`, a los que les faltaban 5 campeones |
+| `player_game_absences` (jugador ausente en un partido, 1997+) | Eoin `PlayerStatistics.csv`: filas con `comment` (DNP, DND, NWT…) | Wyatt `inactive_players` (sin motivo) para los pares que Eoin no trae con comentario; filas de Eoin sin comentario ni participación como `dnp`/`unknown` | — |
+| `team_standings` (clasificación final, 1947–2026) | 1997+: nba_api `regular_season_standings_seeds_1997_2026` (puestos oficiales) | 1947–1996: Basketball-Reference (`scrape_bbref.py --only standings`). La temporada en curso hereda conferencia y división de la anterior (no los puestos) | BBRef 1997+ (descargado solo para contrastar) |
 | `award_votes`, `all_league_teams` | Sumitro (hasta 2025) | Basketball-Reference para 2026 | — |
 | `player_salaries` | Kaggle loganlauton (1991–2022) | Basketball-Reference (2023–2026) | — |
 | `players`, `player_xref` | Sumitro Career Info (ID de BBRef) | Eoin `Players.csv` (ID NBA, país y draft) | Wyatt `player`/`common_player_info`, que son un subconjunto |
@@ -103,6 +105,34 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   `all_star`) son nulos hasta que acabe. Para entrenar: `season_complete AND qualified_500_min`.
 - **Playoffs de 1954**: la liguilla (dígito de ronda 9 en el ID) se agrupa aparte de las eliminatorias, porque las mismas
   parejas se cruzaron en las dos fases.
+- **Ausencias** (`silver.player_game_absences`): el comentario de Eoin se separa en estado (`dnp` no jugó, `dnd` no se
+  vistió, `nwt` no estaba con el equipo, `dnt` no viajó, `inactive`), categoría (`injury_illness`, `coach_decision`,
+  `rest`, `personal`, `suspension`, `not_with_team`, `other`) y motivo libre. Las reglas están en `classify()`
+  (`src/silver/absences.py`) y dejan menos del 1 % en `other`. La lesión va antes que el descanso ("Rest - Sore Lower
+  Back" es lesión; "Rest (back-to-back)" es descanso). Sin motivo, la categoría es `unknown`. Un jugador que tiene
+  línea estadística en el partido nunca figura como ausente. Uso: saber quién faltó en cada serie (Chris Paul, final
+  del Oeste de 2018) para la simulación y el *what-if*.
+  - **Cobertura desigual**: unas 4 ausencias por partido en 1997-2005 y 2024-2026 (solo los comentarios de Eoin) y
+    8-11 en 2006-2023 (con la lista oficial de inactivos de Wyatt). En 2021-22 Eoin no trae comentarios: casi todo
+    son inactivos sin motivo y faltan los DNP por decisión técnica. En 2001 hay 593 partidos sin ninguna ausencia.
+    Para un "con y sin" de un jugador, comparar dentro de la misma temporada.
+- **Clasificación final** (`silver.team_standings`, 1947-2026):
+  - Hasta 1970 no había conferencias: la liga se dividía en "divisiones" (Eastern, Western y, en 1949-50, Central) que
+    hacían su papel. `conference` y `conference_rank` son nulos y `division` lleva ese grupo.
+  - `division_rank` = orden de la tabla de BBRef (1947-1996), que ya aplica los desempates, o `DivisionRank` de nba_api.
+  - `conference_rank`: 1971-1996, puesto por % de victorias con los empates compartidos (BBRef no da la cabeza de
+    serie oficial); 1997+, el oficial (`PlayoffRank`), aunque en 1997-2001 la fuente tampoco deshace empates. Por eso
+    el contrato exige un ranking de competición (1, 2, 2, 4…) y no puestos consecutivos. En la época del play-in, los
+    puestos 7-10 son los de la temporada regular, no la cabeza de serie final.
+  - `league_rank`: puesto en toda la liga por % de victorias, empates compartidos. Es el comparable entre épocas.
+  - El balance de las dos fuentes coincide con el de `fact_team_season` en todas las temporadas (test de datos).
+    Se excluye a los Baltimore Bullets de 1955 (desaparecieron a mitad de temporada).
+  - Son puestos **finales**: no sirven como variable para predecir algo de esa misma temporada.
+- **Serie de cada partido de playoffs** (`fact_game.series_id`): se asigna por temporada, pareja de equipos, fechas de
+  la serie y fase (liguilla de 1954 aparte). Cada serie tiene tantos partidos como su resultado.
+- **Épocas** (`dim_season.era`): 0 = 1947-73 (sin robos, tapones ni rebotes divididos), 1 = 1974-79 (sin triple),
+  2 = 1980-96 (con triple, sin +/-), 3 = 1997+ (box score completo, +/- y ausencias). Los modelos
+  entrenan variables por época.
 - **Jugadores traspasados**: Sumitro usa `TOT` o `2TM`/`3TM`… Se unifica en `TOT` con `is_season_total = true`.
 - **Porcentajes** a escala 0–1: las métricas avanzadas de BBRef (USG%, TRB%…) vienen en 0–100.
 - **Solo NBA/BAA**: se excluyen 1.638 filas de jugadores de la ABA y los premios de la ABA.

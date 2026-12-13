@@ -8,10 +8,12 @@ Descarga lo que ninguna otra fuente Bronze cubre completo:
   3. playoffs_per_poss/  Estadísticas por 100 posesiones + ORtg/DRtg individuales de Playoffs (1974-2026).
   4. awards/             Votaciones de premios y quintetos de 2026 (Sumitro llega solo hasta 2025).
   5. salaries/           Salarios por jugador y equipo 2023-2026 (el dataset de salarios acaba en 2022).
+  6. standings/          Clasificación final de temporada regular 1947-2026: conferencia, división, orden y balance
+                         (nba_api solo la tiene desde 1997).
 
 Respeta el límite de BBRef (20 peticiones/min): 1 petición cada 4 s y caché de HTML en _html_cache/
 (gzip), así que relanzar el script no vuelve a descargar nada.
-Uso:  python -m src.ingestion.scrape_bbref [--only playoffs|awards|salaries] [--from 1947] [--to 2026] [--force]
+Uso:  python -m src.ingestion.scrape_bbref [--only playoffs|awards|salaries|standings] [--from 1947] [--to 2026] [--force]
 --force regenera los CSV existentes SOLO desde la caché (sin red) y nunca sustituye un CSV por uno con menos
 filas, columnas o equipos: Bronze es la verdad histórica y una página incompleta no debe pisarla.
 """
@@ -115,6 +117,7 @@ MISSING_TOKENS = frozenset({"", "-", "--", "—", "–", "nan", "NaN", "None", "
 TEXT_COLUMNS = frozenset({
     "player", "player_id", "pos", "team_id", "team_abbr_link", "team", "award", "type",
     "all_nba_team", "all_defense_team", "all_rookie_team", "rank", "ranker", "DUMMY",
+    "conference", "division", "team_name", "playoff_marker",
 })
 SALARY_PARSERS = {"salary": money}
 
@@ -364,9 +367,66 @@ def scrape_salaries(seasons: list[int], force: bool = False) -> None:
                 print(f"  OK salaries {season}: {len(df)} filas de {len(frames)} equipos")
 
 
+STANDINGS_TABLES = {"divs_standings_": None, "divs_standings_E": "East", "divs_standings_W": "West"}
+
+
+def parse_standings(html: str) -> pd.DataFrame:
+    """Clasificación final de temporada regular de una página /leagues/<liga>_<año>_standings.html.
+
+    Hasta 1970 hay una sola tabla (`divs_standings_`) cuyos grupos son las divisiones de entonces (Eastern, Western y,
+    en 1950, Central); desde 1971, una tabla por conferencia (`_E`, `_W`) con sus divisiones como filas de cabecera.
+    `division_order` es la posición en la tabla de BBRef, que ya aplica los desempates (UTA antes que SAS en 1985)."""
+    soup = BeautifulSoup(html, "lxml")
+    rows = []
+    for table_id, conference in STANDINGS_TABLES.items():
+        table = soup.find("table", id=table_id)
+        if table is None or table.find("tbody") is None:
+            continue
+        division, order = None, 0
+        for tr in table.find("tbody").find_all("tr"):
+            if "thead" in (tr.get("class") or []):
+                division, order = tr.get_text(strip=True).removesuffix(" Division"), 0
+                continue
+            cells = {c.get("data-stat"): c for c in tr.find_all(["th", "td"]) if c.get("data-stat")}
+            name_cell = cells.get("team_name")
+            link = name_cell.find("a") if name_cell else None
+            if link is None or "/teams/" not in link.get("href", ""):
+                continue
+            order += 1
+            name = name_cell.get_text(strip=True)
+            rows.append({
+                "conference": conference, "division": division, "division_order": order,
+                "team_name": link.get_text(strip=True), "team_abbr_link": link["href"].split("/")[2],
+                "playoff_marker": "*" if "*" in name else "",
+                **{k: cells[k].get_text(strip=True) for k in ("wins", "losses", "win_loss_pct", "gb") if k in cells},
+            })
+    return pd.DataFrame(rows)
+
+
+def scrape_standings(first: int, last: int, force: bool = False) -> None:
+    """Clasificaciones finales 1947-2026 (nba_api solo las tiene desde 1997)."""
+    out = OUT_DIR / "standings"
+    out.mkdir(parents=True, exist_ok=True)
+    for season in range(first, last + 1):
+        target = out / f"{season}.csv"
+        if target.exists() and not force:
+            continue
+        html = fetch(f"/leagues/{league_prefix(season)}_{season}_standings.html", cache_only=force)
+        if html is None:
+            print(f"  -- standings {season}: sin página")
+            continue
+        df = parse_standings(html)
+        if df.empty:
+            print(f"  !! standings {season}: no se encontró la tabla de clasificación")
+            continue
+        df.insert(0, "season", season)
+        if safe_write(df, target, group_col="division", key_cols=("team_abbr_link",), unique_keys=("team_abbr_link",)):
+            print(f"  OK standings {season}: {len(df)} equipos")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
-    parser.add_argument("--only", choices=["playoffs", "awards", "salaries"])
+    parser.add_argument("--only", choices=["playoffs", "awards", "salaries", "standings"])
     parser.add_argument("--from", dest="first", type=int, default=1947)
     parser.add_argument("--to", dest="last", type=int, default=2026)
     parser.add_argument("--force", action="store_true",
@@ -378,6 +438,8 @@ def main() -> None:
         scrape_salaries([2023, 2024, 2025, 2026], force=args.force)
     if args.only in (None, "playoffs"):
         scrape_playoffs(args.first, args.last, force=args.force)
+    if args.only in (None, "standings"):
+        scrape_standings(args.first, args.last, force=args.force)
 
 
 if __name__ == "__main__":
