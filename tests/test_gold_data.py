@@ -12,8 +12,8 @@ pytestmark = pytest.mark.data
 SEASONS = range(paths.FIRST_SEASON, paths.LAST_COMPLETE_SEASON + 1)
 
 
-def q(con, sql):
-    return con.execute(sql).fetchall()
+def q(con, sql, params=None):
+    return con.execute(sql, params).fetchall()
 
 
 @pytest.mark.parametrize(
@@ -642,13 +642,22 @@ def test_player_xref_coverage(gold):
 def test_every_completed_season_game_has_a_bbref_player(gold):
     """T-05: todos los partidos de temporadas cerradas tienen player_id. Solo quedan sin cruce novatos de la temporada
     en curso que aún no tienen ficha en Basketball-Reference."""
+    # sin cruce solo quien no ha jugado ninguna temporada cerrada (novatos sin ficha en BBRef)
     assert q(gold, f"""SELECT COUNT(*) FROM fact_player_game
-                       WHERE player_id IS NULL AND season <= {paths.LAST_COMPLETE_SEASON}""")[0][0] == 0
-    assert q(gold, "SELECT COUNT(DISTINCT nba_person_id) FROM fact_player_game WHERE player_id IS NULL")[0][0] <= 10
-    # apodos, orden del nombre e IDs NBA duplicados en origen (alias: el segundo ID no cambia dim_player)
-    cases = dict(q(gold, """SELECT nba_person_id, ANY_VALUE(player_id) FROM fact_player_game
-                            WHERE nba_person_id IN (77248, 76521, 201146, 2403, 709, 77741) GROUP BY 1"""))
-    assert cases == {77248: "kerrre01", 76521: "davisdw01", 201146: "jianlyi01", 2403: "hilarne01",
-                     709: "obanned01", 77741: "obanned01"}
+                       WHERE nba_person_id IN (SELECT nba_person_id FROM fact_player_game WHERE player_id IS NULL)
+                         AND season <= {paths.LAST_COMPLETE_SEASON}""")[0][0] == 0
+    # los 34 cruces de T-05, fijados como regresión: letras que NFKD no descompone, apodos y orden del nombre
+    # (equipo + temporada) e IDs NBA duplicados en origen (alias: el segundo ID no cambia dim_player)
+    cases = {76901: "gudmupe01", 201600: "asikom01", 202353: "pleisti01",
+             1917: "zhizhwa01", 2369: "richano01", 2403: "hilarne01", 2775: "seungha01", 2825: "kutluib01",
+             76298: "budkowa01", 76479: "crossch01", 76521: "davisdw01", 76671: "englewa01", 77035: "hoefech01",
+             77248: "kerrre01", 77272: "kingma01", 77325: "kupeccj01", 77510: "mcclate01", 77743: "obriera01",
+             78291: "tanensi01", 78448: "walthis01", 79635: "watsobo01", 201146: "jianlyi01", 201180: "yuesu01",
+             201937: "rubiori01", 202357: "bjeline01", 202711: "bogdabo02", 600014: "gilmoar01",
+             1626245: "feliccr01", 1642905: "yangha01",
+             1272: "rambiku01", 77741: "obanned01", 78412: "vaughlo01", 78493: "werdaro01", 78655: "cokerjo01"}
+    got = dict(q(gold, """SELECT nba_person_id, ANY_VALUE(player_id) FROM fact_player_game
+                          WHERE nba_person_id IN (SELECT unnest(?)) GROUP BY 1""", [list(cases)]))
+    assert len(cases) == 34 and got == cases
     assert q(gold, "SELECT nba_person_id FROM dim_player WHERE player_id = 'obanned01'") == [(709,)]
     assert q(gold, "SELECT COUNT(*) = COUNT(DISTINCT player_id) FROM dim_player")[0][0]

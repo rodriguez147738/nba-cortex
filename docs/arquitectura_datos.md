@@ -184,14 +184,20 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   nombre + temporada de debut (±1); equipo + temporada. Las tres primeras solo aceptan emparejamientos 1 a 1. La cuarta
   (T-05) cruza los IDs NBA con partidos que siguen sin cruce: el jugador de BBRef tiene que haber estado en **todos**
   los equipos y temporadas del ID NBA, ser el único candidato y tener un nombre parecido (mismo apellido, un nombre
-  contenido en el otro, como "Johnny Kerr" en "Red Kerr", o un parecido de al menos 0,85). Así entran los apodos y los
-  nombres en otro orden (Nenê Hilario, Yi Jianlian). Si dos IDs NBA dan con el mismo jugador de BBRef (ID duplicado en
-  origen, como Ed O'Bannon 709/77741), el principal es el que ya tenía cruce en las pasadas anteriores o, si no
-  había ninguno, el de más partidos; el resto se guarda como `alias`: sirve para traducir partidos, pero no entra
-  en `dim_player`. Un alias exige el nombre idéntico y que los dos IDs no jueguen nunca el mismo día (así un novato
-  sin ficha no se confunde con un compañero de su apellido); Silver comprueba además que ningún `player_id` sale dos
-  veces en un partido. Antes de comparar nombres se pasan a ASCII letras que no
-  se descomponen (ß, ı, ð, đ, ø…: Pleiß, Aşık, Guðmundsson). Solo quedan sin cruce 5 novatos de 2027 que BBRef aún no
+  contenido en el otro, como "Nenê" en "Nenê Hilario", o un parecido del nombre completo de al menos 0,85; dos
+  apellidos parecidos no bastan: "Deandre Ayton" y "Elfrid Payton" fueron compañeros). Así entran los apodos y los
+  nombres en otro orden (Nenê Hilario, Yi Jianlian). Los equipos, temporadas y días de cada ID NBA son los de
+  `silver.player_games`: misma definición de "jugó" y, sin equipo en origen, el de su lado de la pista (por eso
+  `player_xref` se construye después de partidos y evidencia de participación). Si dos IDs NBA dan con el mismo
+  jugador de BBRef (ID duplicado en origen, como Ed O'Bannon 709/77741), el principal es el que ya tenía cruce en
+  las pasadas anteriores o, si no había ninguno, el de más partidos; el resto se guarda como `alias`: sirve para
+  traducir partidos, pero no entra en `dim_player`. Para no juntar a dos personas, un alias (o varios IDs nuevos
+  para la misma ficha) exige el nombre idéntico, fechas de nacimiento que no difieran más de un año (padre e hijo)
+  y que los dos IDs no jueguen nunca el mismo día (un novato sin ficha y un compañero de su apellido); Silver
+  comprueba además que ningún `player_id` sale dos veces en un partido. Al único ID de un jugador no se le pide la
+  fecha: Eoin la tiene mal en varios históricos (Engelstad, Norm Richardson, Hoefer, "Rabbit" Walthour). Antes de
+  comparar nombres se pasan a ASCII letras que no se descomponen (ß, ẞ, ı, ð, đ, ø…: Pleiß, Aşık, Guðmundsson) y
+  "J.R." al principio se queda como nombre de pila. Solo quedan sin cruce 5 novatos de 2027 que BBRef aún no
   tiene en sus tablas. Ver `silver.player_xref.match_method`.
 
 ## 4. Gold

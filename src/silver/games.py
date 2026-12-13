@@ -12,7 +12,9 @@ Reglas de limpieza (ver docs/arquitectura_datos.md):
 - Valores imposibles (más aciertos que intentos, rebotes que no suman) pasan a NULL: son datos no registrados.
 - Jugador-partido: se quitan las filas que contradicen los partidos por temporada de Basketball-Reference
   (`drop_contradicted_by_bbref`).
-Requiere las vistas `xref_teams` (silver.team_seasons_xref) y, para jugador-partido, `silver_player_seasons`.
+Requiere las vistas `xref_teams` (silver.team_seasons_xref) y, para jugador-partido, `silver_player_game_evidence`,
+`xref_players` y `silver_player_seasons`. `played_rows_ctes` (qué filas son partidos jugados) la usa también el cruce
+de jugadores (players.py).
 """
 from __future__ import annotations
 
@@ -343,10 +345,12 @@ EVIDENCE_PLAYED_SQL = (
 )
 
 
-def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    df = con.execute(
-        f"""
-        WITH p AS (
+def played_rows_ctes() -> str:
+    """CTE `p` (filas de Eoin) y `j` (las que jugó, con su equipo y el partido consolidado). La comparten
+    `build_player_games` y el cruce de jugadores por equipo y temporada (players.py), que se construye antes.
+    Requiere las vistas `silver_games` y `silver_player_game_evidence`."""
+    return f"""
+        p AS (
             SELECT {bronze.gid('gameId')} AS game_id, CAST(personId AS BIGINT) AS nba_person_id,
                    TRIM(COALESCE(firstName,'') || ' ' || COALESCE(lastName,'')) AS player_name,
                    CAST(playerteamId AS BIGINT) AS src_franchise_id, home = 1 AS src_is_home,
@@ -368,7 +372,13 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
             -- segundos sin registrar nada (Lakers–Grizzlies 0042200151, revisión de Codex de la PR #3)
             LEFT JOIN silver_player_game_evidence e USING (game_id, nba_person_id)
             WHERE ({PLAYED_SQL}) OR {EVIDENCE_PLAYED_SQL}
-        )
+        )"""
+
+
+def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    df = con.execute(
+        f"""
+        WITH {played_rows_ctes()}
         SELECT j.game_id, j.season, j.season_type, j.game_date, j.nba_person_id, x.player_id, j.player_name,
                j.franchise_id, t.team_abbr,
                CASE j.franchise_id WHEN j.home_franchise_id THEN j.away_franchise_id

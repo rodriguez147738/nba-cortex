@@ -16,6 +16,10 @@ from src.common.text import normalize_name, season_from_game_id, season_type_fro
         ("Ömer Aşık", "omer asik"),
         ("Pétur Guðmundsson", "petur gudmundsson"),
         ("Nikola Đurišić", "nikola durisic"),
+        ("TIBOR PLEIẞ", "tibor pleiss"),
+        ("J.R. Smith", "jr smith"),              # al principio es el nombre de pila, no un sufijo
+        ("Tim Hardaway Jr.", "tim hardaway"),
+        ("Smith, Jr.", "smith"),
         (None, ""),
     ],
 )

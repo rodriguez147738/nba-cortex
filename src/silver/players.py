@@ -14,9 +14,12 @@ import pandas as pd
 
 from src.common import bronze
 from src.common.text import normalize_name
+from src.silver.games import played_rows_ctes
 
-# Parecido mínimo de dos nombres (o apellidos) escritos distinto: "Tannenbaum"/"Tanenbaum", "Wang Zhi-zhi"/"Wang Zhizhi"
+# Parecido mínimo de dos nombres completos escritos distinto: "Sid Tannenbaum"/"Sid Tanenbaum", "Wang Zhi-zhi"/"Wang Zhizhi"
 NAME_RATIO = 0.85
+# Dos fuentes pueden discrepar en la fecha de nacimiento (día, mes o un año), pero no en más
+BIRTH_TOLERANCE_DAYS = 400
 
 
 def _unique_pairs(df: pd.DataFrame) -> pd.DataFrame:
@@ -53,14 +56,22 @@ def match_players(bb: pd.DataFrame, nba: pd.DataFrame) -> pd.DataFrame:
 
 def similar_names(a: str, b: str) -> bool:
     """Dos nombres normalizados que pueden ser la misma persona: mismo apellido ("Johnny Kerr"/"Red Kerr"), los mismos
-    nombres en otro orden ("Jianlian Yi"/"Yi Jianlian"), uno contenido en otro ("Nene"/"Nene Hilario") o casi iguales."""
+    nombres en otro orden ("Jianlian Yi"/"Yi Jianlian"), uno contenido en otro ("Nene"/"Nene Hilario") o el nombre
+    completo casi igual ("Sid Tannenbaum"/"Sid Tanenbaum"). Dos apellidos parecidos no bastan: "Deandre Ayton" y
+    "Elfrid Payton" fueron compañeros."""
     ta, tb = a.split(), b.split()
     if not ta or not tb:
         return False
     if ta[-1] == tb[-1] or set(ta) <= set(tb) or set(tb) <= set(ta):
         return True
-    return (SequenceMatcher(None, a, b).ratio() >= NAME_RATIO
-            or SequenceMatcher(None, ta[-1], tb[-1]).ratio() >= NAME_RATIO)
+    return SequenceMatcher(None, a, b).ratio() >= NAME_RATIO
+
+
+def _one_row_per_id(df: pd.DataFrame, id_col: str, cols: list[str]) -> pd.DataFrame:
+    """Una fila por ID, la misma sea cual sea el orden de entrada (nombre y nacimiento menores primero)."""
+    out = df.reindex(columns=[id_col, *cols])
+    out["birth_date"] = pd.to_datetime(out["birth_date"])
+    return out.sort_values([id_col, *cols], na_position="last").drop_duplicates(id_col)
 
 
 def _same_day_conflicts(cand: pd.DataFrame, matched: pd.DataFrame, nba_days: pd.DataFrame) -> pd.Index:
@@ -73,15 +84,18 @@ def _same_day_conflicts(cand: pd.DataFrame, matched: pd.DataFrame, nba_days: pd.
 
 
 def match_by_team_seasons(nba: pd.DataFrame, bb: pd.DataFrame, nba_ts: pd.DataFrame, bb_ts: pd.DataFrame,
-                          matched: pd.DataFrame, nba_days: pd.DataFrame | None = None) -> pd.DataFrame:
+                          matched: pd.DataFrame, nba_days: pd.DataFrame) -> pd.DataFrame:
     """Cuarta pasada (T-05): un ID NBA sin cruzar casa con el jugador BBRef que estuvo en TODOS sus equipos y
     temporadas y tiene un nombre parecido, si es el único. Resuelve apodos ("Double D"/"Dwight Davis"), el orden de los
-    nombres asiáticos y los IDs NBA duplicados en origen. Si el jugador BBRef ya tenía ID NBA, el nuevo es un `alias`,
-    y solo se acepta con el nombre idéntico y sin coincidir el mismo día con el otro ID.
+    nombres asiáticos y los IDs NBA duplicados en origen. Si el jugador BBRef ya tenía ID NBA, el nuevo es un `alias`.
 
-    nba: nba_person_id, norm · bb: player_id, norm · nba_ts: nba_person_id, season, team_abbr, games ·
-    bb_ts: player_id, season, team_abbr · matched: player_id, nba_person_id (pasadas anteriores) ·
-    nba_days: nba_person_id, game_date (días jugados; opcional)
+    Para no juntar a dos personas en un player_id: un alias, o varios IDs nuevos que van al mismo jugador BBRef, exigen
+    el nombre idéntico y fechas de nacimiento que no difieran más de un año (padre e hijo con el mismo nombre); y dos
+    IDs del mismo jugador no pueden jugar el mismo día.
+
+    nba: nba_person_id, norm[, birth_date] · bb: player_id, norm[, birth_date] ·
+    nba_ts: nba_person_id, season, team_abbr, games · bb_ts: player_id, season, team_abbr ·
+    matched: player_id, nba_person_id (pasadas anteriores) · nba_days: nba_person_id, game_date (días jugados)
     """
     empty = pd.DataFrame(columns=["player_id", "nba_person_id", "match_method"])
     pending = nba_ts[~nba_ts["nba_person_id"].isin(matched["nba_person_id"])]
@@ -93,14 +107,24 @@ def match_by_team_seasons(nba: pd.DataFrame, bb: pd.DataFrame, nba_ts: pd.DataFr
               .groupby(["nba_person_id", "player_id"]).size().rename("shared").reset_index())
     cand = shared.join(needed, on="nba_person_id")
     cand = cand[cand["shared"] == cand["needed"]]
-    cand = cand.merge(nba[["nba_person_id", "norm"]].drop_duplicates("nba_person_id"), on="nba_person_id")
-    cand = cand.merge(bb[["player_id", "norm"]].drop_duplicates("player_id"), on="player_id", suffixes=("", "_bb"))
+    cols = ["norm", "birth_date"]
+    cand = cand.merge(_one_row_per_id(nba, "nba_person_id", cols), on="nba_person_id")
+    cand = cand.merge(_one_row_per_id(bb, "player_id", cols), on="player_id", suffixes=("", "_bb"))
     if cand.empty:  # p. ej. una temporada que Eoin ya trae y BBRef todavía no
         return empty
     similar = [similar_names(a, b) for a, b in zip(cand["norm"], cand["norm_bb"], strict=True)]
     cand = cand[pd.Series(similar, index=cand.index, dtype=bool)]
     cand = cand[~cand["nba_person_id"].duplicated(keep=False)]  # un único candidato por ID NBA
-    if nba_days is not None and not cand.empty:
+    born_apart = (cand["birth_date"] - cand["birth_date_bb"]).abs() > pd.Timedelta(days=BIRTH_TOLERANCE_DAYS)
+    exact = cand["norm"] == cand["norm_bb"]
+    already = cand["player_id"].isin(matched["player_id"])
+    several_new = ~already & cand["player_id"].duplicated(keep=False)
+    # alias de un jugador ya cruzado, o varios IDs nuevos para el mismo jugador: solo con el nombre idéntico y sin
+    # fechas de nacimiento contradictorias. Al único ID de un jugador no se le pide la fecha: Eoin la tiene mal en
+    # varios históricos (Engelstad y Norm Richardson, 2 años; Hoefer, 4; "Rabbit" Walthour, 25)
+    shared_id = already | several_new
+    cand = cand[~shared_id | (exact & ~born_apart.fillna(False).astype(bool))]
+    if not cand.empty:
         cand = cand[~cand["nba_person_id"].isin(_same_day_conflicts(cand, matched, nba_days))]
     if cand.empty:
         return empty
@@ -109,8 +133,6 @@ def match_by_team_seasons(nba: pd.DataFrame, bb: pd.DataFrame, nba_ts: pd.DataFr
             .sort_values(["player_id", "games", "nba_person_id"], ascending=[True, False, True]))
     # principal: el ID con más partidos de un jugador BBRef que aún no tenía ninguno; el resto, alias
     primary = ~cand["player_id"].isin(matched["player_id"]) & ~cand["player_id"].duplicated()
-    cand = cand[primary | (cand["norm"] == cand["norm_bb"])]  # un alias exige el mismo nombre
-    primary = primary.loc[cand.index]
     out = cand[["player_id", "nba_person_id"]].assign(match_method="alias")
     out.loc[primary.to_numpy(), "match_method"] = "team+season"
     return out.reset_index(drop=True)
@@ -124,7 +146,7 @@ def build_player_xref(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         WHERE player_id IN (SELECT player_id FROM {bronze.sumitro('Player Totals')} WHERE lg IN ('NBA', 'BAA'))
         UNION ALL
         -- jugadores que solo disputaron playoffs (sin ficha en Sumitro): se cruzan por nombre + debut
-        SELECT player_id, ANY_VALUE(REPLACE(player, '*', '')), NULL::DATE, MIN(season)
+        SELECT player_id, MIN(REPLACE(player, '*', '')), NULL::DATE, MIN(season)
         FROM {bronze.bbref('playoffs_totals')}
         WHERE player_id IS NOT NULL
           AND player_id NOT IN (SELECT player_id FROM {bronze.sumitro('Player Career Info')})
@@ -139,7 +161,7 @@ def build_player_xref(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
                    CAST(birthDate AS DATE) AS birth_date, fromYear + 1 AS from_season
             FROM {bronze.eoin('Players')}
         ), b AS (
-            SELECT personId AS nba_person_id, ANY_VALUE(TRIM(COALESCE(firstName,'') || ' ' || COALESCE(lastName,''))) AS name,
+            SELECT personId AS nba_person_id, MIN(TRIM(COALESCE(firstName,'') || ' ' || COALESCE(lastName,''))) AS name,
                    NULL::DATE AS birth_date, MIN({bronze.season_sql('gameId')}) AS from_season
             FROM {bronze.eoin('PlayerStatistics')}
             WHERE personId NOT IN (SELECT nba_person_id FROM p)
@@ -153,35 +175,25 @@ def build_player_xref(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     bb["birth_date"] = pd.to_datetime(bb["birth_date"])
     nba["birth_date"] = pd.to_datetime(nba["birth_date"])
     xref = match_players(bb, nba)
-    # equipos y temporadas de cada lado para la cuarta pasada: en la NBA, donde jugó de verdad (no basta estar
-    # convocado); en BBRef, temporada regular (sin las filas totales de traspasados) y playoffs
-    nba_ts = con.execute(
+    # equipos, temporadas y días de cada lado para la cuarta pasada. En la NBA, los partidos que jugó con la misma
+    # definición y el mismo equipo que silver.player_games (no basta estar convocado; sin equipo en origen, el de su
+    # lado de la pista); en BBRef, temporada regular (sin las filas totales de traspasados) y playoffs
+    played = con.execute(
         f"""
-        SELECT CAST(p.personId AS BIGINT) AS nba_person_id, t.season, t.team_abbr, COUNT(*) AS games
-        FROM {bronze.eoin('PlayerStatistics')} p
-        JOIN xref_teams t ON t.season = {bronze.season_sql('p.gameId')} AND t.franchise_id = CAST(p.playerteamId AS BIGINT)
-        WHERE {bronze.type_sql('p.gameId')} IN ('regular', 'playoffs')
-          AND (COALESCE(TRY_CAST(p.numMinutes AS DOUBLE), 0) > 0
-               OR COALESCE(p.points, 0) + COALESCE(p.reboundsTotal, 0) + COALESCE(p.assists, 0)
-                  + COALESCE(p.fieldGoalsAttempted, 0) + COALESCE(p.freeThrowsAttempted, 0) > 0)
-        GROUP BY ALL
+        WITH {played_rows_ctes()}
+        SELECT j.nba_person_id, j.season, j.season_type, t.team_abbr, j.game_date
+        FROM j LEFT JOIN xref_teams t ON t.season = j.season AND t.franchise_id = j.franchise_id
         """
     ).df()
+    nba_ts = (played[played["season_type"].isin(["regular", "playoffs"]) & played["team_abbr"].notna()]
+              .groupby(["nba_person_id", "season", "team_abbr"]).size().rename("games").reset_index())
+    nba_days = played[["nba_person_id", "game_date"]].drop_duplicates()
     bb_ts = con.execute(
         f"""
         SELECT player_id, season, team AS team_abbr FROM {bronze.sumitro('Player Totals')}
         WHERE lg IN ('NBA', 'BAA') AND team <> 'TOT' AND NOT regexp_full_match(team, '\\dTM')
         UNION
         SELECT player_id, season, team_id FROM {bronze.bbref('playoffs_totals')} WHERE player_id IS NOT NULL
-        """
-    ).df()
-    nba_days = con.execute(
-        f"""
-        SELECT DISTINCT CAST(personId AS BIGINT) AS nba_person_id, CAST(gameDateTimeEst AS DATE) AS game_date
-        FROM {bronze.eoin('PlayerStatistics')}
-        WHERE COALESCE(TRY_CAST(numMinutes AS DOUBLE), 0) > 0
-           OR COALESCE(points, 0) + COALESCE(reboundsTotal, 0) + COALESCE(assists, 0)
-              + COALESCE(fieldGoalsAttempted, 0) + COALESCE(freeThrowsAttempted, 0) > 0
         """
     ).df()
     xref = pd.concat([xref, match_by_team_seasons(nba, bb, nba_ts, bb_ts, xref, nba_days)], ignore_index=True)
