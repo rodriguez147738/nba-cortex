@@ -313,6 +313,29 @@ def test_absences_regressions_from_review(gold):
                       WHERE game_id = '0040200111' AND player_name IN ('Joe Smith', 'T.J. Ford')""")[0][0] == 0
 
 
+def test_participation_and_absences_second_round(gold):
+    """Segunda ronda (Codex y Antigravity, PR #3)."""
+    # Nadie juega con dos equipos el mismo día. Única excepción real: Hawks-Heat 0020700367 del 19-12-2007, cuyos
+    # últimos 51,9 s se repitieron en marzo de 2008 con Shawn Marion ya en MIA.
+    twice = q(gold, """SELECT player_name, game_date FROM fact_player_game WHERE season >= 1997
+                       GROUP BY nba_person_id, player_name, game_date HAVING COUNT(DISTINCT franchise_id) > 1""")
+    assert [(n, str(d)[:10]) for n, d in twice] == [("Shawn Marion", "2007-12-19")]
+    # Técnicas, tiempos muertos y DNP con minutos nulos en hoopR no son participación
+    fake = (("0022000695", "Giannis Antetokounmpo"), ("0021900380", "Devin Booker"),
+            ("0042000153", "Montrezl Harrell"), ("0040700306", "Eddie House"), ("0020800460", "Mark Blount"))
+    assert q(gold, f"SELECT COUNT(*) FROM fact_player_game WHERE (game_id, player_name) IN {fake}")[0][0] == 0
+    assert q(gold, f"SELECT COUNT(*) FROM fact_player_game_absence WHERE (game_id, player_name) IN {fake[:3]}")[0][0] == 3
+    giannis = q(gold, """SELECT COUNT(*) FROM fact_player_game WHERE player_id = 'antetgi01' AND season = 2021
+                         AND season_type = 'regular'""")[0][0]
+    assert giannis == 61
+    # Novatos lesionados todo el año y fichajes que solo juegan playoffs conservan sus ausencias
+    kept = dict(q(gold, """SELECT player_name, COUNT(*) FROM fact_player_game_absence
+                           WHERE (player_name, season, team_abbr) IN (('Joel Embiid', 2015, 'PHI'),
+                                 ('Chet Holmgren', 2023, 'OKC'), ('Shaquille Harrison', 2023, 'LAL'))
+                           GROUP BY 1"""))
+    assert kept.get("Joel Embiid", 0) > 70 and kept.get("Chet Holmgren", 0) > 70 and kept.get("Shaquille Harrison", 0) >= 9
+
+
 def test_conferences_and_eras(gold):
     rows = q(gold, """SELECT team_abbr, conference, division, conference_rank FROM dim_team_season
                       WHERE season = 2018 AND team_abbr IN ('HOU', 'GSW') ORDER BY 1""")
@@ -325,7 +348,7 @@ def test_conferences_and_eras(gold):
 
 
 def test_final_standings_every_season(gold):
-    """Clasificación final de todas las temporadas completas (BBRef 1947-1996, nba_api 1997+), con el mismo balance
+    """Clasificación final de todas las temporadas completas (BBRef 1947-2026), con el mismo balance
     que fact_team_season y un único primero de liga o empatados con el mismo % de victorias."""
     # 1955 BLB está en la dimensión pero sin temporada (la liga anuló su balance): solo se exige a quien la jugó
     missing = q(gold, """SELECT COUNT(*) FROM dim_team_season d

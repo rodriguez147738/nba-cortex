@@ -3,8 +3,8 @@
 Qué se construye, con qué datos y con qué método. Las decisiones de este documento están cerradas
 (13-12-2026); cambiarlas es una decisión de la persona, no de una IA.
 
-**Fechas**: memoria breve el **22-12-2026** (final del día) · Antigravity disponible hasta el **28-12-2026** ·
-entrega final (web, vídeo y presentación) el **28-01-2027**.
+**Fechas**: memoria breve el **22-12-2026** (final del día) · Antigravity disponible hasta el **28-12-2026** (no se
+renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentación) el **28-01-2027**.
 
 ## Principios comunes
 
@@ -29,6 +29,8 @@ entrega final (web, vídeo y presentación) el **28-01-2027**.
 ### F1 · Simulación de playoffs partido a partido
 - **Qué**: dado el cuadro de una temporada, simular cada serie partido a partido (localía 2-2-1-1-1 / 2-3-2 según la época)
   10.000 veces y dar la probabilidad de cada equipo de ganar cada ronda y el anillo.
+- **Dos modos**: *desde el inicio* (de los playoffs o de una serie) y *desde un partido concreto*, con los resultados
+  ya jugados fijados y las bajas conocidas a esa fecha (p. ej. partido 6 de la final del Oeste de 2018).
 - **Datos**: `fact_game` (con `series_id`), `fact_team_game`, `obt_team_season`, `fact_playoff_series`, `fact_player_game_absence` (1997+).
 - **Método**: modelo de probabilidad de victoria por partido (fuerza de cada equipo en esa época, localía, descanso y,
   desde 1997, bajas conocidas) → Montecarlo vectorizado. Evaluación: Brier y log-loss por época frente al resultado real.
@@ -59,7 +61,7 @@ entrega final (web, vídeo y presentación) el **28-01-2027**.
   día (todos los partidos de una fecha: p. ej. 14-11-2007), jugador (temporadas, premios, playoffs), equipo-temporada
   y serie de playoffs.
 - **Datos**: Gold mediante la API de solo lectura (`docs/contratos_api.md`).
-- **Responsable**: Antigravity (web con datos de ejemplo hasta el 28-12) · Claude (API). Después del 28-12 sigue Claude.
+- **Responsable**: Claude (API y web) · revisa Codex.
 
 ### F5 · Agente LLM sobre los datos
 - **Qué**: preguntas en lenguaje natural («¿quién lideró en tapones los playoffs de 1994?») respondidas con

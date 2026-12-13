@@ -235,14 +235,18 @@ def test_absence_comments_are_classified():
                           "Inactive - Injury/Illness", "NWT_LEAGUE_SUSPENSION", "DNT - Flu", "DNP_TRADE",
                           "DND - College Night", "no memo for staff", None, "DNP - Disciplinary Reasons",
                           "DND - Rest - Sore Lower Back", "DND - Rest (back-to-back)", "DND", "DNP - Herniated Disc",
-                          "NWT - Ruptured Right Patella Tendon", "DND - Bronchitis", "DND - Planned Recovery Day"])
+                          "NWT - Ruptured Right Patella Tendon", "DND - Bronchitis", "DND - Planned Recovery Day",
+                          "DND - Did Not Dress", "DNP - NWT", "DND - Inactive", "DNP - Separated Lt. Ribs",
+                          "NWT - Personal - Washington"])
     out = classify(comments)
     assert out["status"].tolist() == ["dnp", "dnd", "nwt", "dnd", "inactive", "nwt", "dnt", "dnp", "dnd", "other", "other",
-                                      "dnp", "dnd", "dnd", "dnd", "dnp", "nwt", "dnd", "dnd"]
+                                      "dnp", "dnd", "dnd", "dnd", "dnp", "nwt", "dnd", "dnd",
+                                      "dnd", "nwt", "inactive", "dnp", "nwt"]
     assert out["category"].tolist() == ["coach_decision", "injury_illness", "personal", "rest", "injury_illness",
                                         "suspension", "injury_illness", "not_with_team", "other", "other", "unknown",
                                         "suspension", "injury_illness", "rest", "unknown", "injury_illness",
-                                        "injury_illness", "injury_illness", "rest"]
+                                        "injury_illness", "injury_illness", "rest",
+                                        "unknown", "not_with_team", "unknown", "injury_illness", "personal"]
     assert out.loc[1, "reason"] == "Sprained Left Ankle"
     assert pd.isna(out.loc[10, "reason"])
 

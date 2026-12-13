@@ -23,11 +23,17 @@ Una variable solo vale si se conocía **antes** de lo que se predice:
   jugados de esa temporada.
 - **Prohibido como variable**: `series_id` (contiene al ganador: `2018-R3-GSW-HOU`), `fact_playoff_series`
   (resultado, `games`, fechas de fin) y cualquier columna del propio partido (marcador, `home_win`).
-- **Ausencias**: solo cuentan como baja conocida las de `category ∈ {injury_illness, suspension, personal,
-  not_with_team}` o `status = inactive`; `coach_decision` y `unknown` se conocen después del partido y no son
-  variable. Para el simulador, las bajas se fijan al inicio de cada serie con lo que había en el partido anterior.
+- **Ausencias**: Gold no guarda cuándo se comunicó cada baja, así que la ausencia de un partido **nunca** es
+  variable de ese mismo partido. Solo valen las de partidos anteriores: "baja conocida" = el jugador faltó al partido
+  anterior de su equipo por `category ∈ {injury_illness, suspension, personal, not_with_team}` (la categoría manda
+  sobre el estado: `inactive/unknown` o `coach_decision` no cuentan).
+- **Dos modos de simulación** (decisión de producto):
+  1. *Desde el inicio* (de los playoffs o de una serie): bajas conocidas antes del primer partido; ningún resultado fijado.
+  2. *Desde un partido concreto* (p. ej. partido 6 de la final del Oeste de 2018): se fijan los resultados ya jugados
+     y las bajas conocidas a esa fecha. Así se compara Chris Paul lesionado (lo real) con Chris Paul sano en los
+     partidos 6 y 7.
 - Los tests de `tests/test_ml_*.py` comprueban, con un partido sintético, que cambiar un dato posterior a la fecha
-  no cambia la predicción.
+  (incluidas las ausencias del propio partido) no cambia la predicción.
 
 ## Variables comunes (`src/ml/features.py`)
 
@@ -48,8 +54,11 @@ cada equipo ponderada por partidos jugados con él (Durant 2023: BRK y PHO).
 variables solo anteriores al partido (ver «Sin información del futuro»).
 
 ### `data/ml/playoff_sim/odds.parquet` (F1, F6)
-`season, scenario_id, team_abbr, p_round1, p_round2, p_conf_finals, p_finals, p_champion, n_sims, model_version`
+`season, scenario_id, mode, from_game_id, team_abbr, p_round1, p_round2, p_conf_finals, p_finals, p_champion, n_sims, model_version`
 — `scenario_id = 'base'` para la simulación normal; los *what-if* usan otro `scenario_id` (ver `scenarios.parquet`).
+`mode ∈ {start, from_game}`; `from_game_id` solo en el modo `from_game`. Las rondas que no existían esa temporada
+(cuadros de 2 o 3 rondas antes de 1984, byes) tienen probabilidad nula, no 0; `p_round1` es la probabilidad de
+superar la primera ronda que juegue el equipo.
 
 ### `data/ml/playoff_sim/scenarios.parquet` (F6)
 `scenario_id, season, description, changes_json, available, unavailable_reason, model_version` — p. ej.
@@ -62,13 +71,16 @@ simular (Lillard por Curry en 2020 y 2021: GSW no jugó los playoffs; ver docs/p
 temporada y peso (la web muestra el top 10). `team_abbr = 'TOT'` para los traspasados.
 
 ### `data/ml/series_importance/player_series.parquet` (F8)
-`series_id, season, nba_person_id, player_id, team_abbr, games, games_with_box, minutes, importance, importance_share, series_difficulty, coverage, model_version`
-— clave `series_id, nba_person_id` (`player_id` puede ser nulo: 434 actuaciones de playoffs sin cruce, T-05).
-`importance_share` suma 1 por equipo y serie. Cobertura (revisión de Codex):
-- `coverage = 'full'` si todos los partidos de la serie tienen box score individual; `'partial'` si falta alguno
-  (se calcula con los que hay); `'none'` si no hay ninguno (25 series, p. ej. 1948): fila sin `importance`.
-- Minutos desconocidos (3.286 actuaciones de playoffs, casi todas de 1947 a 1969): la importancia no se ajusta por
-  minutos y `minutes` es nulo.
+`series_id, season, nba_person_id, player_id, team_abbr, games, minutes, importance, importance_share, model_version`
+— una fila por jugador que jugó la serie, clave `series_id, nba_person_id` (`player_id` puede ser nulo: 434
+actuaciones de playoffs sin cruce, T-05). `importance_share` suma 1 por equipo y serie. Solo series con box score
+individual. Minutos desconocidos (3.286 actuaciones, casi todas de 1947 a 1969): la importancia no se ajusta por
+minutos y `minutes` es nulo.
+
+### `data/ml/series_importance/series.parquet` (F8)
+`series_id, season, games, games_with_box, coverage, series_difficulty, model_version` — una fila por cada una de
+las 914 series. `coverage ∈ {full, partial, none}`: hoy 889 `full` y 25 `none` (p. ej. todas las de 1948), que no
+tienen filas en `player_series`. `partial` queda definido para box scores incompletos que aparezcan en el futuro.
 
 ### `data/ml/series_importance/title_runs.parquet` (F8)
 `season, team_abbr, nba_person_id, player_id, weighted_importance, series_with_data, rank, model_version` — solo el

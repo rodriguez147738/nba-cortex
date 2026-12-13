@@ -1,8 +1,9 @@
 # NBA Cortex — Instrucciones para agentes
 
 Fuente única de instrucciones para **Claude Code, Codex y Antigravity**. `CLAUDE.md` solo importa este fichero.
-Proyecto Capstone del programa *Desarrollador 10X con IA* (IIA): plataforma de inteligencia NBA con
-arquetipos de jugadores, simulación Montecarlo de anillos, laboratorio de traspasos *what-if* y un agente LLM con MCP.
+Proyecto Capstone del programa *Desarrollador 10X con IA* (IIA): plataforma de inteligencia NBA con simulación de
+playoffs, MVP y DPOY sin votantes, web de consulta, agente LLM con MCP, *what-if*, jugadores similares e importancia
+por serie. Las 8 funcionalidades y sus decisiones están en `docs/producto.md`.
 
 ## Stack
 - Python 3.12 · pandas · DuckDB · Pandera · PyArrow · pytest

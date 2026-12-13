@@ -4,7 +4,8 @@ Estados: `pendiente` · `en curso (<IA>)` · `en revisión (<revisor>)` · `hech
 Una tarea se considera hecha cuando tiene la PR integrada y los tests en verde. Qué es cada funcionalidad (F1–F8):
 `docs/producto.md`.
 
-**Fechas clave**: memoria breve el 22-12-2026 · Antigravity disponible hasta el 28-12-2026 · entrega final el 28-01-2027.
+**Fechas clave**: memoria breve el 22-12-2026 · Antigravity disponible hasta el 28-12-2026 (no se renueva: solo
+memoria y revisiones) · entrega final el 28-01-2027.
 **Revisión**: hasta el 28-12, las PR de Claude y Codex las revisan **Codex o Claude y además Antigravity** (máximo
 2 rondas por PR). Desde el 29-12, solo la revisión cruzada Claude ↔ Codex.
 
@@ -27,8 +28,7 @@ Una tarea se considera hecha cuando tiene la PR integrada y los tests en verde. 
 | T-11 | Modelo de probabilidad de victoria por partido (LogReg/XGBoost + Brier por época, validación temporal) | F1 | Codex | Claude | pendiente |
 | T-12 | Simulador Montecarlo de playoffs partido a partido (10.000 simulaciones vectorizadas, formato de serie por época) | F1 | Codex | Claude | pendiente |
 | T-13 | API FastAPI de solo lectura: partidos, día, jugador, equipo, playoffs (`docs/contratos_api.md`) | F4 | Claude | Codex | pendiente |
-| T-14 | Web con datos de ejemplo (`web/mock/` con la forma de la API): partido, día, jugador, equipo, cuadro de playoffs | F4 | Antigravity (hasta 28-12) → Claude | Claude | pendiente |
-| T-15 | Exportar los JSON de ejemplo de la web desde Gold (`web/mock/`) | F4 | Claude | Antigravity | pendiente |
+| T-14 | Web (React + Vite + TypeScript) sobre la API: día, partido, jugador, equipo-temporada, cuadro de playoffs | F4 | Claude | Codex | pendiente |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |
@@ -48,7 +48,7 @@ Una tarea se considera hecha cuando tiene la PR integrada y los tests en verde. 
 | T-32 | Web: what-if y similares | F6, F7 | Claude | Codex | pendiente |
 | T-33 | Observabilidad y seguridad (OWASP LLM) | F5 | Codex | Claude | pendiente |
 | T-34 | Docker Compose y despliegue | — | Claude | Codex | pendiente |
-| T-35 | Presentación y guion del vídeo (borrador de Antigravity antes del 28-12) | — | Antigravity → Claude | Claude | pendiente |
+| T-35 | Presentación y guion del vídeo | — | Claude | Codex | pendiente |
 
 ## Pendientes de datos
 - Seguimientos de Codex: discrepancias de robos y tapones en 1982-83; LAL con 15 robos frente a 11 pérdidas de PHI.

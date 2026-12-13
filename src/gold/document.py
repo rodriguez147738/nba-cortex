@@ -17,10 +17,14 @@ TABLES = {
     "dim_player": ("1 fila por jugador NBA/BAA", "player_id", "Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`)."),
     "fact_game": ("1 fila por partido", "game_id", "Regular, playoffs y play-in 1947–2027. Marcador, local/visitante, asistencia y `series_id` (la eliminatoria de cada partido de playoffs)."),
     "fact_team_game": ("1 fila por equipo y partido", "game_id, franchise_id", "Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL."),
-    "fact_player_game": ("1 fila por jugador y partido jugado", "game_id, nba_person_id", "Box score individual (Eoin). `player_id` es nulo si no hay cruce."),
     "fact_player_game_absence": ("1 fila por jugador ausente y partido (1997+)", "game_id, nba_person_id",
                                  "Jugadores del equipo que no jugaron: `status` (dnp, dnd, dnt, nwt, inactive, other), `category` (injury_illness, coach_decision, rest, personal, "
-                                 "suspension, not_with_team, other; unknown en los inactivos de Wyatt sin motivo) y `reason` de origen."),
+                                 "suspension, not_with_team, other = motivo que no encaja; unknown = sin motivo: inactivos de Wyatt, "
+                                 "filas de Eoin sin comentario confirmadas por el jugada a jugada o hoopR, y comentarios como \"DND\" a secas) "
+                                 "y `reason` de origen."),
+    "fact_player_game": ("1 fila por jugador y partido jugado", "game_id, nba_person_id",
+                         "Box score individual (Eoin). Incluye a quien jugó unos segundos sin registrar nada (visto en pista en "
+                         "el jugada a jugada de Wyatt o, sin él, en hoopR). `player_id` es nulo si no hay cruce."),
     "fact_player_season": ("1 fila por jugador, temporada, tipo y equipo", "season, season_type, player_id, team_abbr",
                            "Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa."),
     "fact_player_season_shooting": ("1 fila por jugador, temporada y equipo (regular, 1997+)", "season, player_id, team_abbr", "Distribución de tiro por distancia y % asistido."),

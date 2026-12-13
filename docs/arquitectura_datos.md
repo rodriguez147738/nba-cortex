@@ -87,9 +87,13 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     encaja, se usa la suma de minutos de los jugadores y, si tampoco, queda nula.
   - **Participación**: un jugador con 0 minutos (redondeados) pero con cualquier estadística o un +/- distinto de 0
     sí jugó (Prosper, playoffs 2024: 53 s en pista). Desde 1997, también jugó quien no tiene nada registrado pero
-    aparece en el jugada a jugada de Wyatt (por ID NBA) o, si la fila no tiene comentario, quien hoopR (ESPN) da como
-    participante (cruce por fecha, lado de la pista y nombre normalizado). Son 2.703 actuaciones de unos segundos,
-    como las de Lakers–Grizzlies 0042200151 (`silver.player_game_evidence`, `src/silver/participation.py`).
+    aparece en un evento **de pista** del jugada a jugada de Wyatt (por ID NBA; las técnicas, tiempos muertos y
+    expulsiones no cuentan: se pitan también al banquillo) o, si Wyatt no tiene ese partido y la fila no tiene
+    comentario, quien hoopR (ESPN) da como participante con minutos conocidos (partido identificado por fecha, lado y
+    marcador; jugador por nombre normalizado). Son unas 2.600 actuaciones de unos segundos, como las de
+    Lakers–Grizzlies 0042200151 (`silver.player_game_evidence`, `src/silver/participation.py`). El único jugador con
+    dos equipos el mismo día es real: Shawn Marion, Hawks–Heat del 19-12-2007, cuyo final se repitió en marzo de 2008
+    con Marion ya en MIA.
   - Filas fantasma con `teamId = 0`.
   - 1 votación de premio sin ID de jugador (Bobby Jones, 6º hombre 1983).
   - Salarios 2021-22 duplicados en el dataset de Kaggle (en jugadores y nóminas).
@@ -116,13 +120,15 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   Back" es lesión; "Rest (back-to-back)" es descanso). Sin motivo, la categoría es `unknown`. Un jugador que tiene
   línea estadística en el partido nunca figura como ausente. Uso: saber quién faltó en cada serie (Chris Paul, final
   del Oeste de 2018) para la simulación y el *what-if*.
-  - **Filas sin comentario** (2001 y 2021-22 enteras; pocas el resto): solo son ausencia (`dnp`, `unknown`) si otra
-    fuente confirma que no jugó (no aparece en el jugada a jugada de Wyatt o hoopR dice `did_not_play`). Si Eoin no
-    trae el equipo, se deduce de la localía.
-  - **Controles de equipo**: no es ausente quien jugó ese mismo día con otro equipo (traspasos), quien esa temporada
-    estuvo en otros equipos y nunca en este (Joe Smith, MIL en los playoffs de 2003), ni quien aún no había debutado
-    (el partido 0040200111 trae en origen la lista de 2004). Quien no jugó en toda la temporada se conserva (Klay
-    Thompson 2020).
+  - **Filas sin comentario** (2001 y 2021-22 enteras; pocas el resto): solo son ausencia (`dnp`, `unknown`) si se
+    confirma que no jugó: no aparece en pista en el jugada a jugada de Wyatt o, sin él, hoopR no le da minutos. Si
+    Eoin no trae el equipo, se deduce de la localía.
+  - **Controles de equipo**: una ausencia solo se descarta ante una contradicción comprobada, nunca por no haber
+    jugado con ese equipo (se conservan los novatos lesionados todo el año, como Embiid 2015 o Holmgren 2023, y los
+    fichajes que solo juegan playoffs, como Shaquille Harrison con LAL en 2023). Contradicciones: jugó ese mismo día
+    con otro equipo; esa temporada jugó con otro equipo antes y después de la fecha y nunca con este (Joe Smith, MIL en
+    los playoffs de 2003); o la temporada termina el año de su draft o antes (el partido 0040200111, de 2003, trae en
+    origen la lista de 2004: T.J. Ford y Planinic). Quedan casos sin forma de detectarlos (Mourning en ese partido).
   - **Cobertura desigual** (ausencias por partido de temporada regular): unas 3,5-4 en 1997-2005, 2013 y 2024-2026
     (comentarios de Eoin) y 8-12 en 2006-2023 (con la lista oficial de inactivos de Wyatt, que casi no cubre 2013 y
     trae unas pocas filas antes de 2006). Para un "con y sin" de un jugador, comparar dentro de la misma temporada.

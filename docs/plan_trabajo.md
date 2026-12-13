@@ -7,13 +7,12 @@ Este documento dice **quién hace qué, quién revisa a quién y cómo se coordi
 
 | IA | Rol principal | Por qué esta IA | Áreas que posee |
 |---|---|---|---|
-| **Claude Code** | Líder técnico · Ingeniería de datos · Backend y agente | Tareas largas y autónomas, orquestación de subagentes. MCP es un protocolo de Anthropic. | `src/ingestion`, `src/silver`, `src/gold`, `src/quality`, `src/api`, `src/mcp_server`, `src/agent`, Docker |
+| **Claude Code** | Líder técnico · Datos · Backend, agente y web | Tareas largas y autónomas, orquestación de subagentes. MCP es un protocolo de Anthropic. | `src/ingestion`, `src/silver`, `src/gold`, `src/quality`, `src/api`, `src/mcp_server`, `src/agent`, `web/`, Docker, presentación |
 | **Codex** | Ingeniero de ML · Tests · Revisor principal | Código algorítmico y numérico, `/review` integrado. | `src/ml` (arquetipos, probabilidad de victoria, Montecarlo, what-if), estrategia de tests, auditoría OWASP |
-| **Antigravity** (hasta el 28-12-2026) | Frontend · QA en navegador · Documentación · Segunda revisora | Agente con navegador integrado para probar la web; Gemini, modelo multimodal (vídeo, imágenes, presentaciones). | `web/` (con datos de ejemplo), `docs/memoria`, borrador de la presentación y del vídeo |
+| **Antigravity** (hasta el 28-12-2026) | Memoria · Segunda revisora | Gemini: otro modelo con otra mirada para revisar; redacción larga. | `docs/memoria` |
 
-**Antigravity caduca el 28-12-2026.** Hasta entonces se usa a fondo: memoria (T-03), web con datos de ejemplo (T-14),
-borrador de presentación (T-35) y segunda revisión de todas las PR. Lo que no esté terminado el 28-12 pasa a Claude
-(web) o a Claude/Codex (documentación), con el estado anotado en `docs/TAREAS.md`.
+**Antigravity caduca el 28-12-2026 y no se renueva.** Hasta entonces solo escribe la memoria (T-03) y hace de
+segunda revisora de todas las PR. La web y la presentación son de Claude.
 
 ## 2. Matriz de revisión cruzada
 
@@ -21,15 +20,16 @@ Ninguna IA aprueba su propio código. El autor abre la PR y el revisor deja sus 
 
 | Autor ↓ / Revisor → | Claude Code | Codex | Antigravity (hasta el 28-12) |
 |---|---|---|---|
-| Claude Code (datos, API, MCP, web desde el 29-12) | — | **Revisor** | **Segunda revisora** |
+| Claude Code (datos, API, MCP, web) | — | **Revisor** | **Segunda revisora** |
 | Codex (ML, tests) | **Revisor** | — | **Segunda revisora** |
-| Antigravity (web, docs) | **Revisor** | Revisa la seguridad del front | — |
+| Antigravity (memoria) | **Revisor** | — | — |
 
 - Antes de abrir la PR, Claude pasa su subagente `reviewer` (no cuenta como revisión cruzada).
 - Cada PR tiene **como máximo 2 rondas** de revisión externa; lo que quede se apunta como tarea en `docs/TAREAS.md`.
 - Codex se lanza por CLI (`codex exec`, solo lectura). Antigravity no tiene CLI: la persona le pega el prompt que
   prepara Claude y devuelve el resultado.
 - Si las dos revisoras discrepan, decide la persona.
+- Con dos revisoras, los cambios se aplican cuando han llegado **las dos** revisiones, en una sola tanda.
 
 La persona es quien hace el *merge* final a `main`.
 
@@ -40,13 +40,13 @@ Bronze ──Claude──▶ Silver ──Claude──▶ Gold (DuckDB) ──�
                                             │                                   │
                                             └──────▶ Claude: API REST + servidor MCP ◀─┘
                                                               │
-                                     web/mock/*.json ──▶ web/ (Antigravity hasta el 28-12, luego Claude)
+                                                     Claude: web/ (React + Vite + TypeScript)
 ```
 
 - **Producto**: qué se construye y con qué método, en `docs/producto.md` (decisiones cerradas por la persona).
 - **ML solo lee Gold** (`read_only=True`) y escribe en `data/ml/` con la forma de `docs/contratos_ml.md`. Si le falta
   una columna, la pide en `docs/TAREAS.md`; no toca Silver ni Gold.
-- **La web solo consume la API** o, mientras no exista, `web/mock/` con la misma forma JSON (`docs/contratos_api.md`).
+- **La web solo consume la API** (`docs/contratos_api.md`; el JSON exacto lo fijan los esquemas Pydantic de T-13).
 - Esquema de Gold: `docs/contratos_gold.md`. Cambiarlo exige una PR revisada por Codex, porque es quien lo consume.
 
 ## 4. Flujo de una tarea
@@ -110,12 +110,3 @@ Cada IA arranca sin contexto: el prompt dice dónde está todo, qué está decid
 > (Medallion → ML → API/MCP → web), cómo se aplica cada bloque del curso, el uso de 3 IAs con harness compartido y
 > revisión cruzada, y el calendario hasta el 28-01-2027. Sin inventar cifras. Has terminado cuando el documento esté
 > escrito y hayas listado al final las afirmaciones que conviene verificar.
-
-**Antigravity — T-14, web con datos de ejemplo** (rama `ag/T-14-web-mock`, con los subagentes frontend-dev y browser-qa; terminar antes del 28-12):
-> Lee AGENTS.md, docs/producto.md (F4) y docs/contratos_api.md. Crea en web/ una web de consulta con diseño propio
-> (no copies el aspecto de ninguna web existente) con las páginas: día (partidos de una fecha), partido (box score de
-> los dos equipos y ausencias), jugador (temporadas y premios), equipo-temporada y cuadro de playoffs. Lee los datos de
-> web/mock/*.json, que tienen exactamente la forma JSON de las respuestas de docs/contratos_api.md; si aún no existen,
-> crea unos pocos de ejemplo con esa forma y márcalos como ficticios. Toda la lectura de datos pasa por un único módulo
-> (web/src/api.*) para cambiar luego a la API real sin tocar las páginas. Pruébala en el navegador. Has terminado
-> cuando las 5 páginas funcionen con los mocks, haya capturas en la PR y README de web/ explique cómo arrancarla.

@@ -34,7 +34,7 @@ CATEGORIES = [
     ("coach_decision", r"coach"),
     ("personal", r"personal|family|bereave|birth of|paternity|funeral"),
     ("injury_illness", r"injur|illness|sick|virus|covid|protocol|surgery|sprain|strain|sore|fracture|broken|"
-                       r"concussion|tendin|tendon|contusion|bruise|knee|ankle|hamstring|groin|calf|achilles|wrist|"
+                       r"concuss|tendin|tendon|\bribs\b|\bshins?\b|tonsil|fibrillation|arrhythm|contusion|bruise|knee|ankle|hamstring|groin|calf|achilles|wrist|"
                        r"finger|thumb|shoulder|elbow|quad|spasm|inflammation|rehab|plantar|meniscus|infection|"
                        r"respiratory|hernia|poison|recondition|migraine|headache|dehydrat|stomach|gastro|nausea|"
                        r"append|lacerat|disloc|stress reaction|cardiac|heart|clot|abdominal|oblique|lumbar|nerve|"
@@ -57,11 +57,17 @@ STATUS_WORDS = {"did not dress": "DND", "did not play": "DNP", "did not travel":
 def classify(comment: pd.Series) -> pd.DataFrame:
     """Separa el comentario de origen en estado (dnp/dnd/nwt/inactive), categoría y motivo."""
     text = comment.fillna("").astype(str).str.replace(r"\s+", " ", regex=True).str.strip()
-    prefix = text.str.extract(STATUS_PREFIX, flags=re.IGNORECASE, expand=False).str.lower()
-    prefix = prefix.replace(STATUS_WORDS).str.upper()
-    reason = (text.str.replace(STATUS_PREFIX, "", regex=True, flags=re.IGNORECASE)
-              .str.replace("_", " ").str.strip(" .\"'-"))
-    status = prefix.map(STATUS).fillna("other")
+
+    def strip_status(s: pd.Series) -> tuple[pd.Series, pd.Series]:
+        found = s.str.extract(STATUS_PREFIX, flags=re.IGNORECASE, expand=False).str.lower()
+        return (found.replace(STATUS_WORDS).str.upper(),
+                s.str.replace(STATUS_PREFIX, "", regex=True, flags=re.IGNORECASE).str.strip(" .\"'-"))
+
+    first, rest = strip_status(text)
+    # estado repetido ("DND - Did Not Dress", "DNP - NWT", "DND - Inactive"): el segundo es el más concreto
+    second, rest = strip_status(rest)
+    reason = rest.str.replace("_", " ").str.strip(" .\"'-")
+    status = second.fillna(first).map(STATUS).fillna("other")
     category = pd.Series("other", index=text.index)
     undecided = pd.Series(True, index=text.index)
     for name, pattern in CATEGORIES:
@@ -70,7 +76,8 @@ def classify(comment: pd.Series) -> pd.DataFrame:
         undecided &= ~hit
     category[undecided & status.eq("nwt")] = "not_with_team"
     # sin motivo ("DND" a secas) no se sabe la categoría: `other` queda para motivos que no encajan en ninguna
-    category[reason.eq("")] = "unknown"
+    # ("NWT" a secas sí dice algo: no estaba con el equipo)
+    category[reason.eq("") & status.ne("nwt")] = "unknown"
     return pd.DataFrame({"status": status, "category": category, "reason": reason.replace("", pd.NA)})
 
 
@@ -129,24 +136,31 @@ def build_player_game_absences(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         WHERE NOT EXISTS (SELECT 1 FROM silver_player_games p
                           WHERE p.game_id = a.game_id AND p.nba_person_id = a.nba_person_id)
           AND a.franchise_id IN (a.home_franchise_id, a.away_franchise_id)
-          -- fila sin comentario: solo desde 1997 y si otra fuente confirma que no jugó
-          AND (NOT a.blank OR (a.season >= 1997 AND (e.in_pbp = FALSE OR e.hoopr_played = FALSE)))
-          -- el mismo día jugó con otro equipo (traspaso): la fila de origen está en el equipo equivocado
+          -- fila sin comentario: solo desde 1997 y si se confirma que no jugó (el jugada a jugada manda sobre hoopR)
+          AND (NOT a.blank OR (a.season >= 1997
+                               AND (e.in_pbp = FALSE OR (e.in_pbp IS NULL AND e.hoopr_played = FALSE))))
+          -- Solo se descarta una ausencia ante una contradicción comprobada; no por no haber jugado con ese equipo
+          -- (novatos lesionados todo el año: Embiid 2015, Holmgren 2023; fichajes que solo juegan playoffs:
+          -- Shaquille Harrison, LAL 2023). Revisiones de Codex y Antigravity de la PR #3.
+          -- 1) El mismo día jugó con otro equipo (traspaso): la fila de origen está en el equipo equivocado.
           AND NOT EXISTS (SELECT 1 FROM silver_player_games p
                           WHERE p.nba_person_id = a.nba_person_id AND p.game_date = a.game_date
                             AND p.franchise_id <> a.franchise_id)
-          -- equipo en el que no estuvo esa temporada (Joe Smith, DNP de MIL en los playoffs de 2003 jugando en
-          -- MIN): se descarta si el jugador tiene temporada en otros equipos y en este no. Sin ninguna fila de
-          -- temporada (lesionado todo el año: Klay Thompson 2020) se conserva.
-          AND NOT (EXISTS (SELECT 1 FROM silver_player_seasons s
-                           WHERE s.season = a.season AND s.season_type = 'regular' AND s.player_id = x.player_id
-                             AND s.team_abbr <> 'TOT')
-                   AND NOT EXISTS (SELECT 1 FROM silver_player_seasons s
-                                   WHERE s.season = a.season AND s.season_type = 'regular'
-                                     AND s.player_id = x.player_id AND s.team_abbr = t.team_abbr))
-          -- aún no había debutado (0040200111, de 2003, trae en origen la lista de 2004: T.J. Ford, Planinic)
-          AND NOT COALESCE(a.season < (SELECT MIN(s.season) FROM silver_player_seasons s
-                                       WHERE s.player_id = x.player_id AND s.season_type = 'regular'), FALSE)
+          -- 2) Esa temporada jugó con otro equipo antes y después de la fecha y nunca con este (Joe Smith, DNP de
+          --    MIL en los playoffs de 2003 mientras jugaba esos playoffs con MIN).
+          AND NOT (EXISTS (SELECT 1 FROM silver_player_games p
+                           WHERE p.nba_person_id = a.nba_person_id AND p.season = a.season
+                             AND p.franchise_id <> a.franchise_id AND p.game_date < a.game_date)
+                   AND EXISTS (SELECT 1 FROM silver_player_games p
+                               WHERE p.nba_person_id = a.nba_person_id AND p.season = a.season
+                                 AND p.franchise_id <> a.franchise_id AND p.game_date > a.game_date)
+                   AND NOT EXISTS (SELECT 1 FROM silver_player_games p
+                                   WHERE p.nba_person_id = a.nba_person_id AND p.season = a.season
+                                     AND p.franchise_id = a.franchise_id))
+          -- 3) Aún no lo habían elegido en el draft: la temporada termina el año del draft o antes (0040200111, de
+          --    2003, trae en origen la lista de 2004: T.J. Ford y Planinic, elegidos en el draft de 2003).
+          AND NOT COALESCE(a.season <= (SELECT MAX(pl.draft_year) FROM silver_players pl
+                                        WHERE pl.nba_person_id = a.nba_person_id AND pl.draft_year > 0), FALSE)
         ORDER BY a.game_date, a.game_id, t.team_abbr, a.player_name
         """
     ).df()

@@ -2,10 +2,16 @@
 
 Plataforma de inteligencia deportiva NBA (1947–2026). Proyecto Capstone del programa *Desarrollador 10X con IA* (IIA).
 
-- **Arquetipos de jugadores**: clustering sobre métricas por 100 posesiones.
-- **Multiverso de los anillos**: simulación Montecarlo de playoffs frente al campeón real.
-- **Laboratorio del GM**: impacto contrafactual de un traspaso.
-- **AI General Manager**: agente LLM con un servidor MCP propio que consulta los datos y los modelos.
+Ocho funcionalidades (detalle y decisiones en `docs/producto.md`):
+
+1. **Simulación de playoffs** partido a partido, desde el inicio o desde un partido concreto.
+2. **MVP** sin votantes: estadística frente a clasificación con un barrido de pesos (desde 1974).
+3. **DPOY** con el mismo método (desde 1974).
+4. **Web de consulta**: partidos de un día, box scores, jugadores, equipos y cuadros de playoffs.
+5. **Agente LLM** con un servidor MCP propio que consulta los datos y los modelos.
+6. **Laboratorio *what-if***: Chris Paul sano en 2018, Lillard en lugar de Curry…
+7. **Jugadores similares** y arquetipos.
+8. **Importancia de cada jugador en cada serie de playoffs**, ponderada por la dificultad de la serie.
 
 ## Estado
 
@@ -41,6 +47,8 @@ git config core.hooksPath .githooks          # hooks comunes (tests y protecció
 ## Documentación
 
 - `AGENTS.md`: instrucciones para Claude Code, Codex y Antigravity.
+- `docs/producto.md`: las 8 funcionalidades, sus métodos y las decisiones cerradas.
+- `docs/contratos_ml.md` y `docs/contratos_api.md`: salidas de los modelos y rutas de la API.
 - `docs/plan_trabajo.md` y `docs/TAREAS.md`: reparto del trabajo entre las tres IAs y tablero de tareas.
 - `docs/arquitectura_datos.md`: qué fuente gana en cada dato, limpieza y cruces.
 - `docs/contratos_gold.md`: tablas Gold (contrato con ML y API).

@@ -14,8 +14,8 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 | `dim_player` | 1 fila por jugador NBA/BAA | `player_id` | 5,164 | Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`). |
 | `fact_game` | 1 fila por partido | `game_id` | 73,527 | Regular, playoffs y play-in 1947–2027. Marcador, local/visitante, asistencia y `series_id` (la eliminatoria de cada partido de playoffs). |
 | `fact_team_game` | 1 fila por equipo y partido | `game_id, franchise_id` | 147,054 | Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL. |
-| `fact_player_game` | 1 fila por jugador y partido jugado | `game_id, nba_person_id` | 1,454,397 | Box score individual (Eoin). `player_id` es nulo si no hay cruce. |
-| `fact_player_game_absence` | 1 fila por jugador ausente y partido (1997+) | `game_id, nba_person_id` | 265,309 | Jugadores del equipo que no jugaron: `status` (dnp, dnd, dnt, nwt, inactive, other), `category` (injury_illness, coach_decision, rest, personal, suspension, not_with_team, other; unknown en los inactivos de Wyatt sin motivo) y `reason` de origen. |
+| `fact_player_game_absence` | 1 fila por jugador ausente y partido (1997+) | `game_id, nba_person_id` | 268,923 | Jugadores del equipo que no jugaron: `status` (dnp, dnd, dnt, nwt, inactive, other), `category` (injury_illness, coach_decision, rest, personal, suspension, not_with_team, other = motivo que no encaja; unknown = sin motivo: inactivos de Wyatt, filas de Eoin sin comentario confirmadas por el jugada a jugada o hoopR, y comentarios como "DND" a secas) y `reason` de origen. |
+| `fact_player_game` | 1 fila por jugador y partido jugado | `game_id, nba_person_id` | 1,454,274 | Box score individual (Eoin). Incluye a quien jugó unos segundos sin registrar nada (visto en pista en el jugada a jugada de Wyatt o, sin él, en hoopR). `player_id` es nulo si no hay cruce. |
 | `fact_player_season` | 1 fila por jugador, temporada, tipo y equipo | `season, season_type, player_id, team_abbr` | 43,925 | Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa. |
 | `fact_player_season_shooting` | 1 fila por jugador, temporada y equipo (regular, 1997+) | `season, player_id, team_abbr` | 18,744 | Distribución de tiro por distancia y % asistido. |
 | `fact_player_season_pbp` | 1 fila por jugador, temporada y equipo (regular, 1997+) | `season, player_id, team_abbr` | 18,744 | Minutos por posición, on/off y tipos de pérdida o falta. |
@@ -54,13 +54,13 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 
 `game_id` varchar, `season` bigint, `season_type` varchar, `game_date` timestamp, `franchise_id` bigint, `team_abbr` varchar, `opp_franchise_id` bigint, `opp_team_abbr` varchar, `is_home` boolean, `win` boolean, `pts` bigint, `opp_pts` bigint, `game_minutes` double, `fg` bigint, `fga` bigint, `fg3` bigint, `fg3a` bigint, `ft` bigint, `fta` bigint, `orb` bigint, `drb` bigint, `trb` bigint, `ast` bigint, `stl` bigint, `blk` bigint, `tov` bigint, `pf` bigint, `source` varchar
 
-### `fact_player_game`
-
-`game_id` varchar, `season` bigint, `season_type` varchar, `game_date` timestamp, `nba_person_id` bigint, `player_id` varchar, `player_name` varchar, `franchise_id` bigint, `team_abbr` varchar, `opp_franchise_id` bigint, `is_home` boolean, `win` boolean, `starter` boolean, `minutes` double, `pts` bigint, `fg` bigint, `fga` bigint, `fg3` bigint, `fg3a` bigint, `ft` bigint, `fta` bigint, `orb` bigint, `drb` bigint, `trb` bigint, `ast` bigint, `stl` bigint, `blk` bigint, `tov` bigint, `pf` bigint, `plus_minus` bigint
-
 ### `fact_player_game_absence`
 
 `game_id` varchar, `season` bigint, `season_type` varchar, `game_date` timestamp, `nba_person_id` bigint, `player_id` varchar, `player_name` varchar, `franchise_id` bigint, `team_abbr` varchar, `status` varchar, `category` varchar, `reason` varchar, `source` varchar
+
+### `fact_player_game`
+
+`game_id` varchar, `season` bigint, `season_type` varchar, `game_date` timestamp, `nba_person_id` bigint, `player_id` varchar, `player_name` varchar, `franchise_id` bigint, `team_abbr` varchar, `opp_franchise_id` bigint, `is_home` boolean, `win` boolean, `starter` boolean, `minutes` double, `pts` bigint, `fg` bigint, `fga` bigint, `fg3` bigint, `fg3a` bigint, `ft` bigint, `fta` bigint, `orb` bigint, `drb` bigint, `trb` bigint, `ast` bigint, `stl` bigint, `blk` bigint, `tov` bigint, `pf` bigint, `plus_minus` bigint
 
 ### `fact_player_season`
 

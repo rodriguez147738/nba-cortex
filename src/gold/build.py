@@ -38,9 +38,9 @@ FACTS_FROM_SILVER = {
 # Épocas según lo que se registraba (docs/producto.md): los modelos usan en cada temporada todo lo disponible.
 ERAS = [  # (primera temporada, id, nombre)
     (1947, 0, "E0 básico (puntos, tiros, rebotes, asistencias)"),
-    (1974, 1, "E1 + robos, tapones, rebotes ofensivos/defensivos, BPM"),
-    (1980, 2, "E2 + triples y pérdidas"),
-    (1997, 3, "E3 + jugada a jugada, +/-, zonas de tiro y ausencias"),
+    (1974, 1, "E1 + robos, tapones, rebotes ofensivos/defensivos, BPM; pérdidas desde 1978"),
+    (1980, 2, "E2 + triples"),
+    (1997, 3, "E3 + +/-, zonas de tiro, on/off y ausencias"),
 ]
 
 
@@ -56,7 +56,7 @@ def _era_case(field: str) -> str:
 DIMENSIONS = {
     "dim_player": "SELECT * FROM silver('players')",
     # Clasificación derivada de los partidos jugados (no del indicador de origen). NULL en la temporada en curso.
-    # Clasificación final (silver.team_standings): BBRef 1947-1996 y nba_api 1997+. Sin conferencias antes de 1971
+    # Clasificación final (silver.team_standings, BBRef 1947-2026; puestos por balance). Sin conferencias antes de 1971
     # (la "división" de entonces era el grupo de la liga). La temporada en curso hereda la conferencia y la división de
     # la anterior (no cambian desde 2004-05), nunca los puestos.
     "dim_team_season": """
