@@ -13,7 +13,8 @@ Lakers–Grizzlies 0042200151). Esta tabla reúne, para esas filas, dos fuentes 
   Antigravity de la ronda 3): son los que jugaron unos segundos (Eddie House, 0040700306: 2 s). En 2026 Eoin pone
   también 0 minutos a 128 que no jugaron (hoopR y Basketball-Reference lo confirman): solo vale si hoopR no dice nada.
 - `hoopr_played`: hoopR (box score de ESPN), en tres estados. `false` si `did_not_play` o si el jugador no sale en un
-  box score de ESPN que deja fuera a los inactivos (todos los años salvo 2006-2012); `true` si no es DNP y tiene minutos; nulo si no es DNP
+  box score de ESPN que deja fuera a los inactivos (todos los años salvo 2006-2012; si el nombre no
+  cruza esa temporada, solo cuando el jugador no jugó ningún partido en ella); `true` si no es DNP y tiene minutos; nulo si no es DNP
   pero los minutos faltan (en 2006-2012 ESPN deja así tanto a DNP como a quien jugó menos de 30 s: no dice nada) o si
   no hay cruce. hoopR usa IDs de ESPN, así que el partido se identifica por fecha, lado de la pista y marcador de los
   dos equipos (sin traducir abreviaturas de ESPN) y el jugador, por nombre normalizado.
@@ -53,6 +54,9 @@ TECHNICAL_FOULS = ("11", "12", "16", "17", "18", "19", "25", "30")
 # Temporadas en que el box score de ESPN incluye a los inactivos (14,4 jugadores por equipo y partido; el resto de
 # años, 12-13: solo los convocados activos). Fuera de ellas, no salir en el box score es no haber jugado.
 ESPN_LISTS_INACTIVES = (2006, 2012)
+# Jugadores que ESPN y la NBA escriben distinto (nombre normalizado -> canónico, aplicado a las dos fuentes; el cruce
+# es además por fecha y marcador, así que Kenyon Martin padre e hijo no se confunden)
+NAME_ALIASES = {"kj martin": "kenyon martin", "isaac austin": "ike austin"}
 
 
 def norm_name_sql(col: str) -> str:
@@ -66,6 +70,7 @@ def _in_list(values: tuple[str, ...]) -> str:
 
 
 def build_participation_evidence(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    con.register("name_aliases", pd.DataFrame({"alias": list(NAME_ALIASES), "canonical": list(NAME_ALIASES.values())}))
     df = con.execute(
         f"""
         WITH p AS (
@@ -79,12 +84,18 @@ def build_participation_evidence(con: duckdb.DuckDBPyConnection) -> pd.DataFrame
             FROM {bronze.eoin('PlayerStatistics')}
         ), cand AS (
             SELECT p.game_id, p.nba_person_id, g.season, g.game_date, p.is_home,
-                   {norm_name_sql('p.player_name')} AS name_key,
+                   COALESCE(na.canonical, {norm_name_sql('p.player_name')}) AS name_key,
                    CASE WHEN p.is_home THEN g.home_pts ELSE g.away_pts END AS team_pts,
                    CASE WHEN p.is_home THEN g.away_pts ELSE g.home_pts END AS opp_pts,
                    comment IS NULL OR TRIM(comment) = '' AS blank, p.minutes IS NOT NULL AS zero_minutes
             FROM p JOIN silver_games g USING (game_id)
+            LEFT JOIN name_aliases na ON na.alias = {norm_name_sql('p.player_name')}
             WHERE g.season >= ? AND NOT ({PLAYED_SQL})
+        ), active AS (
+            -- jugadores con algún partido con estadísticas esa temporada
+            SELECT DISTINCT g.season, p.nba_person_id
+            FROM p JOIN silver_games g USING (game_id)
+            WHERE g.season >= ? AND ({PLAYED_SQL})
         ), pbp_all AS (
             SELECT {bronze.gid('game_id')} AS game_id, eventmsgtype, eventmsgactiontype,
                    player1_id, player2_id, player3_id
@@ -101,10 +112,11 @@ def build_participation_evidence(con: duckdb.DuckDBPyConnection) -> pd.DataFrame
             FROM pbp_court UNPIVOT (pid FOR slot IN (player1_id, player2_id, player3_id))
         ), hoopr_rows AS (
             SELECT season, game_date, home_away = 'home' AS is_home, team_score, opponent_team_score,
-                   {norm_name_sql('athlete_display_name')} AS name_key,
+                   COALESCE(na.canonical, {norm_name_sql('athlete_display_name')}) AS name_key,
                    -- sin minutos y sin marca de DNP, ESPN no dice si jugó: nulo, no "no jugó"
                    CASE WHEN did_not_play THEN FALSE WHEN minutes IS NOT NULL THEN TRUE END AS played
-            FROM read_parquet({sql_path(HOOPR_PLAYER_BOX)}, union_by_name = true)
+            FROM read_parquet({sql_path(HOOPR_PLAYER_BOX)}, union_by_name = true) r
+            LEFT JOIN name_aliases na ON na.alias = {norm_name_sql('r.athlete_display_name')}
             WHERE did_not_play IS NOT NULL
         ), hoopr AS (
             SELECT game_date, is_home, team_score, opponent_team_score, name_key, BOOL_OR(played) AS hoopr_played
@@ -122,9 +134,13 @@ def build_participation_evidence(con: duckdb.DuckDBPyConnection) -> pd.DataFrame
                BOOL_OR(CASE WHEN pg.game_id IS NULL THEN NULL ELSE pp.nba_person_id IS NOT NULL END) AS in_pbp,
                -- el jugador no sale en un box score de ESPN sin inactivos: no jugó (2026: Eoin le pone 0 minutos a
                -- 128 que no jugaron). En 2006-2012 ESPN lista también a los inactivos y no salir no dice nada; y
-               -- tampoco si su nombre no cruza nunca esa temporada (Kenyon Martin Jr. es "KJ Martin" en ESPN)
+               -- tampoco si su nombre no cruza nunca esa temporada pese a haber jugado (ESPN lo escribe distinto:
+               -- "Luigi Datome"). Quien no jugó ningún partido en la temporada no puede salir en ESPN: no jugó
+               -- (Kyrie Irving, Haliburton 2026; revisiones finales de Codex y Antigravity de la PR #3)
                BOOL_OR(CASE WHEN h.name_key IS NOT NULL THEN h.hoopr_played
-                            WHEN hg.game_date IS NOT NULL AND hn.name_key IS NOT NULL THEN FALSE END) AS hoopr_played
+                            WHEN hg.game_date IS NOT NULL
+                                 AND (hn.name_key IS NOT NULL OR ac.nba_person_id IS NULL) THEN FALSE
+                       END) AS hoopr_played
         FROM cand c
         LEFT JOIN pbp_games pg ON pg.game_id = c.game_id
         LEFT JOIN pbp_people pp ON pp.game_id = c.game_id AND pp.nba_person_id = c.nba_person_id
@@ -134,10 +150,12 @@ def build_participation_evidence(con: duckdb.DuckDBPyConnection) -> pd.DataFrame
         LEFT JOIN hoopr_games hg ON hg.game_date = c.game_date AND hg.is_home = c.is_home
                                 AND hg.team_score = c.team_pts AND hg.opponent_team_score = c.opp_pts
         LEFT JOIN hoopr_names hn ON hn.season = c.season AND hn.name_key = c.name_key
+        LEFT JOIN active ac ON ac.season = c.season AND ac.nba_person_id = c.nba_person_id
         GROUP BY 1, 2
         """,
-        [FIRST_EVIDENCE_SEASON, MIN_PBP_EVENTS, *ESPN_LISTS_INACTIVES, MAX_PERSON_ID],
+        [FIRST_EVIDENCE_SEASON, FIRST_EVIDENCE_SEASON, MIN_PBP_EVENTS, *ESPN_LISTS_INACTIVES, MAX_PERSON_ID],
     ).df()
+    con.unregister("name_aliases")
     for c in ("zero_minutes", "in_pbp", "hoopr_played"):
         df[c] = df[c].astype("boolean")
     return df

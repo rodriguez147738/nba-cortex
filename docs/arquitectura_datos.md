@@ -94,17 +94,22 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
       confirma (sustituciones anuladas de 1997-98: Shane Heal).
     - **hoopR (ESPN)**, en tres estados: jugó (minutos conocidos), no jugó (`did_not_play`, o no sale en un box score
       que deja fuera a los inactivos: todos los años salvo 2006-2012) o no dice nada (sin marca de DNP y sin minutos,
-      como en 2006-2012 a quien jugó menos de 30 s; o un nombre que ESPN escribe distinto, como "KJ Martin"). El partido
-      se identifica por fecha, lado y marcador, y el jugador por nombre normalizado.
+      como en 2006-2012 a quien jugó menos de 30 s; o un jugador que jugó esa temporada pero cuyo nombre ESPN escribe
+      distinto, como "Luigi Datome"). Quien no jugó ningún partido en la temporada y no sale en ESPN no jugó (Kyrie
+      Irving, Haliburton 2026). El partido se identifica por fecha, lado y marcador, y el jugador por nombre
+      normalizado, con una tabla de equivalencias verificadas (`NAME_ALIASES`: "KJ Martin", "Isaac Austin").
     - **0 minutos en Eoin** frente a minutos vacíos: hasta 2023 separa sin excepción a quien pisó la pista (Eddie
       House, 2 s en 0040700306) de quien no. Solo decide si hoopR no dice nada: en 2026 Eoin pone 0 minutos a 128
       jugadores que no jugaron.
-  - **Cuadre con Basketball-Reference**: los partidos por jugador y temporada coinciden con los de BBRef en 1997-2026
-    salvo en 12 temporadas de jugador de unas 20.600 (13 partidos, choques entre el jugada a jugada y hoopR). Antes de
-    1997 Eoin confunde a veces a dos jugadores con el mismo ID: se quitan los partidos en un equipo en el que BBRef no
-    tiene al jugador esa temporada (73 del "Greg Smith" de HOU en 1974) y, si sale con dos equipos el mismo día, la
-    fila del equipo que tiene partidos de más (`drop_contradicted_by_bbref` en `src/silver/games.py`). Quedan unas 400
-    actuaciones de más en 178 temporadas de jugador (el "Dwight Jones" de HOU en 1980 tiene 45 partidos; BBRef, 21) y
+  - **Cuadre con Basketball-Reference**: los partidos por jugador y temporada coinciden con los de BBRef en 1997-2026,
+    comparando en las dos direcciones, salvo en 11 temporadas de jugador de unas 20.600, con un partido de más cada
+    una: el jugada a jugada y los 0 minutos de Eoin dicen que jugó y hoopR y BBRef que no. Quedan fuera los 41
+    jugadores sin cruce NBA-BBRef (tarea T-05). Si BBRef no tiene al jugador en el equipo de la fila pero sí en el
+    rival, la fila se pasa al rival (3 en toda la historia: Marciulionis, DEN en 1997; Mikan 1951; Garmaker 1960).
+    Antes de 1997 Eoin confunde a veces a dos jugadores con el mismo ID: se quitan los partidos en un equipo en el que
+    BBRef no tiene al jugador esa temporada (73 del "Greg Smith" de HOU en 1974) y, si sale con dos equipos el mismo
+    día, la fila del equipo que tiene partidos de más (`drop_contradicted_by_bbref` en `src/silver/games.py`). Quedan
+    unas 400 actuaciones de más en 179 temporadas de jugador (el "Dwight Jones" de HOU en 1980 tiene 45 partidos; BBRef, 21) y
     faltan muchas de los años 40 y 50, que la fuente no tiene. Dos equipos el mismo día: Shawn Marion, Hawks–Heat del
     19-12-2007, cuyo final se repitió en marzo de 2008 con Marion ya en MIA (real), y Dave Gambee el 9-2-1960 (cuadra
     con BBRef en los dos equipos).

@@ -340,6 +340,19 @@ def test_participation_and_absences_second_round(gold):
             ("0021200244", "Gustavo Ayon"))
     assert q(gold, f"SELECT COUNT(*) FROM fact_player_game WHERE (game_id, player_name) IN {real}")[0][0] == 4
     assert q(gold, f"SELECT COUNT(*) FROM fact_player_game_absence WHERE (game_id, player_name) IN {real}")[0][0] == 0
+    # Revisiones finales: lesionados toda la 2025-26 con 0 minutos en Eoin y fuera del box score de ESPN no juegan
+    # (8 filas); las ausencias de nombres que ESPN escribe distinto (KJ Martin, Isaac Austin) se conservan; y el
+    # partido que Eoin pone en el lado equivocado pasa al equipo de BBRef (Marciulionis, DEN)
+    out_2026 = ("Kyrie Irving", "Tyrese Haliburton", "Fred VanVleet", "Dante Exum", "Thomas Sorber")
+    assert q(gold, f"""SELECT COUNT(*) FROM fact_player_game WHERE season = 2026 AND season_type = 'regular'
+                       AND player_name IN {out_2026}""")[0][0] == 0
+    assert q(gold, """SELECT COUNT(*) FROM fact_player_game WHERE season = 2026 AND player_name LIKE 'Nikola %ri%ic'
+                      AND team_abbr = 'ATL'""")[0][0] == 0
+    assert q(gold, """SELECT COUNT(*) FROM fact_player_game_absence
+                      WHERE (game_id = '0022100037' AND player_name LIKE 'Kenyon Martin%')
+                         OR (game_id = '0020000303' AND player_name LIKE '% Austin')""")[0][0] == 2
+    assert q(gold, """SELECT team_abbr FROM fact_player_game WHERE game_id = '0029600070'
+                      AND player_id = 'marcisa01'""") == [("DEN",)]
     giannis = q(gold, """SELECT COUNT(*) FROM fact_player_game WHERE player_id = 'antetgi01' AND season = 2021
                          AND season_type = 'regular'""")[0][0]
     assert giannis == 61
@@ -366,19 +379,26 @@ def test_participation_and_absences_second_round(gold):
 def test_player_games_reconcile_with_bbref_season_totals(gold):
     """Partidos por jugador y temporada = los de Basketball-Reference (3ª revisión de Codex de la PR #3).
 
-    1997-2026: cuadran todos salvo 12 temporadas de jugador sobre unas 20.600 (13 partidos). Casi todas son filas en
-    las que el jugada a jugada y los 0 minutos de Eoin dicen que jugó y hoopR y BBRef que no; y Marciulionis 1997, con
-    un partido asignado en origen a CLE, equipo en el que BBRef no lo tiene. Antes de 1997 Eoin confunde a jugadores
-    con el mismo ID: se quitan los partidos en equipos en los que BBRef no tiene al jugador (Greg Smith, HOU 1974).
+    1997-2026, en las dos direcciones (también jugadores que BBRef no tiene esa temporada, como un lesionado todo el
+    año): solo difieren 11 temporadas de jugador sobre unas 20.600, con un partido de más cada una. Son filas en las
+    que el jugada a jugada y los 0 minutos de Eoin dicen que jugó y hoopR y BBRef que no. Los jugadores sin cruce
+    NBA-BBRef (tarea T-05) quedan fuera. Antes de 1997 Eoin confunde a jugadores con el mismo ID: se quitan los
+    partidos en equipos en los que BBRef no tiene al jugador (Greg Smith, HOU 1974).
     """
     by_player = """WITH b AS (SELECT season, season_type, player_id, COUNT(*) AS n FROM fact_player_game
                               WHERE player_id IS NOT NULL AND season BETWEEN {lo} AND {hi}
                                 AND season_type IN ('regular', 'playoffs') GROUP BY ALL),
-                        s AS (SELECT season, season_type, player_id, g FROM fact_player_season WHERE is_season_total)
-                   SELECT COUNT(*), COALESCE(SUM(ABS(n - g)), 0), COUNT(*) FILTER (WHERE n < g)
-                   FROM b JOIN s USING (season, season_type, player_id) WHERE n <> g"""
-    seasons, games, missing = q(gold, by_player.format(lo=1997, hi=paths.LAST_COMPLETE_SEASON))[0]
-    assert seasons <= 15 and games <= 16 and missing <= 2
+                        s AS (SELECT s.season, s.season_type, s.player_id, s.g
+                              FROM fact_player_season s JOIN dim_player d USING (player_id)
+                              WHERE s.is_season_total AND d.nba_person_id IS NOT NULL
+                                AND s.season BETWEEN {lo} AND {hi})
+                   SELECT COUNT(*), COALESCE(SUM(ABS(COALESCE(n, 0) - COALESCE(g, 0))), 0),
+                          COUNT(*) FILTER (WHERE COALESCE(n, 0) < COALESCE(g, 0)),
+                          COUNT(*) FILTER (WHERE g IS NULL)
+                   FROM b FULL JOIN s USING (season, season_type, player_id)
+                   WHERE COALESCE(n, 0) <> COALESCE(g, 0)"""
+    seasons, games, missing, not_in_bbref = q(gold, by_player.format(lo=1997, hi=paths.LAST_COMPLETE_SEASON))[0]
+    assert seasons <= 12 and games <= 12 and missing == 0 and not_in_bbref == 0
     # ningún partido en un equipo en el que BBRef no tiene a ese jugador esa temporada
     stray = q(gold, f"""
         SELECT COUNT(*) FROM fact_player_game p

@@ -333,6 +333,14 @@ PLAYED_SQL = (
     + " + ".join(f"COALESCE({c}, 0)" for c in ["pts", "fga", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"])
     + " > 0"
 )
+# Sin nada registrado, jugó según las otras fuentes (`e` = silver.player_game_evidence; ver participation.py): el
+# jugada a jugada (por ID) manda, pero un comentario de ausencia ("DNP - Coach's Decision") solo cede si hoopR no dice
+# que no jugó (sustituciones anuladas de 1997-98: Shane Heal 0029600280). Sin jugada a jugada, en una fila sin
+# comentario decide hoopR y, si no dice nada, los 0 minutos de Eoin (unos segundos en pista: Eddie House 0040700306).
+EVIDENCE_PLAYED_SQL = (
+    "((COALESCE(e.in_pbp, FALSE) AND (COALESCE(e.blank, FALSE) OR COALESCE(e.hoopr_played, TRUE)))"
+    " OR (e.in_pbp IS NULL AND COALESCE(e.blank, FALSE) AND COALESCE(e.hoopr_played, e.zero_minutes, FALSE)))"
+)
 
 
 def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
@@ -359,14 +367,7 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
             -- sin estadísticas también jugó si otra fuente lo vio en pista (silver.player_game_evidence): unos
             -- segundos sin registrar nada (Lakers–Grizzlies 0042200151, revisión de Codex de la PR #3)
             LEFT JOIN silver_player_game_evidence e USING (game_id, nba_person_id)
-            -- el jugada a jugada (por ID) manda; un comentario de ausencia solo cede si ninguna otra fuente dice que
-            -- no jugó (sustituciones anuladas de 1997-98: Shane Heal 0029600280). Sin jugada a jugada decide hoopR y,
-            -- si no dice nada, los 0 minutos de Eoin (unos segundos en pista: Eddie House 0040700306). Ver
-            -- participation.py.
-            WHERE ({PLAYED_SQL})
-               OR (COALESCE(e.in_pbp, FALSE)
-                   AND (e.blank OR e.zero_minutes OR COALESCE(e.hoopr_played, TRUE)))
-               OR (e.in_pbp IS NULL AND COALESCE(e.blank, FALSE) AND COALESCE(e.hoopr_played, e.zero_minutes))
+            WHERE ({PLAYED_SQL}) OR {EVIDENCE_PLAYED_SQL}
         )
         SELECT j.game_id, j.season, j.season_type, j.game_date, j.nba_person_id, x.player_id, j.player_name,
                j.franchise_id, t.team_abbr,
@@ -392,17 +393,20 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
 
 def drop_contradicted_by_bbref(df: pd.DataFrame, bbref: pd.DataFrame,
                                last_complete: int = paths.LAST_COMPLETE_SEASON) -> pd.DataFrame:
-    """Quita las filas de partido que Basketball-Reference contradice (3ª revisión de Codex de la PR #3).
+    """Corrige o quita las filas de partido que Basketball-Reference contradice (revisiones de Codex de la PR #3).
 
     Antes de 1997 Eoin confunde a veces dos jugadores con el mismo ID: el "Greg Smith" de HOU en 1974 (73 partidos;
     BBRef solo lo tiene en POR) o el "Dwight Jones" de HOU en 1980 (69 partidos; BBRef, 21). Con una temporada completa
     y el jugador presente en BBRef en ese tipo de temporada:
-    1) se quita la fila si BBRef no tiene al jugador en ese equipo esa temporada;
+    0) si BBRef no tiene al jugador en el equipo de la fila pero sí en el rival de ese partido, la fila está en el lado
+       equivocado y se pasa al rival (Marciulionis, DEN en 0029600070: Eoin lo pone en CLE);
+    1) si no, se quita la fila si BBRef no tiene al jugador en ese equipo esa temporada;
     2) si el jugador sale con dos equipos el mismo día, se quita la fila del equipo con más partidos de los que da
        BBRef, siempre que el otro tenga menos exceso (Shawn Marion, 2007-12-19 con PHO y MIA, cuadra en los dos: es el
        partido Hawks–Heat repetido y se quedan ambos).
     Sin player_id, sin BBRef (play-in) o en la temporada en curso no se toca nada.
     """
+    df = _move_to_bbref_side(df, bbref, last_complete)
     rows = df.assign(_row=range(len(df)))
     con = duckdb.connect()
     con.register("pg", rows[["_row", "season", "season_type", "player_id", "team_abbr", "nba_person_id",
@@ -432,6 +436,44 @@ def drop_contradicted_by_bbref(df: pd.DataFrame, bbref: pd.DataFrame,
     ).df()["_row"]
     con.close()
     return df[~rows["_row"].isin(set(drop))].reset_index(drop=True)
+
+
+def _move_to_bbref_side(df: pd.DataFrame, bbref: pd.DataFrame, last_complete: int) -> pd.DataFrame:
+    """Pasa al equipo rival las filas que BBRef pone en el otro lado del partido (paso 0 de drop_contradicted_by_bbref)."""
+    rows = df.assign(_row=range(len(df)))
+    con = duckdb.connect()
+    con.register("pg", rows[["_row", "game_id", "season", "season_type", "player_id", "team_abbr", "franchise_id",
+                             "opp_franchise_id"]])
+    con.register("bbref", bbref)
+    moves = con.execute(
+        """
+        WITH bb AS (SELECT season, season_type, player_id, team_abbr FROM bbref WHERE team_abbr <> 'TOT'),
+        side AS (SELECT DISTINCT game_id, franchise_id, team_abbr FROM pg WHERE team_abbr IS NOT NULL)
+        SELECT pg._row, s.team_abbr AS new_abbr FROM pg
+        JOIN side s ON s.game_id = pg.game_id AND s.franchise_id = pg.opp_franchise_id
+        WHERE pg.player_id IS NOT NULL AND pg.season <= ?
+          AND NOT EXISTS (SELECT 1 FROM bb WHERE bb.season = pg.season AND bb.season_type = pg.season_type
+                            AND bb.player_id = pg.player_id AND bb.team_abbr = pg.team_abbr)
+          AND EXISTS (SELECT 1 FROM bb WHERE bb.season = pg.season AND bb.season_type = pg.season_type
+                        AND bb.player_id = pg.player_id AND bb.team_abbr = s.team_abbr)
+        """,
+        [last_complete],
+    ).df()
+    con.close()
+    if moves.empty:
+        return df
+    df = df.copy()
+    idx = moves["_row"].to_numpy()
+    own, opp = df["franchise_id"].iloc[idx].to_numpy(), df["opp_franchise_id"].iloc[idx].to_numpy()
+    pos = {c: df.columns.get_loc(c) for c in ("franchise_id", "opp_franchise_id", "team_abbr", "is_home", "win")}
+    df.iloc[idx, pos["franchise_id"]] = opp
+    df.iloc[idx, pos["opp_franchise_id"]] = own
+    df.iloc[idx, pos["team_abbr"]] = moves["new_abbr"].to_numpy()
+    for col in ("is_home", "win"):
+        values = df[col].iloc[idx]
+        df.iloc[idx, pos[col]] = (~values.to_numpy() if df[col].dtype == bool
+                                  else values.map(lambda v: v if pd.isna(v) else not v).to_numpy())
+    return df
 
 
 def clean_unrecorded_minutes(df: pd.DataFrame) -> pd.Series:
