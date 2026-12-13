@@ -7,8 +7,11 @@ Fuentes:
 - Wyatt inactive_players (2005-06 a 2022-23): lista oficial de inactivos, sin motivo. Se añade si Eoin no trae a ese
   jugador en ese partido con comentario.
 - Eoin sin comentario y sin participación (2021-22 entera, unas 1.000 por temporada en las demás): dnp con categoría
-  `unknown`, salvo que Wyatt lo dé como inactivo.
-La cobertura no es uniforme: los inactivos de Wyatt solo existen de 2006 a 2023 (ver docs/arquitectura_datos.md).
+  `unknown` solo si otra fuente confirma que no jugó (jugada a jugada de Wyatt o hoopR; ver participation.py), y
+  salvo que Wyatt lo dé como inactivo.
+Controles (revisión de Codex de la PR #3): el equipo que falta en origen se deduce de la localía; no es ausente quien
+jugó ese mismo día con otro equipo, ni quien esa temporada estuvo en otros equipos y nunca en este.
+La cobertura no es uniforme (ver docs/arquitectura_datos.md).
 Sirve para saber quién faltó y por qué (Chris Paul, partidos 6 y 7 de la final del Oeste de 2018: lesión), base del
 impacto "con y sin" un jugador y de los what-if. Antes de 1996-97 no hay registro de ausencias.
 """
@@ -22,25 +25,28 @@ import pandas as pd
 from src.common import bronze
 
 STATUS = {"DNP": "dnp", "DND": "dnd", "DNT": "dnt", "NWT": "nwt", "INACTIVE": "inactive"}
-# Orden de prioridad: el primer patrón que encaja decide la categoría. La lesión va antes que el descanso: "Rest -
-# Sore Lower Back" o "Right Knee Rest" son la gestión de una dolencia concreta, no descanso sin más.
+# Orden de prioridad: el primer patrón que encaja decide la categoría.
+# - La lesión va antes que el descanso ("Rest - Sore Lower Back" o "Right Knee Rest" son la gestión de una dolencia
+#   concreta) y antes que "no está con el equipo" ("Not With Team - Ruptured Right Patella Tendon" es una lesión).
+# - "Planned Recovery Day" es descanso: "recovery" a secas no se toma como lesión.
 CATEGORIES = [
     ("suspension", r"suspen|disciplin|team rules|conduct detrimental"),
     ("coach_decision", r"coach"),
     ("personal", r"personal|family|bereave|birth of|paternity|funeral"),
-    ("not_with_team", r"not with team|g league|assignment|two-way|g-league|\btrade"),
     ("injury_illness", r"injur|illness|sick|virus|covid|protocol|surgery|sprain|strain|sore|fracture|broken|"
-                       r"concussion|tendin|contusion|bruise|knee|ankle|hamstring|groin|calf|achilles|wrist|finger|"
-                       r"thumb|shoulder|elbow|quad|spasm|inflammation|rehab|plantar|meniscus|infection|respiratory|"
-                       r"hernia|poison|recondition|migraine|headache|dehydrat|stomach|gastro|nausea|append|lacerat|"
-                       r"disloc|stress reaction|cardiac|heart|clot|abdominal|oblique|lumbar|nerve|vertigo|"
-                       r"throat|influenza|metacarp|fractu|thigh|cornea|osteitis|health and safety|herniated|"
+                       r"concussion|tendin|tendon|contusion|bruise|knee|ankle|hamstring|groin|calf|achilles|wrist|"
+                       r"finger|thumb|shoulder|elbow|quad|spasm|inflammation|rehab|plantar|meniscus|infection|"
+                       r"respiratory|hernia|poison|recondition|migraine|headache|dehydrat|stomach|gastro|nausea|"
+                       r"append|lacerat|disloc|stress reaction|cardiac|heart|clot|abdominal|oblique|lumbar|nerve|"
+                       r"vertigo|throat|influenza|metacarp|fractu|thigh|cornea|osteitis|health and safety|herniated|"
+                       r"bronchit|pneumon|asthma|discectomy|patell|ruptur|surg|pulmonary|lung|kidney|"
                        # palabras cortas, solo enteras ("leg" no debe encajar en "college", ni "disc" en "disciplinary")
                        r"\b(?:ill|flu|torn|tear|foot|toe|hip|hand|neck|rib|heel|leg|eye|nose|jaw|acl|mcl|disc|disk|"
-                       r"recovery|recovering|inj)\b|"
+                       r"inj)\b|"
                        # "back" es la espalda, no el "back-to-back" del descanso
                        r"(?<!to-)(?<!to )\bback\b(?!-to-back| to back)"),
-    ("rest", r"\brest\b|load management"),
+    ("not_with_team", r"not with team|g league|assignment|two-way|g-league|\btrade"),
+    ("rest", r"\brest\b|load management|recovery day"),
 ]
 # El comentario empieza por el estado: "DNP - Coach's Decision", "DND - Rest", "NWT_LEAGUE_SUSPENSION",
 # "Did Not Dress", "DNT - Flu"…
@@ -73,25 +79,24 @@ def build_player_game_absences(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         f"""
         SELECT {bronze.gid('gameId')} AS game_id, CAST(personId AS BIGINT) AS nba_person_id,
                TRIM(COALESCE(firstName, '') || ' ' || COALESCE(lastName, '')) AS player_name,
-               CAST(playerteamId AS BIGINT) AS franchise_id, comment
+               CAST(playerteamId AS BIGINT) AS src_franchise_id, home = 1 AS is_home, comment
         FROM {bronze.eoin('PlayerStatistics')}
         """
     ).df()
     blank = eoin["comment"].fillna("").str.strip().eq("")
     eoin = pd.concat([eoin.drop(columns="comment"), classify(eoin["comment"])], axis=1).assign(source="eoin")
-    # Fila sin comentario: en 2021-22 Eoin no trae ningún comentario (6.482 filas con 0 minutos) y en el resto de
-    # temporadas faltan 500-1.600 al año. Si el jugador no figura como participante (NOT EXISTS abajo), estaba en el
-    # partido y no jugó: dnp con motivo desconocido. Solo desde 1997, como el resto de ausencias.
+    # Fila sin comentario (2021-22 entera; unas 1.000 por temporada en las demás): dnp con motivo desconocido, pero
+    # solo si otra fuente confirma que no jugó (silver.player_game_evidence; filtro abajo).
     eoin.loc[blank, ["status", "category"]] = ["dnp", "unknown"]
     eoin["blank"] = blank
     wyatt = con.execute(
         f"""
         SELECT {bronze.gid('game_id')} AS game_id, CAST(player_id AS BIGINT) AS nba_person_id,
                TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS player_name,
-               CAST(team_id AS BIGINT) AS franchise_id
+               CAST(team_id AS BIGINT) AS src_franchise_id
         FROM {bronze.wyatt('inactive_players')}
         """
-    ).df().assign(status="inactive", category="unknown", reason=pd.NA, source="wyatt", blank=False)
+    ).df().assign(status="inactive", category="unknown", reason=pd.NA, source="wyatt", blank=False, is_home=pd.NA)
     # Wyatt solo cede ante una fila de Eoin con comentario: un inactivo oficial dice más que una fila en blanco
     commented = eoin[~eoin["blank"]]
     known = set(zip(commented["game_id"], commented["nba_person_id"], strict=True))
@@ -105,18 +110,44 @@ def build_player_game_absences(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     con.register("absences_raw", both)
     df = con.execute(
         """
-        SELECT a.game_id, g.season, g.season_type, g.game_date, a.nba_person_id, x.player_id, a.player_name,
+        WITH a AS (
+            -- equipo: el de origen o, si falta (2001, 2022…: 8.385 filas), el de su lado de la pista
+            SELECT r.*, g.season, g.season_type, g.game_date,
+                   COALESCE(CAST(r.src_franchise_id AS BIGINT),
+                            CASE WHEN r.is_home THEN g.home_franchise_id
+                                 WHEN NOT r.is_home THEN g.away_franchise_id END) AS franchise_id,
+                   g.home_franchise_id, g.away_franchise_id
+            FROM absences_raw r JOIN silver_games g USING (game_id)
+        )
+        SELECT a.game_id, a.season, a.season_type, a.game_date, a.nba_person_id, x.player_id, a.player_name,
                a.franchise_id, t.team_abbr, a.status, a.category, a.reason, a.source
-        FROM absences_raw a
-        JOIN silver_games g USING (game_id)
+        FROM a
         LEFT JOIN xref_players x ON x.nba_person_id = a.nba_person_id
-        LEFT JOIN xref_teams t ON t.season = g.season AND t.franchise_id = a.franchise_id
+        LEFT JOIN xref_teams t ON t.season = a.season AND t.franchise_id = a.franchise_id
+        LEFT JOIN silver_player_game_evidence e ON e.game_id = a.game_id AND e.nba_person_id = a.nba_person_id
         -- si el jugador aparece como participante en ese partido, no es una ausencia
         WHERE NOT EXISTS (SELECT 1 FROM silver_player_games p
                           WHERE p.game_id = a.game_id AND p.nba_person_id = a.nba_person_id)
-          AND (a.franchise_id IN (g.home_franchise_id, g.away_franchise_id))
-          AND (NOT a.blank OR g.season >= 1997)
-        ORDER BY g.game_date, a.game_id, t.team_abbr, a.player_name
+          AND a.franchise_id IN (a.home_franchise_id, a.away_franchise_id)
+          -- fila sin comentario: solo desde 1997 y si otra fuente confirma que no jugó
+          AND (NOT a.blank OR (a.season >= 1997 AND (e.in_pbp = FALSE OR e.hoopr_played = FALSE)))
+          -- el mismo día jugó con otro equipo (traspaso): la fila de origen está en el equipo equivocado
+          AND NOT EXISTS (SELECT 1 FROM silver_player_games p
+                          WHERE p.nba_person_id = a.nba_person_id AND p.game_date = a.game_date
+                            AND p.franchise_id <> a.franchise_id)
+          -- equipo en el que no estuvo esa temporada (Joe Smith, DNP de MIL en los playoffs de 2003 jugando en
+          -- MIN): se descarta si el jugador tiene temporada en otros equipos y en este no. Sin ninguna fila de
+          -- temporada (lesionado todo el año: Klay Thompson 2020) se conserva.
+          AND NOT (EXISTS (SELECT 1 FROM silver_player_seasons s
+                           WHERE s.season = a.season AND s.season_type = 'regular' AND s.player_id = x.player_id
+                             AND s.team_abbr <> 'TOT')
+                   AND NOT EXISTS (SELECT 1 FROM silver_player_seasons s
+                                   WHERE s.season = a.season AND s.season_type = 'regular'
+                                     AND s.player_id = x.player_id AND s.team_abbr = t.team_abbr))
+          -- aún no había debutado (0040200111, de 2003, trae en origen la lista de 2004: T.J. Ford, Planinic)
+          AND NOT COALESCE(a.season < (SELECT MIN(s.season) FROM silver_player_seasons s
+                                       WHERE s.player_id = x.player_id AND s.season_type = 'regular'), FALSE)
+        ORDER BY a.game_date, a.game_id, t.team_abbr, a.player_name
         """
     ).df()
     con.unregister("absences_raw")

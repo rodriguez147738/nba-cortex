@@ -27,8 +27,9 @@ con **la misma forma JSON** que aquí; por eso cambiar una respuesta exige una P
 | `GET /playoffs/{season}/odds?scenario=base` | F1, F6 | probabilidades por ronda de cada equipo |
 | `GET /playoffs/series/{series_id}/importance` | F8 | importancia de cada jugador en la serie y dificultad |
 | `GET /playoffs/{season}/title-run` | F8 | jugadores más determinantes del campeón |
-| `GET /awards/{award}/{season}?weight_stats=0.7` | F2, F3 | `award ∈ {mvp, dpoy}`; top 25 para ese reparto de pesos + votación real como referencia |
-| `GET /whatif/scenarios` | F6 | escenarios disponibles |
+| `GET /leaders/{season}?stat=pts&season_type=regular` | F4, F5 | líderes de una estadística de una lista cerrada (`pts`, `trb`, `ast`, `stl`, `blk`, `fg3`, `per`, `ws`, `bpm`…; las que no existían en esa época devuelven 422) |
+| `GET /awards/{award}/{season}?weight_stats=0.7` | F2, F3 | `award ∈ {mvp, dpoy}`, `season ≥ 1974`; top 25 para ese reparto de pesos (la web muestra 10) + votación real como referencia cuando existe (MVP 1956+, DPOY 1983+) |
+| `GET /whatif/scenarios` | F6 | escenarios con `available` y `unavailable_reason` (p. ej. Lillard por Curry en 2020 y 2021: sin playoffs de GSW) |
 | `GET /archetypes?season=2016` | F7 | puntos del mapa de arquetipos |
 
 ## Ejemplo de respuesta: `GET /games?date=2007-11-14`
@@ -48,4 +49,4 @@ con **la misma forma JSON** que aquí; por eso cambiar una respuesta exige una P
 
 El servidor MCP (`src/mcp_server/`) expone las mismas consultas como herramientas con argumentos tipados:
 `search_player`, `player_season_stats`, `game_box_score`, `games_on_date`, `playoff_bracket`, `season_leaders`
-(estadística de una lista cerrada), `award_ranking`, `series_importance`. RAG solo sobre el glosario y las notas de datos.
+(= `/leaders`), `award_ranking`, `series_importance`. RAG solo sobre el glosario y las notas de datos.

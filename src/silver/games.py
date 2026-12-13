@@ -354,7 +354,11 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
                    COALESCE(p.src_franchise_id,
                             CASE WHEN p.src_is_home THEN g.home_franchise_id ELSE g.away_franchise_id END) AS franchise_id
             FROM p JOIN silver_games g USING (game_id)
-            WHERE {PLAYED_SQL}
+            -- sin estadísticas también jugó si otra fuente lo vio en pista (silver.player_game_evidence): unos
+            -- segundos sin registrar nada (Lakers–Grizzlies 0042200151, revisión de Codex de la PR #3)
+            LEFT JOIN silver_player_game_evidence e USING (game_id, nba_person_id)
+            WHERE ({PLAYED_SQL}) OR COALESCE(e.in_pbp, FALSE)
+               OR (COALESCE(e.blank, FALSE) AND COALESCE(e.hoopr_played, FALSE))
         )
         SELECT j.game_id, j.season, j.season_type, j.game_date, j.nba_person_id, x.player_id, j.player_name,
                j.franchise_id, t.team_abbr,

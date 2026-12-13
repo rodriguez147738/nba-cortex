@@ -12,8 +12,8 @@ TABLES = {
                         "Cruce abreviatura BBRef ↔ franchise_id; ¿jugó playoffs? Clasificación final 1947-2026: división y puesto en "
                         "ella, puesto en la liga (`league_rank`, por % de victorias) y, desde 1971, conferencia y puesto en la conferencia "
                         "(hasta 1970 la `division` es el grupo de la liga: Eastern, Western, Central). La temporada en curso hereda "
-                        "conferencia y división, no los puestos. En la época del play-in los puestos 7-10 no son la cabeza de serie final. "
-                        "Son puestos finales: no usarlos como variable para predecir esa misma temporada."),
+                        "conferencia y división, no los puestos. Los puestos de conferencia y liga son por balance (empates compartidos), "
+                        "no la cabeza de serie. Son puestos finales: no usarlos como variable para predecir esa misma temporada."),
     "dim_player": ("1 fila por jugador NBA/BAA", "player_id", "Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`)."),
     "fact_game": ("1 fila por partido", "game_id", "Regular, playoffs y play-in 1947–2027. Marcador, local/visitante, asistencia y `series_id` (la eliminatoria de cada partido de playoffs)."),
     "fact_team_game": ("1 fila por equipo y partido", "game_id, franchise_id", "Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL."),

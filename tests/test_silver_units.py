@@ -234,15 +234,30 @@ def test_absence_comments_are_classified():
     comments = pd.Series(["DNP - Coach's Decision", "DND - Sprained Left Ankle", "NWT - Personal", "DND - Rest",
                           "Inactive - Injury/Illness", "NWT_LEAGUE_SUSPENSION", "DNT - Flu", "DNP_TRADE",
                           "DND - College Night", "no memo for staff", None, "DNP - Disciplinary Reasons",
-                          "DND - Rest - Sore Lower Back", "DND - Rest (back-to-back)", "DND", "DNP - Herniated Disc"])
+                          "DND - Rest - Sore Lower Back", "DND - Rest (back-to-back)", "DND", "DNP - Herniated Disc",
+                          "NWT - Ruptured Right Patella Tendon", "DND - Bronchitis", "DND - Planned Recovery Day"])
     out = classify(comments)
     assert out["status"].tolist() == ["dnp", "dnd", "nwt", "dnd", "inactive", "nwt", "dnt", "dnp", "dnd", "other", "other",
-                                      "dnp", "dnd", "dnd", "dnd", "dnp"]
+                                      "dnp", "dnd", "dnd", "dnd", "dnp", "nwt", "dnd", "dnd"]
     assert out["category"].tolist() == ["coach_decision", "injury_illness", "personal", "rest", "injury_illness",
                                         "suspension", "injury_illness", "not_with_team", "other", "other", "unknown",
-                                        "suspension", "injury_illness", "rest", "unknown", "injury_illness"]
+                                        "suspension", "injury_illness", "rest", "unknown", "injury_illness",
+                                        "injury_illness", "injury_illness", "rest"]
     assert out.loc[1, "reason"] == "Sprained Left Ankle"
     assert pd.isna(out.loc[10, "reason"])
+
+
+def test_names_comparable_between_nba_and_espn():
+    import duckdb
+
+    from src.silver.participation import norm_name_sql
+
+    con = duckdb.connect()
+    names = ["Lonnie Walker IV", "Nikola Jokić", "Juan Toscano-Anderson", "Gary Payton II", "D'Angelo  Russell",
+             "T.J. Ford", "Otto Porter Jr."]
+    got = [con.execute(f"SELECT {norm_name_sql('?')}", [n]).fetchone()[0] for n in names]
+    assert got == ["lonnie walker", "nikola jokic", "juan toscanoanderson", "gary payton", "dangelo russell",
+                   "tj ford", "otto porter"]
 
 
 def test_conference_ranking_allows_ties_only_as_ranking():

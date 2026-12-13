@@ -139,6 +139,17 @@ def _is_competition_ranking(ranks) -> bool:
     return all(v == r.index(v) + 1 for v in r)
 
 
+PLAYER_GAME_EVIDENCE = DataFrameSchema(
+    {
+        "game_id": Column(str),
+        "nba_person_id": Column("int64"),
+        "blank": Column(bool),
+        "in_pbp": Column("boolean", nullable=True),
+        "hoopr_played": Column("boolean", nullable=True),
+    },
+    unique=["game_id", "nba_person_id"],
+)
+
 PLAYER_GAME_ABSENCES = DataFrameSchema(
     {
         "game_id": Column(str),
@@ -187,17 +198,16 @@ TEAM_STANDINGS = DataFrameSchema(
         "w": Column(int, Check.ge(0)),
         "l": Column(int, Check.ge(0)),
         "win_pct": Column(float, Check.in_range(0, 1)),
-        "source": Column(str, Check.isin(["bbref", "nba_api"])),
     },
     unique=["season", "team_abbr"],
     checks=[
         Check(_divisions_match_era, error="conferencia o división que no corresponde a la época (conferencias desde 1971)"),
-        # ranking de competición: 1, 2, 2, 4… (empates sin deshacer en 1971-2001); nunca huecos de otro tipo
+        # ranking de competición por balance: 1, 2, 2, 4… (empates compartidos); nunca huecos de otro tipo
         Check(lambda d: _ranked(d, ["season", "conference"], "conference_rank"),
               error="puestos de conferencia que no forman un ranking (1, 2, 2, 4…)"),
         Check(lambda d: _ranked(d, ["season"], "league_rank"), error="puestos de liga que no forman un ranking"),
         # BBRef da el orden con los desempates ya aplicados: 1..n sin repetir
-        Check(lambda d: d[d["source"] == "bbref"].groupby(["season", "division"])["division_rank"]
+        Check(lambda d: d.groupby(["season", "division"])["division_rank"]
               .apply(lambda s: sorted(s.astype(int).tolist()) == list(range(1, len(s) + 1))).all(),
               error="puestos de división de BBRef que no son 1..n"),
     ],

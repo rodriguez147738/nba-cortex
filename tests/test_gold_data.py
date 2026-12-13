@@ -285,9 +285,32 @@ def test_absences_with_reasons(gold):
     assert other < 0.01
     # cobertura mínima por temporada (ver docs/arquitectura_datos.md): ~4 por partido sin la lista de inactivos de
     # Wyatt (1997-2005, 2024+), 8-11 con ella. Un hueco como el de 2021-22 sin comentarios bajaría de aquí.
-    thin = q(gold, """SELECT season FROM fact_player_game_absence WHERE season_type = 'regular' GROUP BY 1
-                      HAVING COUNT(*) / COUNT(DISTINCT game_id) < 3.5""")
+    # denominador: todos los partidos de la temporada, también los que no tienen ninguna ausencia
+    thin = q(gold, """SELECT g.season FROM fact_game g LEFT JOIN fact_player_game_absence a USING (game_id)
+                      WHERE g.season_type = 'regular' AND g.season BETWEEN 1997 AND 2026 GROUP BY 1
+                      HAVING COUNT(a.game_id) / COUNT(DISTINCT g.game_id) < 3.0""")  # mínimo real: 2000, 3,48
     assert thin == []
+
+
+def test_absences_regressions_from_review(gold):
+    """Casos de la revisión de Codex de la PR #3."""
+    # B1: entraron unos segundos sin estadísticas (sustituciones en el jugada a jugada y hoopR): participan
+    five = ("John Konchar", "Max Christie", "Lonnie Walker IV", "Shaquille Harrison", "Wenyen Gabriel")
+    played = q(gold, f"""SELECT COUNT(*) FROM fact_player_game WHERE game_id = '0042200151'
+                         AND player_name IN {five}""")[0][0]
+    absent = q(gold, f"""SELECT COUNT(*) FROM fact_player_game_absence WHERE game_id = '0042200151'
+                         AND player_name IN {five}""")[0][0]
+    assert (played, absent) == (5, 0)
+    # B2: Eoin sin equipo (2001, 2022): el equipo sale de la localía
+    finals = {r[0] for r in q(gold, "SELECT player_name FROM fact_player_game_absence WHERE game_id = '0042100406'")}
+    assert {"Moses Moody", "Jonathan Kuminga", "Daniel Theis", "James Wiseman"} <= finals
+    phx = {r[0] for r in q(gold, "SELECT player_name FROM fact_player_game_absence WHERE game_id = '0022101229'")}
+    assert {"Chris Paul", "Devin Booker"} <= phx
+    # I1: nadie ausente de un equipo el mismo día que juega con otro; ni de un equipo en el que no estuvo
+    assert q(gold, """SELECT COUNT(*) FROM fact_player_game_absence a JOIN fact_player_game p
+                      USING (nba_person_id, game_date) WHERE a.franchise_id <> p.franchise_id""")[0][0] == 0
+    assert q(gold, """SELECT COUNT(*) FROM fact_player_game_absence
+                      WHERE game_id = '0040200111' AND player_name IN ('Joe Smith', 'T.J. Ford')""")[0][0] == 0
 
 
 def test_conferences_and_eras(gold):
@@ -325,6 +348,12 @@ def test_final_standings_every_season(gold):
     assert q(gold, "SELECT COUNT(DISTINCT division) FROM dim_team_season WHERE season = 1950")[0][0] == 3
     # 1996: los Bulls de 72-10 son 1.º de liga
     assert q(gold, "SELECT league_rank FROM dim_team_season WHERE season = 1996 AND team_abbr = 'CHI'")[0][0] == 1
+    # puesto por balance, no cabeza de serie: 2021 GSW (39-33) 8.º y MEM (38-34) 9.º aunque el play-in los cruzara;
+    # 2005 DAL (58-24) 3.º y SEA (52-30) 4.º aunque SEA fuera cabeza de serie 3 como campeón de división
+    rows = q(gold, """SELECT season, team_abbr, conference_rank FROM dim_team_season
+                      WHERE (season = 2021 AND team_abbr IN ('GSW', 'MEM'))
+                         OR (season = 2005 AND team_abbr IN ('DAL', 'SEA')) ORDER BY 1, 3""")
+    assert rows == [(2005, "DAL", 3), (2005, "SEA", 4), (2021, "GSW", 8), (2021, "MEM", 9)]
 
 
 def test_unrecorded_player_minutes_are_null(gold):

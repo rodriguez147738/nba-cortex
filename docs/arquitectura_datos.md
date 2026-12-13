@@ -24,7 +24,8 @@ de verdad**, la más completa y fiable. Las demás se usan solo para rellenar hu
 | `team_seasons` playoffs | Agregado de `team_games` (1947–2026) | — | nba_api `playoffs_teams_*` (solo desde 1997) |
 | `playoff_series`, `champions` | Derivado de `games` de playoffs | — | `playoffs_series_1947_2026` y `nba_champions_1947_2026`, a los que les faltaban 5 campeones |
 | `player_game_absences` (jugador ausente en un partido, 1997+) | Eoin `PlayerStatistics.csv`: filas con `comment` (DNP, DND, NWT…) | Wyatt `inactive_players` (sin motivo) para los pares que Eoin no trae con comentario; filas de Eoin sin comentario ni participación como `dnp`/`unknown` | — |
-| `team_standings` (clasificación final, 1947–2026) | 1997+: nba_api `regular_season_standings_seeds_1997_2026` (puestos oficiales) | 1947–1996: Basketball-Reference (`scrape_bbref.py --only standings`). La temporada en curso hereda conferencia y división de la anterior (no los puestos) | BBRef 1997+ (descargado solo para contrastar) |
+| `team_standings` (clasificación final, 1947–2026) | Basketball-Reference (`scrape_bbref.py --only standings`) | La temporada en curso hereda conferencia y división de la anterior (no los puestos) | nba_api `regular_season_standings_seeds_1997_2026`: su `PlayoffRank` mezcla criterios (2021 incluye el play-in) |
+| `player_game_evidence` (¿jugó unos segundos?, 1997+) | Wyatt `play_by_play.csv` (por ID NBA) | hoopR `player_box` (`did_not_play`, cruce por fecha, lado y nombre) | — |
 | `award_votes`, `all_league_teams` | Sumitro (hasta 2025) | Basketball-Reference para 2026 | — |
 | `player_salaries` | Kaggle loganlauton (1991–2022) | Basketball-Reference (2023–2026) | — |
 | `players`, `player_xref` | Sumitro Career Info (ID de BBRef) | Eoin `Players.csv` (ID NBA, país y draft) | Wyatt `player`/`common_player_info`, que son un subconjunto |
@@ -85,7 +86,10 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   - **Duración del partido**: tiene que ser 48 + 5·prórrogas e igual para los dos equipos. Si el dato de equipo no
     encaja, se usa la suma de minutos de los jugadores y, si tampoco, queda nula.
   - **Participación**: un jugador con 0 minutos (redondeados) pero con cualquier estadística o un +/- distinto de 0
-    sí jugó (Prosper, playoffs 2024: 53 s en pista).
+    sí jugó (Prosper, playoffs 2024: 53 s en pista). Desde 1997, también jugó quien no tiene nada registrado pero
+    aparece en el jugada a jugada de Wyatt (por ID NBA) o, si la fila no tiene comentario, quien hoopR (ESPN) da como
+    participante (cruce por fecha, lado de la pista y nombre normalizado). Son 2.703 actuaciones de unos segundos,
+    como las de Lakers–Grizzlies 0042200151 (`silver.player_game_evidence`, `src/silver/participation.py`).
   - Filas fantasma con `teamId = 0`.
   - 1 votación de premio sin ID de jugador (Bobby Jones, 6º hombre 1983).
   - Salarios 2021-22 duplicados en el dataset de Kaggle (en jugadores y nóminas).
@@ -112,20 +116,26 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   Back" es lesión; "Rest (back-to-back)" es descanso). Sin motivo, la categoría es `unknown`. Un jugador que tiene
   línea estadística en el partido nunca figura como ausente. Uso: saber quién faltó en cada serie (Chris Paul, final
   del Oeste de 2018) para la simulación y el *what-if*.
-  - **Cobertura desigual**: unas 4 ausencias por partido en 1997-2005 y 2024-2026 (solo los comentarios de Eoin) y
-    8-11 en 2006-2023 (con la lista oficial de inactivos de Wyatt). En 2021-22 Eoin no trae comentarios: casi todo
-    son inactivos sin motivo y faltan los DNP por decisión técnica. En 2001 hay 593 partidos sin ninguna ausencia.
-    Para un "con y sin" de un jugador, comparar dentro de la misma temporada.
+  - **Filas sin comentario** (2001 y 2021-22 enteras; pocas el resto): solo son ausencia (`dnp`, `unknown`) si otra
+    fuente confirma que no jugó (no aparece en el jugada a jugada de Wyatt o hoopR dice `did_not_play`). Si Eoin no
+    trae el equipo, se deduce de la localía.
+  - **Controles de equipo**: no es ausente quien jugó ese mismo día con otro equipo (traspasos), quien esa temporada
+    estuvo en otros equipos y nunca en este (Joe Smith, MIL en los playoffs de 2003), ni quien aún no había debutado
+    (el partido 0040200111 trae en origen la lista de 2004). Quien no jugó en toda la temporada se conserva (Klay
+    Thompson 2020).
+  - **Cobertura desigual** (ausencias por partido de temporada regular): unas 3,5-4 en 1997-2005, 2013 y 2024-2026
+    (comentarios de Eoin) y 8-12 en 2006-2023 (con la lista oficial de inactivos de Wyatt, que casi no cubre 2013 y
+    trae unas pocas filas antes de 2006). Para un "con y sin" de un jugador, comparar dentro de la misma temporada.
 - **Clasificación final** (`silver.team_standings`, 1947-2026):
   - Hasta 1970 no había conferencias: la liga se dividía en "divisiones" (Eastern, Western y, en 1949-50, Central) que
     hacían su papel. `conference` y `conference_rank` son nulos y `division` lleva ese grupo.
-  - `division_rank` = orden de la tabla de BBRef (1947-1996), que ya aplica los desempates, o `DivisionRank` de nba_api.
-  - `conference_rank`: 1971-1996, puesto por % de victorias con los empates compartidos (BBRef no da la cabeza de
-    serie oficial); 1997+, el oficial (`PlayoffRank`), aunque en 1997-2001 la fuente tampoco deshace empates. Por eso
-    el contrato exige un ranking de competición (1, 2, 2, 4…) y no puestos consecutivos. En la época del play-in, los
-    puestos 7-10 son los de la temporada regular, no la cabeza de serie final.
-  - `league_rank`: puesto en toda la liga por % de victorias, empates compartidos. Es el comparable entre épocas.
-  - El balance de las dos fuentes coincide con el de `fact_team_season` en todas las temporadas (test de datos).
+  - Fuente única para todas las épocas: Basketball-Reference. nba_api (`PlayoffRank`, 1997+) se descartó porque mezcla
+    criterios: en 2021 incluye el play-in (GSW 9.º con mejor balance que MEM) y en 2005 ordena por balance.
+  - `division_rank` = orden de la tabla de BBRef, que ya aplica los desempates.
+  - `conference_rank` y `league_rank` = puesto por % de victorias en temporada regular, con los empates compartidos
+    (1, 2, 2, 4…). **No son la cabeza de serie**: esta dependió de los campeones de división (2005: SEA, cabeza de serie
+    3 con peor balance que DAL) y, desde 2021, del play-in. Para el cuadro se usan los emparejamientos reales.
+  - El balance coincide con el de `fact_team_season` en todas las temporadas (test de datos).
     Se excluye a los Baltimore Bullets de 1955 (desaparecieron a mitad de temporada).
   - Son puestos **finales**: no sirven como variable para predecir algo de esa misma temporada.
 - **Serie de cada partido de playoffs** (`fact_game.series_id`): se asigna por temporada, pareja de equipos, fechas de

@@ -42,12 +42,16 @@ entrega final (web, vídeo y presentación) el **28-01-2027**.
   puntos/rebotes/asistencias por 100 posesiones…), estandarizado dentro de cada temporada (z-score) para comparar épocas.
 - **Clasificación**: % de victorias, SRS y puesto en la liga (`league_rank`) del equipo, estandarizados por temporada;
   puesto de conferencia desde 1971.
-- **Salida**: para cada temporada y cada reparto de pesos, el top 10 y el ganador. En la web, un deslizador de pesos.
+- **Jugadores traspasados**: estadística de la fila `TOT`; clasificación = media de la de sus equipos ponderada por
+  partidos jugados con cada uno.
+- **Salida**: para cada temporada y cada reparto de pesos, el top 10 (el modelo guarda 25) y el ganador. En la web,
+  un deslizador de pesos y, al lado, la votación real como referencia (MVP desde 1956).
 - **Responsable**: Codex · revisa Claude.
 
 ### F3 · DPOY sin votantes
 - Igual que F2, desde **1974** (primer año con robos y tapones), con un índice defensivo: DBPM, DWS, robos y tapones
   por 100 posesiones, % de rebote defensivo y rating defensivo del equipo. Mismo barrido de pesos.
+- El premio real solo existe desde 1983: de 1974 a 1982 nuestro DPOY no tiene votación con la que compararse.
 - **Límite conocido**: sin datos de seguimiento ni quintetos, la defensa exterior se mide mal. Se dice en la memoria.
 
 ### F4 · Web de consulta tipo enciclopedia
@@ -68,7 +72,11 @@ entrega final (web, vídeo y presentación) el **28-01-2027**.
 - **Ejemplos fijados**: Chris Paul sano en los partidos 6 y 7 de la final del Oeste de 2018; Damian Lillard en lugar
   de Stephen Curry en los Warriors de 2015 a 2022.
 - **Método**: se modifica la fuerza del equipo (quitar o añadir la contribución del jugador según F8/impacto) y se
-  vuelve a simular con F1. Se muestra la distribución, no un único resultado.
+  vuelve a simular con F1 **sobre el cuadro real de playoffs**. Se muestra la distribución, no un único resultado.
+- **Alcance**: Lillard por Curry se simula en 2015-2019 y 2022. En 2020 y 2021 GSW no jugó los playoffs: haría falta
+  simular la temporada regular y el play-in, que queda fuera; la API marca esos años como no disponibles.
+- **Bajas**: solo cuentan como conocidas antes del partido las lesiones, sanciones y ausencias personales, no las
+  decisiones técnicas (ver `docs/contratos_ml.md`).
 - **Responsable**: Codex · revisa Claude.
 
 ### F7 · Jugadores similares
@@ -86,6 +94,9 @@ entrega final (web, vídeo y presentación) el **28-01-2027**.
 - **Dificultad de la serie**: fuerza del rival (SRS y % de victorias en temporada regular), localía y ronda.
   Un 4-0 a un rival débil pesa menos que un 4-3 a un rival de 60 victorias.
 - **Datos**: `fact_player_game` + `fact_game.series_id` + `fact_playoff_series` + `obt_team_season`.
+- **Cobertura**: 25 series (p. ej. todas las de 1948) no tienen box score individual y otras lo tienen incompleto;
+  cada resultado dice si la serie está completa, parcial o sin datos. Hasta 1969 faltan minutos en partidos sueltos
+  (3.286 actuaciones): ahí la importancia no se ajusta por minutos.
 - **Validación cualitativa**: los MVP de las Finales deberían salir arriba con frecuencia, pero no son la etiqueta.
 - **Responsable**: Codex · revisa Claude.
 
