@@ -7,9 +7,13 @@ import unicodedata
 _SUFFIXES = re.compile(r"\b(jr|sr|ii|iii|iv|v)\b\.?", re.I)
 _NON_ALNUM = re.compile(r"[^a-z0-9 ]+")
 _SPACES = re.compile(r"\s+")
+# Letras que NFKD no descompone en letra + acento ("Pleiß" quedaría "plei" y "Aşık", "as k"; T-05)
+_LETTERS = str.maketrans({"ß": "ss", "ı": "i", "ð": "d", "Ð": "D", "đ": "d", "Đ": "D", "þ": "th", "Þ": "Th",
+                          "ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae", "œ": "oe", "Œ": "Oe", "ł": "l", "Ł": "L"})
 
 
 def strip_accents(text: str) -> str:
+    text = text.translate(_LETTERS)
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
 
 

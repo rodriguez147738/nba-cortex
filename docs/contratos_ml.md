@@ -72,8 +72,8 @@ temporada y peso (la web muestra el top 10). `team_abbr = 'TOT'` para los traspa
 
 ### `data/ml/series_importance/player_series.parquet` (F8)
 `series_id, season, nba_person_id, player_id, team_abbr, games, minutes, importance, importance_share, model_version`
-— una fila por jugador que jugó la serie, clave `series_id, nba_person_id` (`player_id` puede ser nulo: 434
-actuaciones de playoffs sin cruce, T-05). `importance_share` suma 1 por equipo y serie. Solo series con box score
+— una fila por jugador que jugó la serie, clave `series_id, nba_person_id` (`player_id` solo puede ser nulo
+en la temporada en curso: novatos que BBRef aún no tiene). `importance_share` suma 1 por equipo y serie. Solo series con box score
 individual. Minutos desconocidos (3.286 actuaciones, casi todas de 1947 a 1969): la importancia no se ajusta por
 minutos y `minutes` es nulo.
 

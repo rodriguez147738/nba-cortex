@@ -84,6 +84,112 @@ def test_match_players_is_one_to_one_and_ordered():
     assert x["nba_person_id"].is_unique
 
 
+def test_similar_names_for_team_season_pass():
+    from src.silver.players import similar_names
+
+    for a, b in [("johnny kerr", "red kerr"), ("jianlian yi", "yi jianlian"), ("nene hilario", "nene"),
+                 ("sid tannenbaum", "sid tanenbaum"), ("wang zhi zhi", "wang zhizhi"), ("wayne englestad", "wayne engelstad")]:
+        assert similar_names(a, b), (a, b)
+    for a, b in [("ricky rubio", "nemanja bjelica"), ("omer asik", "cristiano felicio"), ("", "red kerr")]:
+        assert not similar_names(a, b), (a, b)
+
+
+def test_match_by_team_seasons_resolves_nicknames_order_and_duplicate_ids():
+    """Cuarta pasada del cruce (T-05), con casos reales simplificados."""
+    from src.silver.players import match_by_team_seasons
+
+    nba = pd.DataFrame({"nba_person_id": [1, 2, 3, 4, 5, 709, 77741, 6],
+                        "norm": ["johnny kerr", "omer asik", "cristiano felicio", "jianlian yi", "bobby smith",
+                                 "ed obannon", "ed obannon", "nate bittle"]})
+    bb = pd.DataFrame({"player_id": ["kerrre01", "asikom01", "feliccr01", "jianlyi01", "smithbo01", "jonesbo01",
+                                     "obanned01"],
+                       "norm": ["red kerr", "omer asik", "cristiano felicio", "yi jianlian", "bobby smith",
+                                "bobby jones", "ed obannon"]})
+
+    def ts(id_col, rows):
+        return pd.DataFrame(rows, columns=[id_col, "season", "team_abbr"])
+
+    nba_ts = ts("nba_person_id", [(1, 1955, "SYR"), (1, 1956, "SYR"),
+                                  (2, 2016, "CHI"), (2, 2016, "HOU"),            # Asik: CHI y HOU
+                                  (3, 2016, "CHI"), (3, 2019, "CHI"),            # Felicio: solo CHI
+                                  (4, 2008, "MIL"), (5, 1980, "BOS"),
+                                  (77741, 1996, "NJN"), (6, 2027, "TOR")]).assign(games=1)
+    bb_ts = ts("player_id", [("kerrre01", 1955, "SYR"), ("kerrre01", 1956, "SYR"), ("kerrre01", 1957, "SYR"),
+                             ("asikom01", 2016, "CHI"), ("asikom01", 2016, "HOU"),
+                             ("feliccr01", 2016, "CHI"), ("feliccr01", 2019, "CHI"), ("jianlyi01", 2008, "MIL"),
+                             ("smithbo01", 1980, "BOS"), ("jonesbo01", 1980, "BOS"), ("obanned01", 1996, "NJN")])
+    matched = pd.DataFrame({"player_id": ["obanned01"], "nba_person_id": [709]})
+    out = match_by_team_seasons(nba, bb, nba_ts, bb_ts, matched).set_index("nba_person_id")
+    assert out.loc[1, "player_id"] == "kerrre01" and out.loc[1, "match_method"] == "team+season"  # apodo
+    # dos jugadores del mismo equipo: decide quién estuvo en todos los equipos del ID NBA
+    assert out.loc[2, "player_id"] == "asikom01" and out.loc[3, "player_id"] == "feliccr01"
+    assert out.loc[4, "player_id"] == "jianlyi01"                                                # orden del nombre
+    assert out.loc[5, "player_id"] == "smithbo01"     # "bobby jones" comparte equipo pero no se parece
+    assert out.loc[77741, "player_id"] == "obanned01" and out.loc[77741, "match_method"] == "alias"  # ID duplicado
+    assert 6 not in out.index                                                       # sin ficha BBRef: sin cruce
+    assert out.index.is_unique
+
+
+def test_match_by_team_seasons_edge_cases():
+    """Revisión de T-05: temporada sin BBRef, novato con el apellido de un compañero, hermanos e IDs repetidos."""
+    from src.silver.players import match_by_team_seasons
+
+    def ts(id_col, rows):
+        return pd.DataFrame(rows, columns=[id_col, "season", "team_abbr"])
+
+    nba = pd.DataFrame({"nba_person_id": [1, 2, 3, 4, 5, 6],
+                        "norm": ["cody williams", "jalen williams", "ed brown", "al brown", "joe coker", "joe coker"]})
+    bb = pd.DataFrame({"player_id": ["willija06", "browned01", "brownal01", "cokerjo01"],
+                       "norm": ["jalen williams", "ed brown", "al brown", "joe coker"]})
+    matched = pd.DataFrame({"player_id": ["willija06"], "nba_person_id": [2]})
+    # una temporada que Eoin ya trae y BBRef todavía no: no falla, no cruza
+    empty = match_by_team_seasons(nba, bb, ts("nba_person_id", [(1, 2028, "OKC")]).assign(games=1),
+                                  ts("player_id", [("willija06", 2027, "OKC")]), matched)
+    assert empty.empty and list(empty.columns) == ["player_id", "nba_person_id", "match_method"]
+
+    nba_ts = ts("nba_person_id", [(1, 2027, "OKC"), (3, 1966, "DET"), (4, 1966, "DET"),
+                                  (5, 1996, "SAC"), (6, 1996, "SAC")]).assign(games=[30, 1, 1, 2, 5])
+    bb_ts = ts("player_id", [("willija06", 2027, "OKC"), ("browned01", 1966, "DET"), ("brownal01", 1966, "DET"),
+                             ("cokerjo01", 1996, "SAC")])
+    days = pd.DataFrame({"nba_person_id": [1, 2, 5, 6], "game_date": pd.to_datetime(
+        ["2026-11-01", "2026-11-01", "1996-01-01", "1996-01-02"])})
+    out = match_by_team_seasons(nba, bb, nba_ts, bb_ts, matched, days).set_index("nba_person_id")
+    # novato sin ficha con el apellido de un compañero ya cruzado: ni alias (otro nombre) ni el mismo día
+    assert 1 not in out.index
+    # dos del mismo apellido en el mismo equipo y temporada: los dos encajan con los dos, no se cruza ninguno
+    assert 3 not in out.index and 4 not in out.index
+    # dos IDs nuevos del mismo jugador: principal el de más partidos, el otro alias
+    assert out.loc[6, "match_method"] == "team+season" and out.loc[5, "match_method"] == "alias"
+    # mismo jugador y mismo nombre, pero los dos IDs juegan el mismo día: son dos personas
+    clash = pd.DataFrame({"nba_person_id": [5, 6], "game_date": pd.to_datetime(["1996-01-01", "1996-01-01"])})
+    assert match_by_team_seasons(nba, bb, nba_ts, bb_ts, matched, clash).query("nba_person_id in (5, 6)").empty
+
+
+def test_player_xref_schema_rejects_two_primaries_and_orphan_alias():
+    import pandera.errors
+    from src.silver.schemas import PLAYER_XREF
+
+    ok = pd.DataFrame({"player_id": ["a01", "a01", "b01"], "nba_person_id": [1, 2, 3],
+                       "match_method": ["name+birth", "alias", "team+season"]})
+    PLAYER_XREF.validate(ok)
+    for bad in (ok.assign(match_method=["name+birth", "team+season", "team+season"]),   # dos principales
+                ok.assign(player_id=["a01", "c01", "b01"])):                             # alias sin principal
+        with pytest.raises(pandera.errors.SchemaError):
+            PLAYER_XREF.validate(bad)
+
+
+def test_one_row_per_player_game_check():
+    import pandera.errors
+    from pandera.pandas import DataFrameSchema
+    from src.silver.schemas import ONE_ROW_PER_PLAYER_GAME
+
+    schema = DataFrameSchema(checks=ONE_ROW_PER_PLAYER_GAME)
+    df = pd.DataFrame({"game_id": ["g1", "g1", "g1", "g1"], "player_id": ["a01", "b01", None, None]})
+    schema.validate(df)  # los nulos (sin cruce) no cuentan como repetidos
+    with pytest.raises(pandera.errors.SchemaError):
+        schema.validate(df.assign(player_id=["a01", "a01", None, None]))
+
+
 def test_clean_box_zeros_marks_impossible_values_as_missing():
     cols = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
     df = pd.DataFrame([

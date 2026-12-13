@@ -12,6 +12,10 @@ from src.common.text import normalize_name, season_from_game_id, season_type_fro
         ("D'Angelo Russell", "dangelo russell"),
         ("Kareem Abdul-Jabbar*", "kareem abdul jabbar"),
         ("  Luka   Dončić ", "luka doncic"),
+        ("Tibor Pleiß", "tibor pleiss"),
+        ("Ömer Aşık", "omer asik"),
+        ("Pétur Guðmundsson", "petur gudmundsson"),
+        ("Nikola Đurišić", "nikola durisic"),
         (None, ""),
     ],
 )

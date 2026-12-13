@@ -103,13 +103,13 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
       jugadores que no jugaron.
   - **Cuadre con Basketball-Reference**: los partidos por jugador y temporada coinciden con los de BBRef en 1997-2026,
     comparando en las dos direcciones, salvo en 11 temporadas de jugador de unas 20.600, con un partido de más cada
-    una: el jugada a jugada y los 0 minutos de Eoin dicen que jugó y hoopR y BBRef que no. Quedan fuera los 41
-    jugadores sin cruce NBA-BBRef (tarea T-05). Si BBRef no tiene al jugador en el equipo de la fila pero sí en el
+    una: el jugada a jugada y los 0 minutos de Eoin dicen que jugó y hoopR y BBRef que no. Desde T-05 todos los
+    jugadores de temporadas cerradas tienen cruce NBA-BBRef. Si BBRef no tiene al jugador en el equipo de la fila pero sí en el
     rival, la fila se pasa al rival (3 en toda la historia: Marciulionis, DEN en 1997; Mikan 1951; Garmaker 1960).
     Antes de 1997 Eoin confunde a veces a dos jugadores con el mismo ID: se quitan los partidos en un equipo en el que
     BBRef no tiene al jugador esa temporada (73 del "Greg Smith" de HOU en 1974) y, si sale con dos equipos el mismo
     día, la fila del equipo que tiene partidos de más (`drop_contradicted_by_bbref` en `src/silver/games.py`). Quedan
-    unas 400 actuaciones de más en 179 temporadas de jugador (el "Dwight Jones" de HOU en 1980 tiene 45 partidos; BBRef, 21) y
+    unas 400 actuaciones de más en 180 temporadas de jugador (el "Dwight Jones" de HOU en 1980 tiene 45 partidos; BBRef, 21) y
     faltan muchas de los años 40 y 50, que la fuente no tiene. Dos equipos el mismo día: Shawn Marion, Hawks–Heat del
     19-12-2007, cuyo final se repitió en marzo de 2008 con Marion ya en MIA (real), y Dave Gambee el 9-2-1960 (cuadra
     con BBRef en los dos equipos).
@@ -180,8 +180,19 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
 
 - **Equipos**: abreviatura de BBRef por temporada ↔ ID de franquicia NBA, cruzando por nombre normalizado con alias
   (por ejemplo, "Ft. Wayne Zollner Pistons" = "Fort Wayne Pistons" y "LA Clippers" = "Los Angeles Clippers"). Cubre el 100 % de las temporadas-equipo.
-- **Jugadores**: ID de BBRef ↔ ID NBA en tres pasadas, cada una menos estricta que la anterior: nombre + fecha de nacimiento; fecha de nacimiento + apellido;
-  nombre + temporada de debut (±1). Solo se aceptan emparejamientos 1 a 1. Ver `silver.player_xref.match_method`.
+- **Jugadores**: ID de BBRef ↔ ID NBA en cuatro pasadas, cada una menos estricta que la anterior: nombre + fecha de nacimiento; fecha de nacimiento + apellido;
+  nombre + temporada de debut (±1); equipo + temporada. Las tres primeras solo aceptan emparejamientos 1 a 1. La cuarta
+  (T-05) cruza los IDs NBA con partidos que siguen sin cruce: el jugador de BBRef tiene que haber estado en **todos**
+  los equipos y temporadas del ID NBA, ser el único candidato y tener un nombre parecido (mismo apellido, un nombre
+  contenido en el otro, como "Johnny Kerr" en "Red Kerr", o un parecido de al menos 0,85). Así entran los apodos y los
+  nombres en otro orden (Nenê Hilario, Yi Jianlian). Si dos IDs NBA dan con el mismo jugador de BBRef (ID duplicado en
+  origen, como Ed O'Bannon 709/77741), el principal es el que ya tenía cruce en las pasadas anteriores o, si no
+  había ninguno, el de más partidos; el resto se guarda como `alias`: sirve para traducir partidos, pero no entra
+  en `dim_player`. Un alias exige el nombre idéntico y que los dos IDs no jueguen nunca el mismo día (así un novato
+  sin ficha no se confunde con un compañero de su apellido); Silver comprueba además que ningún `player_id` sale dos
+  veces en un partido. Antes de comparar nombres se pasan a ASCII letras que no
+  se descomponen (ß, ı, ð, đ, ø…: Pleiß, Aşık, Guðmundsson). Solo quedan sin cruce 5 novatos de 2027 que BBRef aún no
+  tiene en sus tablas. Ver `silver.player_xref.match_method`.
 
 ## 4. Gold
 
