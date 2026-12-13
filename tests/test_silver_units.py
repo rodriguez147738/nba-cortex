@@ -227,6 +227,31 @@ def test_match_by_team_seasons_compares_births_between_nba_ids(bb_birth, births,
     assert dict(zip(out["nba_person_id"], out["match_method"], strict=True)) == expected
 
 
+@pytest.mark.parametrize(
+    "primary_name, births, accepted",
+    [
+        # tercera comprobación de Codex: el grupo entero (ficha BBRef + principal previo + alias) es una persona
+        ("alex smith", ["1983-12-30", "1985-12-30", "1984-12-30"], False),  # sin encadenar tolerancias de 400 días
+        ("ben smith", [None, None, None], False),             # principal cruzado por nacimiento + apellido con otro nombre
+        ("alex smith", ["1984-12-30", "1985-03-01", None], True),           # coherente: el alias se acepta
+    ],
+)
+def test_match_by_team_seasons_checks_the_whole_alias_group(primary_name, births, accepted):
+    from src.silver.players import match_by_team_seasons
+
+    bb_birth, primary_birth, alias_birth = pd.to_datetime(births)
+    nba = pd.DataFrame({"nba_person_id": [1, 2], "norm": [primary_name, "alex smith"],
+                        "birth_date": [primary_birth, alias_birth]})
+    bb = pd.DataFrame({"player_id": ["smithal01"], "norm": ["alex smith"], "birth_date": [bb_birth]})
+    matched = pd.DataFrame({"player_id": ["smithal01"], "nba_person_id": [1]})
+    nba_ts = pd.DataFrame({"nba_person_id": [2], "season": [2025], "team_abbr": ["LAL"], "games": [3]})
+    bb_ts = pd.DataFrame({"player_id": ["smithal01"], "season": [2025], "team_abbr": ["LAL"]})
+    days = pd.DataFrame({"nba_person_id": [1, 2], "game_date": pd.to_datetime(["2024-11-01", "2024-11-02"])})
+    out = match_by_team_seasons(nba, bb, nba_ts, bb_ts, matched, days)
+    assert (out.to_dict("records") == [{"player_id": "smithal01", "nba_person_id": 2, "match_method": "alias"}]) \
+        is accepted
+
+
 def test_player_xref_schema_rejects_two_primaries_and_orphan_alias():
     import pandera.errors
     from src.silver.schemas import PLAYER_XREF

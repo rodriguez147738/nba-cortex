@@ -74,17 +74,21 @@ def _one_row_per_id(df: pd.DataFrame, id_col: str, cols: list[str]) -> pd.DataFr
     return out.sort_values([id_col, *cols], na_position="last").drop_duplicates(id_col)
 
 
-def _birth_conflicts(shared: pd.DataFrame, matched: pd.DataFrame, nba: pd.DataFrame) -> pd.Index:
-    """IDs NBA candidatos a compartir player_id cuya fecha de nacimiento dista más de BIRTH_TOLERANCE_DAYS de la de
-    otro ID NBA del mismo jugador: el principal de las pasadas anteriores u otro candidato. Si dos candidatos nuevos
-    se contradicen, caen los dos: no se sabe cuál es el de la ficha."""
-    births = _one_row_per_id(nba, "nba_person_id", ["norm", "birth_date"])[["nba_person_id", "birth_date"]]
-    group = pd.concat([matched[["player_id", "nba_person_id"]], shared[["player_id", "nba_person_id"]]])
-    group = group[group["player_id"].isin(shared["player_id"])].drop_duplicates().merge(births, on="nba_person_id")
-    pairs = shared[["player_id", "nba_person_id", "birth_date"]].merge(group, on="player_id", suffixes=("", "_other"))
-    pairs = pairs[pairs["nba_person_id"] != pairs["nba_person_id_other"]]
-    apart = (pairs["birth_date"] - pairs["birth_date_other"]).abs() > pd.Timedelta(days=BIRTH_TOLERANCE_DAYS)
-    return pd.Index(pairs.loc[apart.fillna(False).astype(bool), "nba_person_id"].unique())
+def _incoherent_groups(shared: pd.DataFrame, matched: pd.DataFrame, nba: pd.DataFrame) -> pd.Index:
+    """Jugadores BBRef que acabarían con varios IDs NBA que no pueden ser una sola persona. El grupo es la ficha BBRef
+    más todos sus IDs NBA: el principal de pasadas anteriores y los candidatos. Es incoherente si no todos tienen el
+    mismo nombre normalizado o si entre la fecha de nacimiento conocida más antigua y la más reciente hay más de
+    BIRTH_TOLERANCE_DAYS (sin encadenar tolerancias: 1983, 1984 y 1985 no valen). Revisión de Codex de T-05."""
+    info = _one_row_per_id(nba, "nba_person_id", ["norm", "birth_date"])
+    ids = pd.concat([matched[["player_id", "nba_person_id"]], shared[["player_id", "nba_person_id"]]])
+    ids = ids[ids["player_id"].isin(shared["player_id"])].drop_duplicates()
+    nba_side = ids.merge(info, on="nba_person_id", how="left")[["player_id", "norm", "birth_date"]]
+    bb_side = (shared[["player_id", "norm_bb", "birth_date_bb"]].drop_duplicates("player_id")
+               .rename(columns={"norm_bb": "norm", "birth_date_bb": "birth_date"}))
+    groups = pd.concat([nba_side, bb_side]).groupby("player_id")
+    span = groups["birth_date"].max() - groups["birth_date"].min()
+    bad = (span > pd.Timedelta(days=BIRTH_TOLERANCE_DAYS)).fillna(False) | (groups["norm"].nunique() > 1)
+    return pd.Index(bad[bad.astype(bool)].index)
 
 
 def _same_day_conflicts(cand: pd.DataFrame, matched: pd.DataFrame, nba_days: pd.DataFrame) -> pd.Index:
@@ -103,9 +107,9 @@ def match_by_team_seasons(nba: pd.DataFrame, bb: pd.DataFrame, nba_ts: pd.DataFr
     nombres asiáticos y los IDs NBA duplicados en origen. Si el jugador BBRef ya tenía ID NBA, el nuevo es un `alias`.
 
     Para no juntar a dos personas en un player_id: un alias, o varios IDs nuevos que van al mismo jugador BBRef, exigen
-    el nombre idéntico y que ninguna fecha de nacimiento conocida (la de la ficha BBRef o la de otro ID NBA del mismo
-    jugador) difiera en más de BIRTH_TOLERANCE_DAYS (padre e hijo con el mismo nombre); y dos IDs del mismo jugador
-    no pueden jugar el mismo día.
+    que la ficha BBRef y todos sus IDs NBA (también el principal de pasadas anteriores) tengan el mismo nombre y que
+    entre sus fechas de nacimiento conocidas no haya más de BIRTH_TOLERANCE_DAYS (padre e hijo con el mismo nombre);
+    y dos IDs del mismo jugador no pueden jugar el mismo día.
 
     nba: nba_person_id, norm[, birth_date] · bb: player_id, norm[, birth_date] ·
     nba_ts: nba_person_id, season, team_abbr, games · bb_ts: player_id, season, team_abbr ·
@@ -139,8 +143,8 @@ def match_by_team_seasons(nba: pd.DataFrame, bb: pd.DataFrame, nba_ts: pd.DataFr
     shared_id = already | several_new
     cand = cand[~shared_id | (exact & ~born_apart.fillna(False).astype(bool))]
     shared_id = shared_id.loc[cand.index]
-    if shared_id.any():  # y sin fechas contradictorias entre los IDs NBA del mismo jugador (aunque BBRef no la tenga)
-        cand = cand[~cand["nba_person_id"].isin(_birth_conflicts(cand.loc[shared_id], matched, nba))]
+    if shared_id.any():  # y el grupo entero (ficha BBRef y todos sus IDs NBA) tiene que poder ser una sola persona
+        cand = cand[~(shared_id & cand["player_id"].isin(_incoherent_groups(cand.loc[shared_id], matched, nba)))]
     if not cand.empty:
         cand = cand[~cand["nba_person_id"].isin(_same_day_conflicts(cand, matched, nba_days))]
     if cand.empty:

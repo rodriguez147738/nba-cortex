@@ -193,9 +193,9 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   jugador de BBRef (ID duplicado en origen, como Ed O'Bannon 709/77741), el principal es el que ya tenía cruce en
   las pasadas anteriores o, si no había ninguno, el de más partidos; el resto se guarda como `alias`: sirve para
   traducir partidos, pero no entra en `dim_player`. Para no juntar a dos personas, un alias (o varios IDs nuevos
-  para la misma ficha) exige el nombre idéntico, que ninguna fecha de nacimiento conocida (la de la ficha BBRef o
-  la de otro ID NBA del mismo jugador) difiera en más de 400 días (padre e hijo) y que los dos IDs no jueguen nunca
-  el mismo día (un novato sin ficha y un compañero de su apellido); Silver
+  para la misma ficha) exige que la ficha BBRef y todos sus IDs NBA, también el principal previo, tengan el mismo
+  nombre, que entre sus fechas de nacimiento conocidas no haya más de 400 días (padre e hijo; sin encadenar
+  tolerancias) y que los dos IDs no jueguen nunca el mismo día (un novato sin ficha y un compañero de su apellido); Silver
   comprueba además que ningún `player_id` sale dos veces en un partido. Al único ID de un jugador no se le pide la
   fecha: Eoin la tiene mal en varios históricos (Engelstad, Norm Richardson, Hoefer, "Rabbit" Walthour). Antes de
   comparar nombres se pasan a ASCII letras que no se descomponen (ß, ẞ, ı, ð, đ, ø…: Pleiß, Aşık, Guðmundsson) y
