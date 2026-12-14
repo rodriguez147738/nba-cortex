@@ -6,14 +6,14 @@ from typing import Annotated
 from fastapi import APIRouter, Path
 
 from src.api.db import one, rows
-from src.api.routes import Db
+from src.api.routes import NOT_FOUND, Db
 from src.api.routes.games import game_summary
 from src.api.schemas import PlayoffBracket
 
 router = APIRouter(tags=["playoffs"])
 
 
-@router.get("/playoffs/{season}", response_model=PlayoffBracket)
+@router.get("/playoffs/{season}", response_model=PlayoffBracket, responses=NOT_FOUND)
 def playoff_bracket(season: Annotated[int, Path(ge=1947, le=2100)], db: Db):
     """Cuadro de playoffs: series por ronda, con su resultado y sus partidos."""
     info = one(db, "SELECT season, season_complete, champion_abbr FROM dim_season WHERE season = ?", [season],

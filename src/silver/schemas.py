@@ -238,6 +238,7 @@ PLAYER_SEASONS = DataFrameSchema(
         "team_abbr": Column(str),
         "is_season_total": Column(bool),
         "n_teams": Column("int64", Check.in_range(1, 6)),
+        "stint": Column("int64", Check.in_range(0, 6)),
         "g": Column("Int64", Check.in_range(0, 90), nullable=True),
         "mp": NONNEG_FLOAT,
         "pts": NONNEG_INT,
@@ -250,9 +251,21 @@ PLAYER_SEASONS = DataFrameSchema(
         "ast_pct": PCT(),
     },
     unique=["season", "season_type", "player_id", "team_abbr"],
-    checks=Check(lambda d: d[d["is_season_total"]].duplicated(["season", "season_type", "player_id"]).sum() == 0,
-                 error="más de una fila total por jugador y temporada"),
+    checks=[
+        Check(lambda d: d[d["is_season_total"]].duplicated(["season", "season_type", "player_id"]).sum() == 0,
+              error="más de una fila total por jugador y temporada"),
+        # orden de los equipos de un traspasado: 0 en la fila TOT y 1..n sin huecos ni repetidos en sus equipos
+        Check(lambda d: ((d["stint"] == 0) == (d["team_abbr"] == "TOT")).all(), error="stint 0 fuera de la fila TOT"),
+        Check(lambda d: _numbered_1_to_n(d[d["stint"] > 0].groupby(["season", "season_type", "player_id"])["stint"]),
+              error="los equipos de un traspasado no van numerados 1..n"),
+    ],
 )
+
+
+def _numbered_1_to_n(groups) -> bool:
+    size = groups.size()
+    return bool(((groups.min() == 1) & (groups.max() == size) & (groups.nunique() == size)).all())
+
 
 TEAM_SEASONS = DataFrameSchema(
     {

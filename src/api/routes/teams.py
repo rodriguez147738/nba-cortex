@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Path
 
 from src.api.db import one, rows
-from src.api.routes import Db
+from src.api.routes import NOT_FOUND, Db
 from src.api.schemas import TeamSeasonDetail
 
 router = APIRouter(tags=["equipos"])
@@ -13,7 +13,7 @@ router = APIRouter(tags=["equipos"])
 RECORD = "g, w, l, win_pct, mov, srs, off_rtg, def_rtg, net_rtg, pace"
 
 
-@router.get("/teams/{team_abbr}/{season}", response_model=TeamSeasonDetail)
+@router.get("/teams/{team_abbr}/{season}", response_model=TeamSeasonDetail, responses=NOT_FOUND)
 def team_season(team_abbr: Annotated[str, Path(pattern=r"^[A-Za-z]{2,4}$",
                                                description="Abreviatura BBRef de esa temporada")],
                 season: Annotated[int, Path(ge=1947, le=2100)], db: Db):

@@ -8,9 +8,11 @@ import unicodedata
 _SUFFIXES = re.compile(r"(?<=[\s,])(jr|sr|ii|iii|iv|v)\b\.?", re.I)
 _NON_ALNUM = re.compile(r"[^a-z0-9 ]+")
 _SPACES = re.compile(r"\s+")
-# Letras que NFKD no descompone en letra + acento ("Pleiß" quedaría "plei" y "Aşık", "as k"; T-05)
-_LETTERS = str.maketrans({"ß": "ss", "ẞ": "SS", "ı": "i", "ð": "d", "Ð": "D", "đ": "d", "Đ": "D", "þ": "th", "Þ": "Th",
-                          "ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae", "œ": "oe", "Œ": "Oe", "ł": "l", "Ł": "L"})
+# Letras que NFKD no descompone en letra + acento ("Pleiß" quedaría "plei" y "Aşık", "as k"; T-05). También las usa
+# la búsqueda de jugadores de la API (src/api/routes/players.py).
+SPECIAL_LETTERS = {"ß": "ss", "ẞ": "SS", "ı": "i", "ð": "d", "Ð": "D", "đ": "d", "Đ": "D", "þ": "th", "Þ": "Th",
+                   "ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae", "œ": "oe", "Œ": "Oe", "ł": "l", "Ł": "L"}
+_LETTERS = str.maketrans(SPECIAL_LETTERS)
 
 
 def strip_accents(text: str) -> str:

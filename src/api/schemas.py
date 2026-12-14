@@ -13,6 +13,10 @@ class Page[T](BaseModel):
     total: int
 
 
+class ErrorMessage(BaseModel):
+    detail: str  # 404; los 422 usan el formato de validación de FastAPI (lista de errores)
+
+
 # --- temporadas -----------------------------------------------------------------------------------------------------
 class Season(BaseModel):
     season: int
@@ -128,6 +132,7 @@ class PlayerSeason(BaseModel):
     team_abbr: str  # "TOT" en la fila de temporada completa de un traspasado
     is_season_total: bool  # también true en un jugador de un solo equipo: para no enlazar "TOT", usar n_teams > 1
     n_teams: int | None
+    stint: int  # orden del equipo en la temporada según BBRef: 0 en la fila "TOT", 1, 2… sus equipos
     age: int | None
     pos: str | None
     g: int | None
@@ -183,6 +188,7 @@ class PlayerDetail(BaseModel):
     from_season: int | None
     to_season: int | None
     hall_of_fame: bool | None
+    # null si no fue drafteado o no consta (Gold guarda -1 para los no drafteados)
     draft_year: int | None
     draft_round: int | None
     draft_number: int | None
@@ -287,8 +293,9 @@ class Leader(BaseModel):
     rank: int
     player_id: str
     player_name: str
-    teams: list[str]  # equipos reales en el orden en que jugó con ellos, nunca "TOT"
+    teams: list[str]  # equipos reales en el orden en que jugó con ellos (BBRef), nunca "TOT"
     g: int | None
+    mp: float | None  # minutos de la temporada (nulos antes de 1952)
     value: float
 
 
@@ -298,3 +305,4 @@ class LeadersPage(Page[Leader]):
     stat: str
     per: str | None  # None en las avanzadas, que ya son una tasa o un acumulado de la temporada
     min_games: int | None  # mínimo de partidos aplicado (None si no se aplica)
+    min_minutes: int | None  # mínimo de minutos de las tasas (per, bpm, ws_per_48); None en el resto

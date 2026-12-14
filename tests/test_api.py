@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import duckdb
@@ -9,6 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import create_app
+from src.api.schemas import GameSummary, Page
+from src.common import paths
 
 V1 = "/api/v1"
 BOX = "fg BIGINT, fga BIGINT, fg3 BIGINT, fg3a BIGINT, ft BIGINT, fta BIGINT, orb BIGINT, drb BIGINT, trb BIGINT, " \
@@ -34,7 +38,8 @@ SCHEMA = {
     "fact_player_game_absence": "game_id VARCHAR, nba_person_id BIGINT, player_id VARCHAR, player_name VARCHAR, "
                                 "franchise_id BIGINT, team_abbr VARCHAR, status VARCHAR, category VARCHAR, reason VARCHAR",
     "fact_player_season": "season BIGINT, season_type VARCHAR, player_id VARCHAR, player_name VARCHAR, "
-                          "team_abbr VARCHAR, is_season_total BOOLEAN, n_teams BIGINT, age BIGINT, pos VARCHAR, "
+                          "team_abbr VARCHAR, is_season_total BOOLEAN, n_teams BIGINT, stint BIGINT, age BIGINT, "
+                          "pos VARCHAR, "
                           "g BIGINT, gs BIGINT, "
                           "mp DOUBLE, fg BIGINT, fg3 BIGINT, ft BIGINT, orb BIGINT, drb BIGINT, trb BIGINT, ast BIGINT, "
                           "stl BIGINT, blk BIGINT, tov BIGINT, pts BIGINT, fg_pct DOUBLE, fg3_pct DOUBLE, "
@@ -51,22 +56,16 @@ SCHEMA = {
     "fact_all_league": "season BIGINT, selection_type VARCHAR, player_id VARCHAR, player_name VARCHAR, team_number BIGINT",
     "fact_all_star": "season BIGINT, player_id VARCHAR, player_name VARCHAR",
 }
-GSW, CLE, BRK, PHO, LAL, SAC = 1610612744, 1610612739, 1610612751, 1610612756, 1610612747, 1610612758
+GSW, CLE, LAL, SAC = 1610612744, 1610612739, 1610612747, 1610612758
 G7 = "0041500407"
 PLAY_IN = "0051500101"
 
 
-def _season_row(player_id, name, team, g, pts, total=True, season_type="regular", **kw):
+def _season_row(player_id, name, team, g, pts, total=True, season_type="regular", stint=None, **kw):
+    """stint por defecto: 0 en la fila TOT y 1 en la de un solo equipo (los traspasados lo indican)."""
     return {"season": 2016, "season_type": season_type, "player_id": player_id, "player_name": name,
-            "team_abbr": team, "is_season_total": total, "g": g, "gs": g, "mp": 30.0 * g, "pts": pts, **kw}
-
-
-def _durant_game(game_id, day, team, franchise_id):
-    """Partido de Durant: los usa el orden cronológico de sus equipos (empezó en PHO aunque jugó más en BRK)."""
-    return {"game_id": game_id, "season": 2016, "season_type": "regular", "game_date": day,
-            "nba_person_id": 201142, "player_id": "duranke01", "player_name": "Kevin Durant",
-            "franchise_id": franchise_id, "team_abbr": team, "is_home": True, "starter": True, "minutes": 35.0,
-            "pts": 25}
+            "team_abbr": team, "is_season_total": total, "stint": (0 if team == "TOT" else 1) if stint is None else stint,
+            "g": g, "gs": g, "mp": 30.0 * g, "pts": pts, **kw}
 
 
 def _g7_player(nba_person_id, player_id, name, team, franchise_id, is_home, starter, minutes, pts):
@@ -90,6 +89,14 @@ DATA = {
         {"player_id": "duranke01", "player_name": "Kevin Durant", "nba_person_id": 201142, "from_season": 2008,
          "to_season": 2027},
         {"player_id": "smithax01", "player_name": "Axb Smith", "from_season": 1990, "to_season": 1991},
+        # letras que NFKD no descompone, apóstrofos y puntos; draft -1 = no drafteado en Gold
+        {"player_id": "pleisti01", "player_name": "Tibor Pleiß", "from_season": 2016, "to_season": 2016,
+         "draft_year": 2010, "draft_round": 2, "draft_number": 31},
+        {"player_id": "gudmupe01", "player_name": "Pétur Guðmundsson", "from_season": 1982, "to_season": 1989},
+        {"player_id": "asikom01", "player_name": "Ömer Aşık", "from_season": 2011, "to_season": 2019},
+        {"player_id": "onealsh01", "player_name": "Shaquille O'Neal", "from_season": 1993, "to_season": 2011},
+        {"player_id": "smithjr01", "player_name": "J.R. Smith", "from_season": 2005, "to_season": 2020,
+         "draft_year": -1, "draft_round": -1, "draft_number": -1},
     ],
     "dim_team_season": [
         {"season": 2016, "team_abbr": "GSW", "team_name": "Golden State Warriors", "franchise_id": GSW,
@@ -118,8 +125,6 @@ DATA = {
         _g7_player(201939, "curryst01", "Stephen Curry", "GSW", GSW, True, True, 46.0, 17),
         _g7_player(2544, "jamesle01", "LeBron James", "CLE", CLE, False, True, 47.0, 27),
         _g7_player(1, None, "Sin Ficha", "CLE", CLE, False, False, 2.0, 0),
-        _durant_game("0021500100", dt.datetime(2015, 11, 1), "PHO", PHO),
-        _durant_game("0021500900", dt.datetime(2016, 2, 20), "BRK", BRK),
     ],
     "fact_player_game_absence": [
         {"game_id": G7, "nba_person_id": 2, "player_id": "bogutan01", "player_name": "Andrew Bogut",
@@ -129,14 +134,17 @@ DATA = {
     "fact_player_season": [
         _season_row("curryst01", "Stephen Curry", "GSW", 79, 2375, per=31.5, ws=17.9, stl=169),
         _season_row("hardeja01", "James Harden", "HOU", 82, 2376, per=25.3, ws=13.3, stl=138),
-        # traspasado: la fila TOT es la temporada completa; BRK y PHO, sus equipos reales
+        # traspasado: la fila TOT es la temporada completa; PHO y BRK, sus equipos reales en el orden de BBRef
+        # (empezó en PHO aunque jugó más en BRK)
         _season_row("duranke01", "Kevin Durant", "TOT", 60, 1500, ws=8.0, stl=40, n_teams=2),
-        _season_row("duranke01", "Kevin Durant", "BRK", 50, 1200, total=False),
-        _season_row("duranke01", "Kevin Durant", "PHO", 10, 300, total=False),
+        _season_row("duranke01", "Kevin Durant", "BRK", 50, 1200, total=False, stint=2),
+        _season_row("duranke01", "Kevin Durant", "PHO", 10, 300, total=False, stint=1),
         # pocos partidos: lidera en promedio pero no llega al mínimo (58 de 82)
         _season_row("lowgaga01", "Low Games", "GSW", 10, 400, per=40.0, ws=1.0, stl=5),
-        _season_row("curryst01", "Stephen Curry", "GSW", 18, 450, season_type="playoffs"),
+        _season_row("curryst01", "Stephen Curry", "GSW", 18, 450, season_type="playoffs", per=25.0),
         _season_row("shortpo01", "Short Playoffs", "CLE", 3, 120, season_type="playoffs"),
+        # minutos de la basura: 6 partidos y 8 minutos; entra en los promedios, no en las tasas (mínimo 60 min)
+        _season_row("garbage01", "Garbage Time", "OKC", 6, 6, season_type="playoffs", mp=8.0, per=42.2),
         # temporada en curso: 20 partidos jugados, todavía sin playoffs
         _season_row("curryst01", "Stephen Curry", "GSW", 20, 600, season=2027),
     ],
@@ -158,7 +166,7 @@ DATA = {
 
 
 @pytest.fixture(scope="module")
-def client(tmp_path_factory):
+def gold_path(tmp_path_factory):
     path = tmp_path_factory.mktemp("gold") / "gold.duckdb"
     con = duckdb.connect(str(path))
     for table, columns in SCHEMA.items():
@@ -167,8 +175,22 @@ def client(tmp_path_factory):
         for row in DATA.get(table, []):
             con.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(names))})", [row.get(n) for n in names])
     con.close()
-    with TestClient(create_app(path)) as c:
+    return path
+
+
+@pytest.fixture(scope="module")
+def client(gold_path):
+    with TestClient(create_app(gold_path)) as c:
         yield c
+
+
+def errors(client, url, **params):
+    """Respuesta 422 con el formato de validación de FastAPI (el que declara /openapi.json): lista de errores."""
+    r = client.get(V1 + url, params=params or None)
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert isinstance(detail, list) and all({"type", "loc", "msg"} <= set(e) for e in detail), detail
+    return detail
 
 
 def get(client, url, status=200, **params):
@@ -203,12 +225,38 @@ def test_openapi_lists_the_closed_set_of_stats(client):
     assert {"pts", "ast", "per", "ws", "vorp"} <= set(enum) and "xyz" not in enum
 
 
+def test_openapi_declares_the_error_formats(client):
+    """422: la lista de errores de validación de FastAPI, también en las comprobaciones propias de cada ruta; 404:
+    {"detail": "..."}. Así lo puede tipar un cliente generado desde el contrato (web o MCP)."""
+    spec = client.get("/openapi.json").json()
+    schemas = spec["components"]["schemas"]
+    assert schemas["HTTPValidationError"]["properties"]["detail"]["type"] == "array"
+    assert schemas["ErrorMessage"]["properties"]["detail"]["type"] == "string"
+    for path in ("/games/{game_id}", "/players/{player_id}", "/teams/{team_abbr}/{season}", "/playoffs/{season}",
+                 "/leaders/{season}"):
+        responses = spec["paths"][V1 + path]["get"]["responses"]
+        assert responses["404"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorMessage"), path
+        assert "422" in responses, path
+
+
+def test_every_422_has_the_validation_format(client):
+    """Errores automáticos (parámetro mal formado) y propios de la ruta, con el mismo formato."""
+    automatic = errors(client, "/leaders/2016", stat="xyz")
+    assert automatic[0]["loc"] == ["query", "stat"]
+    own = errors(client, "/leaders/1960", stat="stl")
+    assert own[0]["loc"] == ["query", "stat"] and "no se registraba" in own[0]["msg"]
+    assert errors(client, "/players", q="   ")[0]["loc"] == ["query", "q"]
+
+
 def test_seasons_are_paginated_most_recent_first(client):
     body = get(client, "/seasons?limit=2")
     assert body["total"] == 3 and [s["season"] for s in body["items"]] == [2027, 2016]
     assert get(client, "/seasons?limit=2&offset=2")["items"][0]["season"] == 1960
     get(client, "/seasons?limit=501", 422)
     get(client, "/seasons?offset=-1", 422)
+    get(client, "/seasons?offset=1000000")                  # el máximo
+    for huge in ("1000001", "9223372036854775808"):         # antes: 500 al no caber en un BIGINT
+        errors(client, "/seasons", offset=huge)
 
 
 def test_games_on_date_nests_home_and_away(client):
@@ -224,6 +272,8 @@ def test_games_on_date_nests_home_and_away(client):
     assert [(g["game_id"], g["season_type"], g["series_id"]) for g in play_in] == [(PLAY_IN, "play_in", None)]
     get(client, "/games?date=2016-13-40", 422)
     get(client, "/games", 422)
+    for not_iso in ("0", "1466294400", "20160619", "2016-6-19"):  # Pydantic tomaría un número como fecha Unix
+        assert "AAAA-MM-DD" in errors(client, "/games", date=not_iso)[0]["msg"]
 
 
 def test_game_detail_box_scores_and_absences(client):
@@ -253,8 +303,17 @@ def test_player_search_ignores_accents_and_case_and_escapes_wildcards(client):
     assert get(client, "/players", q="a\\")["total"] == 0    # ni la barra de escape
     assert get(client, "/players", q="  Kevin Durant  ")["items"][0]["player_id"] == "duranke01"
     get(client, "/players?q=a", 422)
-    for blank in ("   ", "  a "):                             # al menos 2 caracteres que no sean espacios
-        assert "al menos 2" in get(client, "/players", 422, q=blank)["detail"]
+    for blank in ("   ", "  a ", "'."):                       # al menos 2 letras o números
+        assert "al menos 2" in errors(client, "/players", q=blank)[0]["msg"]
+
+
+@pytest.mark.parametrize(("query", "player_id"), [
+    ("pleiss", "pleisti01"), ("Pleiß", "pleisti01"), ("gudmundsson", "gudmupe01"), ("asik", "asikom01"),
+    ("oneal", "onealsh01"), ("o'neal", "onealsh01"), ("O’Neal", "onealsh01"), ("jr smith", "smithjr01"),
+    ("j.r. smith", "smithjr01"),
+])
+def test_player_search_ignores_special_letters_apostrophes_and_dots(client, query, player_id):
+    assert [p["player_id"] for p in get(client, "/players", q=query)["items"]] == [player_id]
 
 
 def test_player_detail_with_traded_seasons_and_awards(client):
@@ -265,11 +324,20 @@ def test_player_detail_with_traded_seasons_and_awards(client):
     regular = next(s for s in body["seasons"] if s["season_type"] == "regular")
     assert regular["pts_per_g"] == pytest.approx(2375 / 79)
     durant = get(client, "/players/duranke01")["seasons"]
-    # la fila TOT y luego sus equipos en el orden en que jugó con ellos (PHO antes, aunque jugó más en BRK)
-    assert [(s["team_abbr"], s["is_season_total"]) for s in durant] == [("TOT", True), ("PHO", False), ("BRK", False)]
+    # la fila TOT y luego sus equipos en el orden de BBRef (PHO antes, aunque jugó más en BRK)
+    assert [(s["team_abbr"], s["is_season_total"], s["stint"]) for s in durant] == [
+        ("TOT", True, 0), ("PHO", False, 1), ("BRK", False, 2)]
     assert durant[0]["n_teams"] == 2
-    get(client, "/players/nadie99", 404)
+    assert get(client, "/players/nadie99", 404) == {"detail": "No existe el jugador nadie99"}
     get(client, "/players/DROP TABLE", 422)
+
+
+def test_undrafted_player_has_null_draft(client):
+    """Gold guarda -1 para los no drafteados: la API lo devuelve nulo, nunca como un número de elección."""
+    jr = get(client, "/players/smithjr01")
+    assert (jr["draft_year"], jr["draft_round"], jr["draft_number"]) == (None, None, None)
+    tibor = get(client, "/players/pleisti01")
+    assert (tibor["draft_year"], tibor["draft_round"], tibor["draft_number"]) == (2010, 2, 31)
 
 
 def test_team_season_record_roster_and_series(client):
@@ -305,7 +373,9 @@ def test_leaders_per_game_apply_minimum_games(client):
     assert [i["player_id"] for i in body["items"]] == ["curryst01", "hardeja01", "duranke01"]
     assert body["items"][0]["value"] == pytest.approx(2375 / 79)
     playoffs = get(client, "/leaders/2016?stat=pts&season_type=playoffs")
-    assert playoffs["min_games"] == 4 and [i["player_id"] for i in playoffs["items"]] == ["curryst01"]
+    # el mínimo de minutos es solo de las tasas: Garbage Time (6 partidos, 8 minutos) sí entra en los promedios
+    assert playoffs["min_games"] == 4 and playoffs["min_minutes"] is None
+    assert [i["player_id"] for i in playoffs["items"]] == ["curryst01", "garbage01"]
     current = get(client, "/leaders/2027?stat=pts")       # en curso: 70 % de los partidos jugados hasta ahora
     assert current["min_games"] == 14 and current["items"][0]["value"] == pytest.approx(30.0)
 
@@ -315,8 +385,8 @@ def test_leaders_totals_and_traded_players(client):
     assert body["min_games"] is None and body["total"] == 4
     assert [(i["rank"], i["player_id"]) for i in body["items"]][:2] == [(1, "hardeja01"), (2, "curryst01")]
     durant = next(i for i in body["items"] if i["player_id"] == "duranke01")
-    # nunca "TOT": sus equipos reales por fecha del primer partido con cada uno
-    assert durant["teams"] == ["PHO", "BRK"] and durant["value"] == 1500
+    # nunca "TOT": sus equipos reales en el orden de BBRef (stint), no por partidos jugados
+    assert durant["teams"] == ["PHO", "BRK"] and durant["value"] == 1500 and durant["mp"] == 1800
     assert next(i for i in body["items"] if i["player_id"] == "curryst01")["teams"] == ["GSW"]
 
 
@@ -329,9 +399,18 @@ def test_leaders_pagination_has_a_stable_order(client):
 
 def test_leaders_advanced_stats(client):
     ws = get(client, "/leaders/2016?stat=ws")              # acumulado: sin mínimo y sin `per`
-    assert ws["per"] is None and ws["min_games"] is None and ws["items"][0]["value"] == 17.9
+    assert ws["per"] is None and ws["min_games"] is None and ws["min_minutes"] is None
+    assert ws["items"][0]["value"] == 17.9
     per = get(client, "/leaders/2016?stat=per")            # tasa: con mínimo (Low Games queda fuera)
-    assert per["min_games"] == 58 and [i["player_id"] for i in per["items"]] == ["curryst01", "hardeja01"]
+    assert (per["min_games"], per["min_minutes"]) == (58, 870)  # 15 minutos por cada partido del mínimo
+    assert [i["player_id"] for i in per["items"]] == ["curryst01", "hardeja01"]
+
+
+def test_rate_leaders_need_minutes_in_playoffs(client):
+    """PER 42,2 en 8 minutos (minutos de la basura) no lidera: hacen falta 15 × 4 = 60 minutos."""
+    body = get(client, "/leaders/2016?stat=per&season_type=playoffs")
+    assert (body["min_games"], body["min_minutes"]) == (4, 60)
+    assert [i["player_id"] for i in body["items"]] == ["curryst01"]
 
 
 def test_leaders_rank_ties_share_the_position(client):
@@ -349,9 +428,9 @@ def test_leaders_reject_unknown_or_missing_stats(client):
 
 
 def test_leaders_explain_why_there_is_no_data(client):
-    assert "no se registraba" in get(client, "/leaders/1960?stat=stl", 422)["detail"]
-    assert "aún no se han jugado" in get(client, "/leaders/2027?stat=pts&season_type=playoffs", 422)["detail"]
-    assert "temporada en curso" in get(client, "/leaders/2027?stat=bpm", 422)["detail"]
+    assert "no se registraba" in errors(client, "/leaders/1960", stat="stl")[0]["msg"]
+    assert "aún no se han jugado" in errors(client, "/leaders/2027", stat="pts", season_type="playoffs")[0]["msg"]
+    assert "temporada en curso" in errors(client, "/leaders/2027", stat="bpm")[0]["msg"]
 
 
 def test_cors_allows_the_web_dev_server(client):
@@ -364,3 +443,17 @@ def test_cors_allows_the_web_dev_server(client):
 def test_missing_gold_fails_at_startup(tmp_path):
     with pytest.raises(FileNotFoundError), TestClient(create_app(tmp_path / "no.duckdb")):
         pass
+
+
+def test_empty_gold_variable_falls_back_to_the_default(gold_path, monkeypatch):
+    monkeypatch.setenv("NBA_CORTEX_GOLD_DB", "")
+    monkeypatch.setattr(paths, "GOLD_DB", gold_path)
+    with TestClient(create_app()) as c:
+        assert c.get("/health").status_code == 200
+
+
+def test_contract_example_matches_the_schema():
+    """El JSON de ejemplo de docs/contratos_api.md cumple el esquema de su ruta (si cambia uno, falla)."""
+    doc = (paths.DOCS_DIR / "contratos_api.md").read_text(encoding="utf-8")
+    example = re.search(r"## Ejemplo de respuesta: `GET /games\?date=[^`]+`\s+```json\n(.*?)```", doc, re.S)
+    Page[GameSummary].model_validate(json.loads(example.group(1)), strict=False)

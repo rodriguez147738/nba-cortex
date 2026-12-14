@@ -1,15 +1,27 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Path, Query
+from pydantic import BeforeValidator
 
 from src.api.db import one, rows, scalar
-from src.api.routes import Db, PageParams
+from src.api.routes import NOT_FOUND, Db, PageParams
 from src.api.schemas import GameDetail, GameSummary, Page
 
 router = APIRouter(tags=["partidos"])
+
+
+def iso_date(value: Any) -> Any:
+    """Solo AAAA-MM-DD: Pydantic aceptaría también un número como marca de tiempo Unix (`?date=0` → 1970-01-01)."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError("La fecha tiene que ir en formato AAAA-MM-DD")
+    return value
+
+
+IsoDate = Annotated[dt.date, BeforeValidator(iso_date)]
 
 GAME_COLUMNS = """g.game_id, g.season, g.season_type, CAST(g.game_date AS DATE) AS game_date,
     g.home_team_abbr, g.home_franchise_id, g.home_pts, g.away_team_abbr, g.away_franchise_id, g.away_pts,
@@ -27,7 +39,7 @@ def game_summary(r: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.get("/games", response_model=Page[GameSummary])
-def games_on_date(date: Annotated[dt.date, Query(description="Día del partido, ISO (2016-06-19)")],
+def games_on_date(date: Annotated[IsoDate, Query(description="Día del partido, AAAA-MM-DD (2016-06-19)")],
                   page: PageParams, db: Db):
     """Partidos de un día (temporada regular, play-in y playoffs)."""
     found = rows(db, f"""SELECT {GAME_COLUMNS} FROM fact_game g WHERE CAST(g.game_date AS DATE) = ?
@@ -36,7 +48,7 @@ def games_on_date(date: Annotated[dt.date, Query(description="Día del partido, 
     return {"items": [game_summary(r) for r in found], "total": total}
 
 
-@router.get("/games/{game_id}", response_model=GameDetail)
+@router.get("/games/{game_id}", response_model=GameDetail, responses=NOT_FOUND)
 def game_detail(game_id: Annotated[str, Path(pattern=r"^\d{10}$", description="ID oficial NBA (0041500407)")],
                 db: Db):
     """Partido con el box score de los dos equipos y de cada jugador, y las ausencias (desde 1997)."""
@@ -48,7 +60,8 @@ def game_detail(game_id: Annotated[str, Path(pattern=r"^\d{10}$", description="I
         SELECT player_id, nba_person_id, player_name, team_abbr, franchise_id, starter, minutes, pts,
                {", ".join(BOX)}, plus_minus
         FROM fact_player_game WHERE game_id = ?
-        ORDER BY is_home, starter DESC NULLS LAST, minutes DESC NULLS LAST, pts DESC NULLS LAST, player_name""",
+        ORDER BY is_home, starter DESC NULLS LAST, minutes DESC NULLS LAST, pts DESC NULLS LAST, player_name,
+                 nba_person_id""",
                    [game_id])
     absences = rows(db, """
         SELECT a.player_id, a.nba_person_id, a.player_name, a.team_abbr, a.franchise_id, a.status, a.category, a.reason

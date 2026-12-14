@@ -27,7 +27,8 @@ DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
 
 
 def create_app(gold_db: Path | None = None) -> FastAPI:
-    db_path = gold_db or Path(os.environ.get("NBA_CORTEX_GOLD_DB", paths.GOLD_DB))
+    # `or`: una variable vacía también recurre a la ruta por defecto (Path("") sería el directorio actual)
+    db_path = gold_db or Path(os.environ.get("NBA_CORTEX_GOLD_DB") or paths.GOLD_DB)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

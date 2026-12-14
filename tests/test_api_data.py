@@ -53,9 +53,37 @@ def test_every_player_id_is_accepted_by_the_route(client, gold):
 def test_player_search_and_traded_season(client):
     assert get(client, "/players?q=doncic")["items"][0]["player_id"] == "doncilu01"
     durant = get(client, "/players/duranke01")
-    rows = [(s["team_abbr"], s["is_season_total"], s["n_teams"]) for s in durant["seasons"]
+    rows = [(s["team_abbr"], s["is_season_total"], s["stint"], s["n_teams"]) for s in durant["seasons"]
             if s["season"] == 2023 and s["season_type"] == "regular"]
-    assert [r[:2] for r in rows] == [("TOT", True), ("BRK", False), ("PHO", False)] and rows[0][2] == 2
+    assert [r[:3] for r in rows] == [("TOT", True, 0), ("BRK", False, 1), ("PHO", False, 2)] and rows[0][3] == 2
+
+
+@pytest.mark.parametrize(("query", "expected"), [
+    ("pleiss", {"pleisti01"}), ("gudmundsson", {"gudmupe01"}), ("omer asik", {"asikom01"}),
+    ("oneal", {"onealsh01", "onealje01"}), ("dangelo russell", {"russeda01"}), ("jr smith", {"smithjr01"}),
+    ("obannon", {"obanned01"}),
+])
+def test_player_search_in_plain_ascii(client, query, expected):
+    """Como lo escribe un usuario o el agente: sin ß/ð/ı, sin apóstrofos y sin puntos."""
+    found = {p["player_id"] for p in get(client, f"/players?q={query}&limit=500")["items"]}
+    assert expected <= found
+
+
+def test_traded_players_before_box_scores_keep_bbref_order(client):
+    """1951: sin box score de jugador en WSC, que desapareció el 9 de enero. Scolari y Kudelka empezaron allí."""
+    for player_id, teams in [("scolafr01", ["WSC", "SYR"]), ("kudelfr01", ["WSC", "BOS"])]:
+        seasons = [s["team_abbr"] for s in get(client, f"/players/{player_id}")["seasons"]
+                   if s["season"] == 1951 and not s["is_season_total"]]
+        assert seasons == teams
+        total = get(client, "/leaders/1951?stat=pts&per=total&limit=500")["items"]
+        assert next(i for i in total if i["player_id"] == player_id)["teams"] == teams
+
+
+def test_undrafted_players_have_null_draft(client):
+    for player_id in ("vildolu01", "scolafr01"):  # -1 en Gold
+        body = get(client, f"/players/{player_id}")
+        assert (body["draft_year"], body["draft_round"], body["draft_number"]) == (None, None, None)
+    assert get(client, "/players/holidaa01")["draft_year"] == 2018
     curry = get(client, "/players/curryst01")
     assert {(a["season"], a["award"]) for a in curry["awards"] if a["winner"]} >= {(2015, "mvp"), (2016, "mvp")}
 
@@ -91,8 +119,18 @@ def test_leaders_2016(client):
     # Harden empezó 2020-21 en Houston: el orden es cronológico, no por partidos jugados (8 HOU, 36 BRK)
     harden = get(client, "/leaders/2021?stat=pts&per=total&limit=500")["items"]
     assert next(i for i in harden if i["player_id"] == "hardeja01")["teams"] == ["HOU", "BRK"]
-    get(client, "/leaders/1960?stat=stl", 422)  # no se registraban robos
+    stl = get(client, "/leaders/1960?stat=stl", 422)["detail"]  # no se registraban robos
+    assert stl[0]["loc"] == ["query", "stat"] and "no se registraba" in stl[0]["msg"]
     get(client, "/leaders/1975?stat=fg3", 422)  # ni triples antes de 1980
+
+
+def test_rate_leaders_need_minutes(client):
+    """Playoffs de 2022: sin mínimo de minutos lideraba el BPM Aaron Holiday (+49,1 en 20 minutos)."""
+    bpm = get(client, "/leaders/2022?stat=bpm&season_type=playoffs&limit=500")
+    assert (bpm["min_games"], bpm["min_minutes"]) == (4, 60)
+    assert all(i["mp"] >= 60 and i["g"] >= 4 for i in bpm["items"])
+    assert "holidaa01" not in {i["player_id"] for i in bpm["items"]}
+    assert get(client, "/leaders/2016?stat=per&limit=1")["min_minutes"] == 870
 
 
 @pytest.mark.parametrize(("season", "minimum"), [(2016, 58), (1999, 35), (2012, 47)])
