@@ -14,6 +14,11 @@ lxml>=5.0.0
 beautifulsoup4>=4.12.0
 html5lib>=1.1
 
+# API (src/api)
+fastapi>=0.115
+pydantic>=2.6  # genéricos con la sintaxis de Python 3.12 (Page[T])
+uvicorn>=0.30
+
 # Modelo de partido
 scikit-learn>=1.5
 threadpoolctl>=3.1

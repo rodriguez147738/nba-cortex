@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Path, Query
+
+from src.api.db import one, rows, scalar
+from src.api.routes import NOT_FOUND, Db, PageParams, invalid
+from src.api.schemas import Page, PlayerDetail, PlayerSearchItem
+from src.common.text import SPECIAL_LETTERS
+
+router = APIRouter(tags=["jugadores"])
+
+PLAYER_ID = Path(pattern=r"^[a-z.'-]{1,12}\d{2}$", description="ID de Basketball-Reference (jamesle01)")
+PER_GAME = ["mp", "pts", "trb", "ast", "stl", "blk"]
+# letras que strip_accents (NFKD) no descompone: las mismas que el cruce de jugadores (T-05), en minúscula
+_FOLD = {letter.lower(): plain.lower() for letter, plain in SPECIAL_LETTERS.items()}
+
+
+def search_key(expr: str) -> str:
+    """SQL que normaliza un nombre para buscarlo: sin mayúsculas ni acentos, ß → ss, ð → d, ı → i…, sin apóstrofos
+    ni puntos ("O'Neal" → "oneal", "J.R. Smith" → "jr smith") y con los guiones como espacios. Solo entran
+    constantes de este módulo en el SQL: `expr` es una columna o un `?`."""
+    sql = f"lower({expr})"
+    for letter, plain in _FOLD.items():
+        sql = f"replace({sql}, '{letter}', '{plain}')"
+    sql = f"regexp_replace(strip_accents({sql}), '[''’.]', '', 'g')"
+    return f"trim(regexp_replace({sql}, '[\\s-]+', ' ', 'g'))"
+
+
+NORMALIZED_NAME = search_key("player_name")
+
+# Draft: el oficial de la NBA (dim_player) si dice en qué ronda lo eligieron; si no (Gold guarda -1, 0 o -22 para los
+# no drafteados, y la NBA no tiene a algunos que sí lo fueron, como Kenny Higgs en 1978), la elección de BBRef con la
+# que llegó a la liga: la última hasta su primera temporada (a Sabonis lo eligieron en 1985 y 1986; una posterior a
+# su debut no cuenta). Si no, null. De la NBA, cada campo sin centinela: la ronda vale aunque falte el año.
+BBREF_PICK = """
+    SELECT d.season, d.round, d.overall_pick FROM fact_draft_pick d JOIN dim_player p USING (player_id)
+    WHERE d.player_id = ? AND d.season <= p.from_season
+    ORDER BY d.season DESC, d.overall_pick NULLS LAST LIMIT 1"""
+MIN_SEARCH_CHARS = 2
+
+
+def alnum_count(text: str) -> int:
+    return sum(c.isalnum() for c in text)
+
+
+@router.get("/players", response_model=Page[PlayerSearchItem])
+def search_players(q: Annotated[str, Query(min_length=2, max_length=60, description="Parte del nombre (lillard)")],
+                   page: PageParams, db: Db):
+    """Búsqueda por nombre sin distinguir mayúsculas, acentos, apóstrofos ni puntos (`oneal`, `jr smith`, `pleiss`).
+    Primero el nombre exacto y luego los más recientes."""
+    key = scalar(db, f"SELECT {search_key('?')}", [q])
+    # se cuentan en lo escrito y en la clave: «æ.» es una sola letra aunque la clave sea «ae»
+    if min(alnum_count(q), alnum_count(key)) < MIN_SEARCH_CHARS:
+        raise invalid("q", "La búsqueda necesita al menos 2 letras o números", q)
+    literal = key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    where = f"{NORMALIZED_NAME} LIKE ? ESCAPE '\\'"
+    pattern = f"%{literal}%"
+    items = rows(db, f"""
+        SELECT player_id, player_name, position, from_season, to_season, hall_of_fame FROM dim_player
+        WHERE {where}
+        ORDER BY {NORMALIZED_NAME} = ? DESC, to_season DESC NULLS LAST, player_name, player_id
+        LIMIT ? OFFSET ?""", [pattern, key, page.limit, page.offset])
+    return {"items": items, "total": scalar(db, f"SELECT COUNT(*) FROM dim_player WHERE {where}", [pattern])}
+
+
+@router.get("/players/{player_id}", response_model=PlayerDetail, responses=NOT_FOUND)
+def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
+    """Ficha, temporadas (regular y playoffs; de un traspasado, la fila TOT y luego una fila por equipo en el orden
+    de Basketball-Reference, `stint`) y premios."""
+    bio = one(db, f"""
+        WITH bbref_pick AS ({BBREF_PICK})
+        SELECT p.player_id, p.player_name, p.nba_person_id, p.position, p.height_in, p.weight_lb,
+               CAST(p.birth_date AS DATE) AS birth_date, p.country, p.colleges, p.from_season, p.to_season,
+               p.hall_of_fame,
+               CASE WHEN p.draft_round > 0 THEN (CASE WHEN p.draft_year > 0 THEN p.draft_year END)
+                    ELSE b.season END AS draft_year,
+               CASE WHEN p.draft_round > 0 THEN p.draft_round ELSE b.round END AS draft_round,
+               CASE WHEN p.draft_round > 0 THEN (CASE WHEN p.draft_number > 0 THEN p.draft_number END)
+                    ELSE b.overall_pick END AS draft_number
+        FROM dim_player p LEFT JOIN bbref_pick b ON TRUE
+        WHERE p.player_id = ?""", [player_id, player_id], not_found=f"No existe el jugador {player_id}")
+    per_game = ", ".join(f"CASE WHEN g > 0 THEN {c} / g END AS {c}_per_g" for c in PER_GAME)
+    # stint: 0 la fila TOT y 1, 2… sus equipos en el orden de BBRef; es único por temporada y tipo
+    seasons = rows(db, f"""
+        SELECT season, season_type, team_abbr, is_season_total, n_teams, stint, age, pos, g, gs, mp,
+               pts, trb, ast, stl, blk, tov, {per_game}, fg_pct, fg3_pct, ft_pct, efg_pct, ts_pct, per, ws, bpm, vorp
+        FROM fact_player_season WHERE player_id = ?
+        ORDER BY season, season_type DESC, stint""", [player_id])
+    awards = rows(db, """SELECT season, award, award_share, first_place_votes, COALESCE(winner, FALSE) AS winner
+                         FROM fact_award_vote WHERE player_id = ? ORDER BY season, award""", [player_id])
+    all_league = rows(db, """SELECT season, selection_type, team_number FROM fact_all_league WHERE player_id = ?
+                             ORDER BY season, selection_type, team_number""", [player_id])
+    all_star = [r["season"] for r in rows(
+        db, "SELECT DISTINCT season FROM fact_all_star WHERE player_id = ? ORDER BY 1", [player_id])]
+    return {**bio, "seasons": seasons, "awards": awards, "all_league": all_league, "all_star_seasons": all_star}

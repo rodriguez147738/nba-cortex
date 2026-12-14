@@ -1,18 +1,38 @@
-# Contrato de la API (borrador v1)
+# Contrato de la API (v1)
 
 API REST (FastAPI, `src/api/`) sobre Gold y las salidas de ML (`docs/contratos_ml.md`). La web y el servidor MCP
-solo consumen esta API. La API y la web las hace Claude (T-13 y siguientes), así que el JSON exacto de cada respuesta
-se fija en T-13 con un esquema Pydantic por endpoint, que es el contrato. Este documento fija las rutas, las reglas
-y el contenido. Cambiar una respuesta ya publicada exige una PR revisada por Codex.
+solo consumen esta API. La API y la web las hace Claude (T-13 y siguientes). El JSON exacto de cada respuesta es el
+esquema Pydantic de su endpoint en `src/api/schemas.py`, que es el contrato (también en `/docs` y `/openapi.json` con
+la API arrancada). Este documento fija las rutas, las reglas y el contenido. Cambiar una respuesta ya publicada exige
+una PR revisada por Codex.
+
+Arranque local: `uvicorn src.api.main:app --reload` → http://127.0.0.1:8000/docs. Variables opcionales:
+`NBA_CORTEX_GOLD_DB` (ruta de Gold) y `NBA_CORTEX_CORS_ORIGINS` (por defecto, el servidor de Vite en el puerto 5173).
+La API mantiene Gold abierto en solo lectura: para reconstruirlo con el pipeline, párala antes y arráncala después.
+
+**Implementado en T-13** (solo Gold): `/seasons`, `/games`, `/games/{game_id}`, `/players`, `/players/{player_id}`,
+`/teams/{team_abbr}/{season}`, `/playoffs/{season}` y `/leaders/{season}`, más `GET /health`. El resto de rutas
+dependen de las salidas de ML o del agente y llegan con sus tareas (T-12, T-20 a T-25, T-30 a T-32).
 
 ## Reglas
 
 - Todo `GET` y de solo lectura, salvo `POST /chat` (el agente). Prefijo `/api/v1`, JSON en `snake_case`,
   porcentajes en 0–1, fechas ISO (`2007-11-14`).
 - Conexión a DuckDB con `read_only=True` y consultas parametrizadas. Nada de SQL recibido del cliente.
-- Listas paginadas con `?limit=` (por defecto 50, máximo 500) y `?offset=`; respuesta `{"items": [...], "total": n}`.
-- Errores: `404 {"detail": "..."}` si no existe; `422` si un parámetro no es válido.
+- Listas paginadas con `?limit=` (por defecto 50, máximo 500) y `?offset=` (máximo 1.000.000); respuesta
+  `{"items": [...], "total": n}` con un orden estable (siempre termina en un desempate único).
+- Errores, con el formato que declara `/openapi.json`: `404 {"detail": "..."}` si no existe (`ErrorMessage`); `422`
+  si un parámetro no es válido, siempre con la lista de errores de validación de FastAPI
+  (`{"detail": [{"type", "loc", "msg", "input"}]}`), también en las comprobaciones propias de una ruta (una
+  estadística sin datos esa temporada, una búsqueda sin letras).
+- Fechas de entrada solo como `AAAA-MM-DD` (`?date=0` → `422`, no el 1-1-1970).
 - `season` = año de cierre; `season_type` ∈ {regular, playoffs, play_in}.
+- Jugadores traspasados: la fila `TOT` es la temporada completa y `stint` (0 en `TOT`, 1, 2… sus equipos) es el
+  orden de sus filas de equipo en Basketball-Reference, que es cronológico (Durant 2023: BRK y PHO). Una fila por
+  equipo: si volvió a uno, BBRef junta sus etapas (Pepe Sánchez 2001 jugó en PHI, ATL y otra vez PHI: ATL, PHI).
+- Draft (`draft_year`, `draft_round`, `draft_number`): el oficial de la NBA si dice en qué ronda lo eligieron; si
+  no, la elección de BBRef con la que llegó a la liga (la última hasta su primera temporada); `null` si no fue
+  drafteado. Nunca los centinelas de Gold (`-1`, `0`, `-22`).
 
 ## Endpoints
 
@@ -21,7 +41,7 @@ y el contenido. Cambiar una respuesta ya publicada exige una PR revisada por Cod
 | `GET /seasons` | F4 | temporadas con época, campeón y `season_complete` |
 | `GET /games?date=2007-11-14` | F4 | partidos del día: `game_id`, equipos, marcador, `season_type`, `series_id` |
 | `GET /games/{game_id}` | F4 | partido + box score de los dos equipos (`teams[]`, `players[]`) + ausencias (`absences[]`) |
-| `GET /players?q=lillard` | F4 | búsqueda por nombre: `player_id`, nombre, temporadas |
+| `GET /players?q=lillard` | F4 | búsqueda por nombre (al menos 2 letras o números) sin distinguir mayúsculas, acentos, letras como ß/ð/ı, apóstrofos ni puntos (`oneal`, `jr smith`, `pleiss`): `player_id`, nombre, temporadas. Primero el nombre exacto y luego los más recientes |
 | `GET /players/{player_id}` | F4 | bio + temporadas (`regular`, `playoffs`) + premios |
 | `GET /players/{player_id}/similar?season=2016` | F7 | 10 vecinos con `similarity` |
 | `GET /teams/{team_abbr}/{season}` | F4 | balance, conferencia, puesto, plantilla con sus estadísticas, series de playoffs |
@@ -29,7 +49,7 @@ y el contenido. Cambiar una respuesta ya publicada exige una PR revisada por Cod
 | `GET /playoffs/{season}/odds?scenario=base&from_game=0041700306` | F1, F6 | probabilidades por ronda de cada equipo. Sin `from_game`, desde el inicio; con él, desde ese partido. Rondas que no existían esa temporada: `null`. Escenario no disponible (`available = false`): `200` con `available: false`, `unavailable_reason` y sin probabilidades |
 | `GET /playoffs/series/{series_id}/importance` | F8 | importancia de cada jugador en la serie y dificultad |
 | `GET /playoffs/{season}/title-run` | F8 | jugadores más determinantes del campeón |
-| `GET /leaders/{season}?stat=pts&per=game&season_type=regular` | F4, F5 | líderes de una estadística de una lista cerrada (`pts`, `trb`, `ast`, `stl`, `blk`, `fg3`, `per`, `ws`, `bpm`…). `per ∈ {game, total}` (por defecto `game`); en promedios, solo jugadores con el mínimo oficial de partidos de esa época (en totales, todos). `season_type ∈ {regular, playoffs}`; `play_in` o una estadística que no existía en esa época → `422` |
+| `GET /leaders/{season}?stat=pts&per=game&season_type=regular` | F4, F5 | líderes de una estadística de una lista cerrada: de conteo (`pts`, `trb`, `orb`, `drb`, `ast`, `stl`, `blk`, `tov`, `fg`, `fg3`, `ft`, `mp`) con `per ∈ {game, total}` (por defecto `game`); tasas (`per`, `bpm`, `ws_per_48`) y acumulados (`ws`, `vorp`), donde `per` no se aplica y la respuesta lo devuelve nulo. Mínimo de partidos en promedios y tasas (`min_games` en la respuesta): en regular, el 70 % de los partidos del equipo que más ha jugado esa temporada, redondeado hacia arriba (58 de 82, el criterio actual de la NBA; las reglas oficiales antiguas no se reproducen; regla uniforme también en la burbuja de 2020, medida contra los 75 de DAL); en playoffs, 4. Las tasas exigen además 15 minutos por cada partido del mínimo (`min_minutes`: 870 en la regular de 2016, 60 en playoffs), para que no lideren los minutos de la basura. En totales y acumulados, todos. Empates: mismo `rank`. Traspasados: su fila de temporada completa con `teams[]` reales en el orden de sus filas de BBRef (`stint`), nunca `TOT`. `season_type ∈ {regular, playoffs}` (el play-in no tiene estadísticas de temporada agregadas, solo box scores de cada partido); `play_in` o una estadística sin datos esa temporada (robos antes de 1974, triples antes de 1980…) → `422` |
 | `GET /awards/{award}/{season}?weight_stats=0.7` | F2, F3 | `award ∈ {mvp, dpoy}`, `season ≥ 1974`, `weight_stats ∈ {0.0, 0.1, …, 1.0}` (otro valor → `422`). Top 25 para ese reparto de pesos (la web muestra 10) y, al lado, la votación real cuando existe (DPOY: desde 1983). Traspasados: estadística `TOT` y `teams[]` con sus equipos reales (Durant 2023: BRK y PHO), nunca un enlace a `TOT` |
 | `GET /whatif/scenarios` | F6 | escenarios con `available` y `unavailable_reason` (p. ej. Lillard por Curry en 2020 y 2021: sin playoffs de GSW) |
 | `GET /archetypes?season=2016` | F7 | puntos del mapa de arquetipos |
@@ -40,13 +60,15 @@ y el contenido. Cambiar una respuesta ya publicada exige una PR revisada por Cod
 ```json
 {
   "items": [
-    {"game_id": "0020700123", "season": 2008, "season_type": "regular", "game_date": "2007-11-14",
-     "home": {"team_abbr": "BOS", "pts": 101}, "away": {"team_abbr": "NJN", "pts": 86}, "series_id": null}
+    {"game_id": "0020700104", "season": 2008, "season_type": "regular", "game_date": "2007-11-14",
+     "home": {"team_abbr": "TOR", "franchise_id": 1610612761, "pts": 88},
+     "away": {"team_abbr": "UTA", "franchise_id": 1610612762, "pts": 92},
+     "series_id": null, "series_game_number": null, "game_label": null}
   ],
-  "total": 1
+  "total": 13
 }
 ```
-(Valores ilustrativos: la forma es el contrato; los datos reales salen de Gold.)
+(Respuesta real con `limit=1`. `tests/test_api.py` comprueba que este ejemplo cumple el esquema.)
 
 ## Herramientas MCP (F5)
 

@@ -23,7 +23,7 @@ from src.silver.games import (
     validate_starters,
 )
 from src.silver.absences import classify
-from src.silver.player_seasons import _per100_rename
+from src.silver.player_seasons import _per100_rename, mark_season_totals
 from src.silver.schemas import _is_competition_ranking
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
@@ -808,6 +808,58 @@ def test_played_filter_keeps_zero_minute_steals():
 def test_per100_rename_keeps_ratings_separate():
     assert _per100_rename("x3p_per_100_poss") == "fg3_per100"
     assert _per100_rename("fg3_per_poss") == "fg3_per100"
+
+
+def test_traded_player_keeps_bbref_team_order():
+    """Fila total 'TOT' o '3TM' con stint 0 y sus equipos 1..n en el orden de BBRef (Scolari 1951: WSC y luego SYR),
+    aunque jugara más partidos en el segundo; un solo equipo: su fila es la total, con stint 1."""
+    rows = pd.DataFrame({
+        "season": [1951, 1951, 1951, 1951, 2025, 2025, 2025, 2025],
+        "player_id": ["scolafr01", "scolafr01", "scolafr01", "solo01", "schrode01", "schrode01", "schrode01",
+                      "schrode01"],
+        "team": ["TOT", "WSC", "SYR", "BOS", "3TM", "BRK", "GSW", "DET"],
+    })
+    out = mark_season_totals(rows)
+    assert out[["team_abbr", "stint", "is_season_total", "n_teams"]].values.tolist() == [
+        ["TOT", 0, True, 2], ["WSC", 1, False, 1], ["SYR", 2, False, 1], ["BOS", 1, True, 1],
+        ["TOT", 0, True, 3], ["BRK", 1, False, 1], ["GSW", 2, False, 1], ["DET", 3, False, 1]]
+
+
+def test_in_file_order_keeps_csv_rows_in_order(tmp_path):
+    """La conexión de Bronze desactiva preserve_insertion_order: un CSV leído por bloques en paralelo sale desordenado
+    (así se invertían equipos de un traspasado, revisión T-13). in_file_order lo lee en orden y restaura el ajuste."""
+    import csv
+
+    from src.common import bronze
+
+    path = tmp_path / "orden.csv"
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["seq", "season", "team"])
+        writer.writerows([i, 1950 + i % 70, ["TOT", "AAA", "BBB"][i % 3]] for i in range(300_000))
+    con = bronze.connect()
+    sql = f"SELECT * FROM read_csv({sql_path(path)}, header=true, buffer_size=65536) WHERE season > 0"
+    for _ in range(3):
+        assert bronze.in_file_order(con, sql)["seq"].tolist() == list(range(300_000))
+    assert con.execute("SELECT current_setting('preserve_insertion_order')").fetchone()[0] is False
+
+
+def test_player_seasons_schema_checks_team_order():
+    import pandera
+
+    from src.silver.schemas import PLAYER_SEASONS
+
+    base = {"season": [2025] * 3, "season_type": ["regular"] * 3, "lg": ["NBA"] * 3, "player_id": ["x01"] * 3,
+            "team_abbr": ["TOT", "BRK", "GSW"], "is_season_total": [True, False, False], "n_teams": [2, 1, 1]}
+    ok = pd.DataFrame({**base, "stint": [0, 1, 2]}).astype({"stint": "int64", "n_teams": "int64"})
+    for column in ("g", "pts"):
+        ok[column] = pd.array([None] * 3, dtype="Int64")
+    for column in ("mp", "fg_pct", "fg3_pct", "ft_pct", "ts_pct", "usg_pct", "trb_pct", "ast_pct"):
+        ok[column] = float("nan")
+    PLAYER_SEASONS.validate(ok)
+    for stints in ([0, 1, 3], [0, 1, 1], [1, 1, 2]):  # hueco, repetido y TOT sin 0
+        with pytest.raises(pandera.errors.SchemaError):
+            PLAYER_SEASONS.validate(ok.assign(stint=stints))
 
 
 def test_round_robin_games_form_their_own_series():

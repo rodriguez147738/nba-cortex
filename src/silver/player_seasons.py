@@ -24,7 +24,7 @@ ADVANCED = [
 PCT_0_100 = ["orb_pct", "drb_pct", "trb_pct", "ast_pct", "stl_pct", "blk_pct", "tov_pct", "usg_pct"]
 PER100 = [f"{c}_per100" for c in COUNTING if c not in ("trb",)] + ["trb_per100", "off_rtg", "def_rtg"]
 COLUMNS = [
-    "season", "season_type", "lg", "player_id", "player_name", "team_abbr", "is_season_total", "n_teams",
+    "season", "season_type", "lg", "player_id", "player_name", "team_abbr", "is_season_total", "n_teams", "stint",
     "age", "pos", "experience", "g", "gs", "mp", *COUNTING, *SHOOTING_PCT, *ADVANCED, *PER100,
 ]
 
@@ -60,9 +60,9 @@ def finalize(df: pd.DataFrame, season_type: str) -> pd.DataFrame:
     numeric = [c for c in COLUMNS if c not in TEXT_COLUMNS]
     for col in numeric:
         df[col] = to_number(df[col])  # misma conversión que el control de sustitución de Bronze
-    for col in ("season", "n_teams"):
+    for col in ("season", "n_teams", "stint"):
         df[col] = df[col].astype("int64")
-    int_cols = ("season", "n_teams", "g", "gs", "age", "experience", *COUNTING)
+    int_cols = ("season", "n_teams", "stint", "g", "gs", "age", "experience", *COUNTING)
     for col in ("g", "gs", "age", "experience", *COUNTING):
         df[col] = df[col].round().astype("Int64")
     for col in (c for c in numeric if c not in int_cols):
@@ -72,7 +72,8 @@ def finalize(df: pd.DataFrame, season_type: str) -> pd.DataFrame:
 
 
 def build_regular(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    tot = con.execute(f"SELECT * FROM {bronze.sumitro('Player Totals')} WHERE lg IN ('NBA','BAA')").df()
+    # en el orden del fichero: de él sale `stint` (orden de los equipos de un traspasado)
+    tot = bronze.in_file_order(con, f"SELECT * FROM {bronze.sumitro('Player Totals')} WHERE lg IN ('NBA','BAA')")
     adv = con.execute(f"SELECT * FROM {bronze.sumitro('Advanced')} WHERE lg IN ('NBA','BAA')").df()
     p100 = con.execute(f"SELECT * FROM {bronze.sumitro('Per 100 Poss')} WHERE lg IN ('NBA','BAA')").df()
     info = con.execute(f"SELECT season, lg, player_id, team, experience FROM {bronze.sumitro('Player Season Info')} WHERE lg IN ('NBA','BAA')").df()
@@ -82,16 +83,31 @@ def build_regular(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     # los ratings no son "por 100" en el nombre de origen: se renombran aparte (antes se perdían como o_rtg_per100)
     p100 = p100.rename(columns={c: _per100_rename(c) for c in p100.columns if c.endswith("_per_100_poss")})
     p100 = p100.rename(columns={"o_rtg": "off_rtg", "d_rtg": "def_rtg"})
+    # merge izquierdo: conserva el orden de las filas de Totals, del que sale `stint`
     df = tot.merge(adv, on=key, how="left").merge(p100, on=key, how="left").merge(info, on=key, how="left")
     df = df.rename(columns={**SUMITRO_RENAME, "player": "player_name"})
-    # Traspasados: Sumitro usa 'TOT' (antiguo) o '2TM'/'3TM'... (nuevo) para la fila total de la temporada
+    return finalize(mark_season_totals(df), "regular")
+
+
+def mark_season_totals(df: pd.DataFrame) -> pd.DataFrame:
+    """Fila total y orden de los equipos de cada jugador y temporada (`df` en el orden de filas de BBRef).
+
+    Sumitro usa 'TOT' (antiguo) o '2TM'/'3TM'... (nuevo) para la fila total de un traspasado. Después vienen sus
+    equipos, una fila por equipo, en orden cronológico (Scolari 1951: WSC y luego SYR): `stint` guarda ese orden de
+    filas (1, 2…) y vale 0 en la fila total. Si volvió a un equipo, BBRef junta sus etapas en una sola fila (Pepe
+    Sánchez 2001 jugó en PHI, ATL y otra vez PHI; BBRef: ATL, PHI). Es la única fuente del orden que cubre 1947-1960,
+    donde faltan box scores de jugador.
+    """
+    df = df.copy()
     multi = df["team"].eq("TOT") | df["team"].str.fullmatch(r"\dTM")
     df["team_abbr"] = df["team"].where(~multi, "TOT")
-    rows_per_player = df.groupby(["season", "player_id"])["team"].transform("size")
+    by_player = [df["season"], df["player_id"]]
+    rows_per_player = df.groupby(by_player)["team"].transform("size")
     df["is_season_total"] = multi | (rows_per_player == 1)
-    df["n_teams"] = df.groupby(["season", "player_id"])["team"].transform(lambda s: max(1, len(s) - 1) if len(s) > 1 else 1)
+    df["n_teams"] = df.groupby(by_player)["team"].transform(lambda s: max(1, len(s) - 1) if len(s) > 1 else 1)
     df.loc[~df["is_season_total"], "n_teams"] = 1
-    return finalize(df, "regular")
+    df["stint"] = (~multi).astype("int64").groupby(by_player).cumsum().where(~multi, 0)
+    return df
 
 
 def build_playoffs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
@@ -112,6 +128,7 @@ def build_playoffs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     df["lg"] = lg
     df["is_season_total"] = True  # en playoffs no hay traspasos: una fila por jugador
     df["n_teams"] = 1
+    df["stint"] = 1
     return finalize(df, "playoffs")
 
 

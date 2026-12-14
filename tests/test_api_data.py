@@ -1,0 +1,155 @@
+"""Tests de la API (T-13) contra el Gold real: casos conocidos e invariantes en todas las temporadas."""
+from __future__ import annotations
+
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.main import create_app
+from src.common import paths
+
+pytestmark = pytest.mark.data
+V1 = "/api/v1"
+
+
+@pytest.fixture(scope="module")
+def client():
+    if not paths.GOLD_DB.exists():
+        pytest.skip("Gold no construido: ejecuta python -m src.pipeline")
+    with TestClient(create_app(paths.GOLD_DB)) as c:
+        yield c
+
+
+def get(client, url, status=200):
+    r = client.get(V1 + url)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def test_finals_2016_game_7(client):
+    day = get(client, "/games?date=2016-06-19")["items"]
+    assert len(day) == 1 and day[0]["game_id"] == "0041500407"
+    assert (day[0]["away"]["team_abbr"], day[0]["away"]["pts"], day[0]["home"]["pts"]) == ("CLE", 93, 89)
+    game = get(client, "/games/0041500407")
+    # el box score de cada jugador suma los puntos de su equipo
+    for team in game["teams"]:
+        assert sum(p["pts"] or 0 for p in game["players"] if p["franchise_id"] == team["franchise_id"]) == team["pts"]
+    # Eoin no trae titulares en 2014-2017: o hay 10 o ninguno (nulo, no "suplente")
+    assert sum(p["starter"] is True for p in game["players"]) == 0
+    assert all(p["starter"] is None for p in game["players"])
+    finals_2019 = get(client, "/games?date=2019-06-13")["items"][0]["game_id"]
+    assert sum(p["starter"] is True for p in get(client, f"/games/{finals_2019}")["players"]) == 10
+
+
+def test_every_player_id_is_accepted_by_the_route(client, gold):
+    from src.api.routes.players import PLAYER_ID
+
+    pattern = re.compile(next(m.pattern for m in PLAYER_ID.metadata if hasattr(m, "pattern")))
+    ids = [r[0] for r in gold.execute("SELECT player_id FROM dim_player").fetchall()]
+    assert [i for i in ids if not pattern.match(i)] == []
+
+
+def test_player_search_and_traded_season(client):
+    assert get(client, "/players?q=doncic")["items"][0]["player_id"] == "doncilu01"
+    durant = get(client, "/players/duranke01")
+    rows = [(s["team_abbr"], s["is_season_total"], s["stint"], s["n_teams"]) for s in durant["seasons"]
+            if s["season"] == 2023 and s["season_type"] == "regular"]
+    assert [r[:3] for r in rows] == [("TOT", True, 0), ("BRK", False, 1), ("PHO", False, 2)] and rows[0][3] == 2
+
+
+@pytest.mark.parametrize(("query", "expected"), [
+    ("pleiss", {"pleisti01"}), ("gudmundsson", {"gudmupe01"}), ("omer asik", {"asikom01"}),
+    ("oneal", {"onealsh01", "onealje01"}), ("dangelo russell", {"russeda01"}), ("jr smith", {"smithjr01"}),
+    ("obannon", {"obanned01"}),
+])
+def test_player_search_in_plain_ascii(client, query, expected):
+    """Como lo escribe un usuario o el agente: sin ß/ð/ı, sin apóstrofos y sin puntos."""
+    found = {p["player_id"] for p in get(client, f"/players?q={query}&limit=500")["items"]}
+    assert expected <= found
+
+
+def test_traded_players_before_box_scores_keep_bbref_order(client):
+    """1951: sin box score de jugador en WSC, que desapareció el 9 de enero. Scolari y Kudelka empezaron allí."""
+    for player_id, teams in [("scolafr01", ["WSC", "SYR"]), ("kudelfr01", ["WSC", "BOS"])]:
+        seasons = [s["team_abbr"] for s in get(client, f"/players/{player_id}")["seasons"]
+                   if s["season"] == 1951 and not s["is_season_total"]]
+        assert seasons == teams
+        total = get(client, "/leaders/1951?stat=pts&per=total&limit=500")["items"]
+        assert next(i for i in total if i["player_id"] == player_id)["teams"] == teams
+
+
+@pytest.mark.parametrize(("player_id", "draft"), [
+    ("vildolu01", (None, None, None)), ("scolafr01", (None, None, None)),  # -1 en Gold
+    ("mccontj01", (None, None, None)),  # 2015, 0, -1: no drafteado
+    ("norveza01", (None, None, None)),  # 2019, -22, -22
+    ("higgske01", (1978, 3, 57)),       # -1 en la NBA; elegido según BBRef
+    ("sabonar01", (1986, 1, 24)), ("curryst01", (2009, 1, 7)),
+])
+def test_draft_never_returns_sentinels(client, player_id, draft):
+    body = get(client, f"/players/{player_id}")
+    assert (body["draft_year"], body["draft_round"], body["draft_number"]) == draft
+    curry = get(client, "/players/curryst01")
+    assert {(a["season"], a["award"]) for a in curry["awards"] if a["winner"]} >= {(2015, "mvp"), (2016, "mvp")}
+
+
+def test_team_2016_warriors(client):
+    gsw = get(client, "/teams/GSW/2016")
+    assert (gsw["regular"]["w"], gsw["regular"]["l"]) == (73, 9)
+    assert [(s["round_num"], s["won"]) for s in gsw["series"]] == [(1, True), (2, True), (3, True), (4, False)]
+
+
+def test_every_bracket_ends_with_the_champion(client, gold):
+    """Para cada temporada cerrada: la última ronda la gana el campeón y cada serie tiene tantos partidos como
+    victorias (si hay partidos de esa serie)."""
+    seasons = gold.execute("SELECT season, champion_abbr FROM dim_season WHERE season_complete ORDER BY 1").fetchall()
+    for season, champion in seasons:
+        bracket = get(client, f"/playoffs/{season}")
+        assert bracket["champion_abbr"] == champion
+        last = max(bracket["series"], key=lambda s: s["round_num"])
+        assert last["winner_abbr"] == champion, season
+        for s in bracket["series"]:
+            if s["games"] and s["stage"] == "knockout":
+                assert len(s["games"]) == s["winner_wins"] + s["loser_wins"], s["series_id"]
+
+
+def test_leaders_2016(client):
+    pts = get(client, "/leaders/2016?stat=pts&limit=3")
+    assert pts["min_games"] == 58 and pts["items"][0]["player_id"] == "curryst01"
+    assert round(pts["items"][0]["value"], 1) == 30.1
+    total = get(client, "/leaders/2023?stat=pts&per=total&limit=500")
+    durant = next(i for i in total["items"] if i["player_id"] == "duranke01")
+    assert durant["teams"] == ["BRK", "PHO"]
+    assert all("TOT" not in i["teams"] for i in total["items"])
+    # Harden empezó 2020-21 en Houston: el orden es cronológico, no por partidos jugados (8 HOU, 36 BRK)
+    harden = get(client, "/leaders/2021?stat=pts&per=total&limit=500")["items"]
+    assert next(i for i in harden if i["player_id"] == "hardeja01")["teams"] == ["HOU", "BRK"]
+    stl = get(client, "/leaders/1960?stat=stl", 422)["detail"]  # no se registraban robos
+    assert stl[0]["loc"] == ["query", "stat"] and "no se registraba" in stl[0]["msg"]
+    get(client, "/leaders/1975?stat=fg3", 422)  # ni triples antes de 1980
+
+
+def test_rate_leaders_need_minutes(client):
+    """Playoffs de 2022: sin mínimo de minutos lideraba el BPM Aaron Holiday (+49,1 en 20 minutos)."""
+    bpm = get(client, "/leaders/2022?stat=bpm&season_type=playoffs&limit=500")
+    assert (bpm["min_games"], bpm["min_minutes"]) == (4, 60)
+    assert all(i["mp"] >= 60 and i["g"] >= 4 for i in bpm["items"])
+    assert "holidaa01" not in {i["player_id"] for i in bpm["items"]}
+    assert get(client, "/leaders/2016?stat=per&limit=1")["min_minutes"] == 870
+
+
+@pytest.mark.parametrize(("season", "minimum"), [(2016, 58), (1999, 35), (2012, 47)])
+def test_leaders_minimum_follows_the_season_length(client, season, minimum):
+    """70 % de 82, de 50 (cierre patronal de 1999) y de 66 (2012), redondeado hacia arriba."""
+    assert get(client, f"/leaders/{season}?stat=pts&limit=1")["min_games"] == minimum
+
+
+def test_health(client):
+    body = client.get("/health").json()
+    assert body["status"] == "ok" and body["gold"].endswith("temporadas")
+
+
+def test_leaders_work_in_every_season(client, gold):
+    for (season,) in gold.execute("SELECT season FROM dim_season ORDER BY 1").fetchall():
+        body = get(client, f"/leaders/{season}?stat=pts&limit=1")
+        assert body["total"] > 0, season
