@@ -23,6 +23,7 @@ def q(con, sql, params=None):
         ("fact_team_game", "game_id, franchise_id"),
         ("fact_player_game", "game_id, nba_person_id"),
         ("fact_player_season", "season, season_type, player_id, team_abbr"),
+        ("fact_player_season", "season, season_type, player_id, stint"),
         ("fact_team_season", "season, season_type, team_abbr"),
         ("fact_playoff_series", "series_id"),
         ("dim_player", "player_id"),
@@ -34,6 +35,47 @@ def q(con, sql, params=None):
 def test_keys_are_unique(gold, table, key):
     dup = q(gold, f"SELECT COUNT(*) FROM (SELECT {key} FROM {table} GROUP BY ALL HAVING COUNT(*) > 1)")[0][0]
     assert dup == 0, f"{table}: {dup} claves duplicadas ({key})"
+
+
+def test_stint_is_the_row_order_of_bbref(gold):
+    """`stint` reproduce exactamente el orden de las filas de equipo de cada traspasado en el CSV de Sumitro (leído
+    aquí con el módulo csv, que no reordena), en todas las temporadas."""
+    import csv
+    from collections import defaultdict
+
+    expected = defaultdict(list)
+    with (paths.SUMITRO / "Player Totals.csv").open(encoding="utf-8", errors="replace", newline="") as f:
+        for row in csv.DictReader(f):
+            if row["lg"] in ("NBA", "BAA") and row["team"] != "TOT" and row["team"][1:] != "TM":
+                expected[(int(row["season"]), row["player_id"])].append(row["team"])
+    expected = {k: v for k, v in expected.items() if len(v) > 1}
+    got = {(s, p): teams for s, p, teams in q(gold, """
+        SELECT season, player_id, list(team_abbr ORDER BY stint) FROM fact_player_season
+        WHERE season_type = 'regular' AND stint > 0 GROUP BY ALL HAVING COUNT(*) > 1""")}
+    assert len(expected) > 2800 and got == expected
+
+
+def test_traded_players_keep_bbref_team_order(gold):
+    """`stint` = orden de BBRef. Casos conocidos (también sin box score de jugador: Scolari 1951) y, donde hay
+    fechas, el mismo orden que el primer partido con cada equipo salvo los que volvieron a un equipo o tienen un
+    partido mal asignado (18 de 2.725 al escribir este test)."""
+    known = {("scolafr01", 1951): ["WSC", "SYR"], ("duranke01", 2023): ["BRK", "PHO"],
+             ("hardeja01", 2021): ["HOU", "BRK"], ("schrode01", 2025): ["BRK", "GSW", "DET"]}
+    for (player_id, season), teams in known.items():
+        got = q(gold, """SELECT list(team_abbr ORDER BY stint) FROM fact_player_season
+                         WHERE player_id = ? AND season = ? AND season_type = 'regular' AND stint > 0""",
+                [player_id, season])[0][0]
+        assert got == teams, (player_id, season)
+    same, total = q(gold, """
+        WITH first AS (SELECT player_id, season, team_abbr, MIN(game_date) AS d FROM fact_player_game
+                       WHERE season_type = 'regular' AND player_id IS NOT NULL GROUP BY ALL),
+        stints AS (SELECT s.player_id, s.season, s.team_abbr, s.stint, f.d FROM fact_player_season s
+                   JOIN first f USING (player_id, season, team_abbr)
+                   WHERE s.season_type = 'regular' AND s.stint > 0 AND s.n_teams = 1 AND NOT s.is_season_total),
+        orders AS (SELECT list(team_abbr ORDER BY stint) AS by_stint, list(team_abbr ORDER BY d) AS by_date
+                   FROM stints GROUP BY player_id, season HAVING COUNT(*) > 1)
+        SELECT COUNT(*) FILTER (WHERE by_stint = by_date), COUNT(*) FROM orders""")[0]
+    assert total > 2500 and same / total > 0.99, (same, total)
 
 
 def test_every_season_has_regular_and_playoff_data(gold):
@@ -553,7 +595,7 @@ def test_obt_has_every_playoff_stat(gold):
     fact = [r[0] for r in q(gold, "DESCRIBE fact_player_season")]
     obt = {r[0] for r in q(gold, "DESCRIBE obt_player_season")}
     keys = {"season", "season_type", "lg", "player_id", "player_name", "team_abbr", "is_season_total", "n_teams",
-            "age", "pos", "experience"}
+            "stint", "age", "pos", "experience"}
     stats = [c for c in fact if c not in keys]
     assert [c for c in stats if c not in obt] == []
     assert [c for c in stats if f"po_{c}" not in obt] == []

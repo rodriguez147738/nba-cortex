@@ -221,7 +221,7 @@ SELECT rs.season, ds.season_complete, rs.player_id, rs.player_name, rs.lg, rs.n_
        rs.g, rs.gs, rs.mp, rs.mp / NULLIF(rs.g, 0) AS mp_per_g,
        {rs_per_game},
        rs.mp >= 500 AS qualified_500_min,
-       rs.* EXCLUDE (season, season_type, lg, player_id, player_name, team_abbr, is_season_total, n_teams,
+       rs.* EXCLUDE (season, season_type, lg, player_id, player_name, team_abbr, is_season_total, n_teams, stint,
                      age, pos, experience, g, gs, mp),
        sh.avg_dist_fga, sh.percent_fga_from_x0_3_range AS fga_share_0_3ft, sh.percent_fga_from_x3_10_range AS fga_share_3_10ft,
        sh.percent_fga_from_x10_16_range AS fga_share_10_16ft, sh.percent_fga_from_x16_3p_range AS fga_share_16ft_3p,

@@ -8,7 +8,8 @@ por serie. Las 8 funcionalidades y sus decisiones están en `docs/producto.md`.
 ## Stack
 - Python 3.12 · pandas · DuckDB · Pandera · PyArrow · pytest
 - Datos: Lakehouse Medallion local en `data/` (Bronze → Silver → Gold). Gold = `data/gold/nba_cortex.duckdb`.
-- Fases siguientes (aún no existen): FastAPI (backend), servidor MCP (FastMCP), frontend web, scikit-learn/XGBoost/PyTorch.
+- API: FastAPI de solo lectura sobre Gold (`src/api/`, contrato en `docs/contratos_api.md` y `src/api/schemas.py`).
+- Fases siguientes (aún no existen): servidor MCP (FastMCP), frontend web, scikit-learn/XGBoost/PyTorch.
 
 ## Comandos
 - Entorno: `.venv\Scripts\python.exe` (Windows). Instalar: `pip install -r requirements.txt -r requirements-dev.txt`
@@ -16,11 +17,13 @@ por serie. Las 8 funcionalidades y sus decisiones están en `docs/producto.md`.
 - Tests de datos (necesitan Silver/Gold construidos): `python -m pytest -m data`
 - Pipeline completo Silver + Gold: `python -m src.pipeline`  (solo Silver: `--layer silver`; solo Gold: `--layer gold`)
 - Informe de cobertura de datos: `python -m src.quality.coverage_report`
+- API local: `uvicorn src.api.main:app --reload` → http://127.0.0.1:8000/docs
 
 ## Estructura
 - `src/ingestion/` descargas a Bronze (Kaggle, nba_api, hoopR, Basketball-Reference).
 - `src/silver/` limpieza, deduplicación y conformado. `src/silver/schemas.py` = contratos Pandera.
 - `src/gold/` modelo dimensional + OBTs en DuckDB.
+- `src/api/` API FastAPI (un router por recurso en `routes/`, esquemas de respuesta en `schemas.py`).
 - `src/quality/` auditorías e informe de cobertura. `tests/` pytest. `data/reference/` datos de referencia versionados.
 - `docs/` catálogo, cobertura, contratos de Gold y reparto de trabajo (`docs/plan_trabajo.md`).
 

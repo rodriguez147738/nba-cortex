@@ -1,0 +1,41 @@
+"""Routers de la API, uno por recurso. Parámetros comunes: paginación `?limit=` (1-500, 50) y `?offset=`.
+
+Errores con un único formato por código, el que declara /openapi.json:
+- 422: el de validación de FastAPI, `{"detail": [{"type", "loc", "msg", "input"}]}`, también en las comprobaciones
+  propias de una ruta (`invalid`);
+- 404: `{"detail": "..."}` (`ErrorMessage`).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Annotated, Any
+
+import duckdb
+from fastapi import Depends, Query
+from fastapi.exceptions import RequestValidationError
+
+from src.api.db import get_db
+from src.api.schemas import ErrorMessage
+
+MAX_OFFSET = 1_000_000  # más que cualquier lista de la API; evita enteros que DuckDB no admite (500)
+NOT_FOUND: dict[int | str, dict[str, Any]] = {404: {"model": ErrorMessage, "description": "No existe"}}
+
+
+@dataclass(frozen=True)
+class Pagination:
+    limit: int
+    offset: int
+
+
+def pagination(limit: Annotated[int, Query(ge=1, le=500)] = 50,
+               offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0) -> Pagination:
+    return Pagination(limit, offset)
+
+
+def invalid(field: str, message: str, value: Any = None) -> RequestValidationError:
+    """Error 422 de un parámetro de consulta con el mismo formato que la validación automática de FastAPI."""
+    return RequestValidationError([{"type": "value_error", "loc": ("query", field), "msg": message, "input": value}])
+
+
+Db = Annotated[duckdb.DuckDBPyConnection, Depends(get_db)]
+PageParams = Annotated[Pagination, Depends(pagination)]
