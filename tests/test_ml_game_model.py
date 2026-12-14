@@ -6,8 +6,8 @@ import pandas as pd
 import pytest
 from pandera.errors import SchemaError
 
-from src.ml.game_model import FEATURES, KEYS, MODELS, evaluate, game_features
-from src.ml.schemas import GAME_PREDICTIONS
+from src.ml.game_model import BASELINE, FEATURES, KEYS, MODELS, evaluate, game_features
+from src.ml.schemas import GAME_PREDICTIONS, MODEL_VERSION, NO_HISTORY
 
 
 @pytest.fixture
@@ -61,11 +61,57 @@ def test_strictly_previous_games_and_absences(schedule):
     """)
     after = game_features(schedule)
     cutoff = before.game_date <= pd.Timestamp("2000-01-04")
-    pd.testing.assert_frame_equal(before.loc[cutoff, list(FEATURES)], after.loc[cutoff, list(FEATURES)])
+    inputs = [*FEATURES, "home_rate"]
+    pd.testing.assert_frame_equal(before.loc[cutoff, inputs], after.loc[cutoff, inputs])
     pd.testing.assert_frame_equal(
-        evaluate(before).games.loc[cutoff, MODELS], evaluate(after).games.loc[cutoff, MODELS]
+        evaluate(before).games.loc[cutoff, [BASELINE, *MODELS]], evaluate(after).games.loc[cutoff, [BASELINE, *MODELS]]
     )
     assert after.set_index("game_id").at["2000-5", "absences"] == -1
+
+
+def test_falling_home_rate_lowers_next_season_forecast(schedule):
+    def forecast():
+        games = game_features(schedule)
+        # Aislar la localía con rivales idénticos y la misma temporada de prueba.
+        games.loc[:, list(FEATURES)] = 0
+        return evaluate(games).games.query("season == 2002 and season_type == 'regular'")
+
+    before = forecast()
+    schedule.execute("""
+        UPDATE fact_game SET home_win = NOT home_win
+        WHERE season IN (2000, 2001) AND season_type = 'regular'
+    """)
+    after = forecast()
+    assert (after[MODELS].mean() < before[MODELS].mean()).all()
+    assert after[BASELINE].eq(7 / 18).all()  # 3 + 2 + 2 victorias en los 18 partidos previos
+
+
+def test_neutral_venue_with_equal_teams(schedule):
+    schedule.execute("""
+        UPDATE dim_season SET season = 2020 WHERE season = 2001;
+        UPDATE fact_game SET season = 2020, game_date = DATE '2020-07-28' + day(game_date)::INT
+        WHERE season = 2001;
+        UPDATE fact_team_game SET season = 2020, game_date = DATE '2020-07-28' + day(game_date)::INT
+        WHERE season = 2001
+    """)
+    games = game_features(schedule)
+    bubble = games.season.eq(2020)
+    assert games.loc[bubble, "neutral"].tolist() == [False, True, True, True, True, True]
+    games.loc[:, list(FEATURES)] = 0
+    results = evaluate(games).games
+    assert (results.loc[bubble & ~games.neutral, MODELS] > 0.5).all().all()
+    np.testing.assert_allclose(results.loc[games.neutral, MODELS], 0.5, atol=1e-10)
+
+
+def test_daily_rate_excludes_same_day_and_postseason(schedule):
+    schedule.execute("UPDATE fact_game SET game_date = DATE '2000-01-02' WHERE game_id = '2000-3'")
+    rates = game_features(schedule).set_index("game_id").home_rate
+    assert rates["2000-2"] == rates["2000-3"]
+    assert rates["2000-4"] == rates["2000-6"]
+    schedule.execute("UPDATE fact_game SET home_win = FALSE WHERE season = 2000 AND game_date >= DATE '2000-01-02'")
+    changed = game_features(schedule).set_index("game_id").home_rate
+    assert changed["2000-3"] == rates["2000-3"]
+    assert changed["2000-4"] < rates["2000-4"]
 
 
 def test_future_season_and_incomplete_labels_never_train_or_score(schedule):
@@ -78,10 +124,13 @@ def test_future_season_and_incomplete_labels_never_train_or_score(schedule):
     pd.testing.assert_frame_equal(baseline.predictions(), altered.predictions())
     pd.testing.assert_frame_equal(baseline.metrics(), altered.metrics())
     assert baseline.scored.season.unique().tolist() == [2001, 2002]
-    assert baseline.metrics().Partidos.sum() == 12
+    assert baseline.metrics().Partidos.to_dict() == {("E3", name): 12 for name in [BASELINE, *MODELS]}
     assert baseline.predictions().query("season == 1999").p_home_win.eq(0.5).all()
     assert baseline.games.loc[games.season == 2000, MODELS].notna().all().all()
     assert games.loc[games.season == 2001, "prior"].eq(0).all()
+    schedule.execute("UPDATE fact_game SET home_win = FALSE WHERE season = 2000")
+    rebuilt = game_features(schedule)
+    assert rebuilt.loc[rebuilt.season.eq(2001), "home_rate"].equals(games.loc[games.season.eq(2001), "home_rate"])
     games.loc[games.season.eq(2001), "home_win"] = False
     pd.testing.assert_frame_equal(
         baseline.games.loc[games.season == 2001, MODELS],
@@ -92,6 +141,13 @@ def test_future_season_and_incomplete_labels_never_train_or_score(schedule):
 def test_prediction_contract(schedule):
     predictions = evaluate(game_features(schedule)).predictions()
     assert list(predictions) == KEYS + ["p_home_win", "model_version"]
+    first = predictions.season.eq(1999)
+    assert predictions.loc[first, "model_version"].eq(NO_HISTORY).all()
+    assert predictions.loc[~first, "model_version"].eq(MODEL_VERSION).all()
+    with pytest.raises(SchemaError):
+        GAME_PREDICTIONS.validate(predictions.assign(p_home_win=0.6))
+    with pytest.raises(SchemaError):
+        GAME_PREDICTIONS.validate(predictions.assign(model_version="game-logit-v1"))
     with pytest.raises(SchemaError):
         GAME_PREDICTIONS.validate(predictions.assign(p_home_win=1.1))
     with pytest.raises(SchemaError):
@@ -112,16 +168,29 @@ def test_gold_walk_forward_and_report(gold, tmp_path, monkeypatch):
         FROM fact_game JOIN dim_season USING (season) ORDER BY season, game_date, game_id
     """).df()
     pd.testing.assert_frame_equal(predictions[KEYS], expected[KEYS])
-    assert predictions.model_version.eq(game_model.MODEL_VERSION).all()
+    first = expected.season.eq(1947)
+    assert predictions.loc[first, "model_version"].eq(NO_HISTORY).all()
+    assert predictions.loc[first, "p_home_win"].eq(0.5).all()
+    assert predictions.loc[~first, "model_version"].eq(MODEL_VERSION).all()
     evaluation = expected.season_complete & (expected.season > expected.season.min())
     assert set(result.scored.game_id) == set(expected.loc[evaluation, "game_id"])
     assert np.isfinite(result.games[list(FEATURES)].to_numpy(dtype=float)).all()
     assert result.games.loc[result.games.era.lt(3), "absences"].eq(0).all()
     assert result.games.loc[result.games.era.eq(3), "absences"].ne(0).any()
     assert result.scored[MODELS].apply(lambda col: col.between(0, 1).all()).all()
+    bubble = result.games.loc[result.games.neutral]
+    assert bubble.season_type.value_counts().to_dict() == {"regular": 88, "play_in": 1, "playoffs": 83}
+    assert bubble.home_rate.eq(0.5).all()
+    annual = game_report.annual_calibration(result)
+    assert annual.index.max() == result.importance_season
+    recent = annual.loc[list(range(2021, 2027))]
+    assert recent[MODELS].sub(recent.Real, axis=0).abs().max().max() < 0.02
     metrics = game_report.metrics_table(result)
-    assert metrics.index.tolist() == ["E0", "E1", "E2", "E3"]
-    assert metrics.Partidos.sum() == evaluation.sum()
+    reference = metrics.xs(BASELINE, level="Modelo")
+    assert reference.index.tolist() == ["E0", "E1", "E2", "E3"]
+    assert reference.Partidos.sum() == evaluation.sum()
+    np.testing.assert_allclose(reference.Brier, [0.223, 0.224, 0.231, 0.244], atol=0.0005)
+    assert result.metrics().loc[("E3", MODELS[0]), "Brier"] <= 0.209142
     assert np.isfinite(metrics.to_numpy()).all()
     assert len(game_report.examples(result)) == 4
     assert result.importance_season == expected.loc[evaluation, "season"].max()

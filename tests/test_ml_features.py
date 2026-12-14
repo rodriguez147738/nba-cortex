@@ -94,6 +94,22 @@ def test_traded_player_and_era_specific_inputs(synthetic_gold):
 
 
 @pytest.mark.data
+def test_srs_at_end_of_2016_regular_season(gold):
+    cutoff = gold.execute(
+        """SELECT max(game_date)::DATE + 1 FROM fact_game
+           WHERE season = ? AND season_type = 'regular'""",
+        [2016],
+    ).fetchone()[0]
+    reference = gold.execute(
+        "SELECT franchise_id, srs FROM obt_team_season WHERE season = ?", [2016]
+    ).df()
+    teams = team_strength(2016, as_of=cutoff).merge(reference, on="franchise_id", validate="one_to_one")
+    assert len(teams) == len(reference) == 30
+    assert teams[["srs_z", "srs"]].notna().all().all()
+    assert teams.srs_z.corr(teams.srs) == pytest.approx(1, abs=1e-5)
+
+
+@pytest.mark.data
 @pytest.mark.parametrize("season", [1947, 1974, 1980, 1997, 2023])
 def test_features_by_era(gold, season):
     era = gold.execute("SELECT era FROM dim_season WHERE season = ?", [season]).fetchone()[0]

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import duckdb
 import numpy as np
 import pandas as pd
+from scipy.special import expit, logit
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, log_loss
 from sklearn.pipeline import make_pipeline
@@ -17,18 +18,20 @@ from threadpoolctl import threadpool_limits
 from xgboost import XGBClassifier
 
 from src.common import paths
-from src.ml.schemas import GAME_PREDICTIONS
+from src.ml.schemas import GAME_PREDICTIONS, MODEL_VERSION, NO_HISTORY
 
 OUTPUT = paths.DATA_DIR / "ml" / "game_model" / "predictions.parquet"
-MODEL_VERSION = "game-logit-v1"
+# Gold no distingue la sede neutral. Toda la reanudación de 2020 se jugó en la burbuja.
+BUBBLE_START = pd.Timestamp("2020-07-30")
+PREVIOUS_SEASON_WEIGHT = 0.25
 SEED = 42
 KEYS = ["game_id", "season", "season_type", "home_franchise_id", "away_franchise_id"]
 ABSENCES = ["injury_illness", "suspension", "personal", "not_with_team"]
 MODELS = ["Logística", "XGBoost"]
+BASELINE = "Tasa histórica"
 
-# Diferencias local - visitante. La constante de la logística y el nivel
-# base de XGBoost recogen la ventaja de jugar en casa.
-DIFFERENCES = {
+# Solo diferencias local - visitante. Intercambiar los equipos equivale a negar el vector.
+FEATURES = {
     "margin": "Margen en liga regular",
     "balance": "Balance de victorias",
     "prior": "Margen de la campaña anterior",
@@ -43,7 +46,6 @@ DIFFERENCES = {
     "turnovers": "Pérdidas",
     "threes": "Triples anotados",
 }
-FEATURES = {**DIFFERENCES, "playoffs": "Partido de playoffs", "era": "Época"}
 
 # RANGE excluye el día entero, incluso si hay dos partidos en la misma
 # fecha. Las bajas y el descanso siguen el calendario entre fases. Las
@@ -93,8 +95,29 @@ WINDOW w AS (PARTITION BY season, franchise_id ORDER BY game_date
 """
 
 
+def _home_rate(games: pd.DataFrame) -> pd.Series:
+    """Tasa local de liga antes de cada fecha, sin partidos en sede neutral.
+
+    La regular anterior aporta un cuarto de su muestra. Tras un cuarto de
+    temporada, la campaña actual ya pesa aproximadamente igual que la previa.
+    Una victoria y una derrota de partida evitan log-odds infinitos.
+    """
+    regular = games.season_type.eq("regular") & ~games.neutral
+    wins = games.home_win.astype(float).where(regular)
+    daily = wins.groupby([games.season, games.game_date]).agg(["sum", "count"])
+    before = daily.groupby(level="season").cumsum() - daily
+    # Las temporadas incompletas nunca aportan observaciones a campañas posteriores.
+    totals = daily.groupby(level="season").sum()
+    complete = games.groupby("season").season_complete.all()
+    previous = totals.loc[complete].reindex(totals.index).ffill().shift().fillna(0)
+    history = before.add(previous * PREVIOUS_SEASON_WEIGHT, level="season")
+    rates = (history["sum"] + 1) / (history["count"] + 2)
+    dates = pd.MultiIndex.from_frame(games[["season", "game_date"]])
+    return pd.Series(rates.reindex(dates).to_numpy(dtype=float), index=games.index).mask(games.neutral, 0.5)
+
+
 def game_features(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    """Construye una fila prepartido. Solo home_win actúa como etiqueta.
+    """Construye una fila prepartido con información anterior al día del encuentro.
 
     Diez partidos de referencia suavizan el margen y el balance al inicio
     de cada fase. Sin cobertura del box score se anula la diferencia.
@@ -111,9 +134,26 @@ def game_features(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     history[neutral] = history[neutral].fillna(0)
     home = history.loc[history.is_home].loc[games.index]
     away = history.loc[~history.is_home].loc[games.index]
-    games["playoffs"] = games.season_type.eq("playoffs").astype(int)
-    delta = (home[list(DIFFERENCES)] - away[list(DIFFERENCES)]).fillna(0)
-    return pd.concat([games, home[["era", "season_complete"]], delta], axis=1).reset_index()
+    delta = (home[list(FEATURES)] - away[list(FEATURES)]).fillna(0)
+    games = pd.concat([games, home[["era", "season_complete"]], delta], axis=1).reset_index()
+    games["neutral"] = games.season.eq(2020) & games.game_date.ge(BUBBLE_START)
+    games["home_rate"] = _home_rate(games)
+    return games
+
+
+def _predict(model, differences: np.ndarray, home_rate: np.ndarray) -> np.ndarray:
+    """Separa la fuerza del cruce de la ventaja histórica aprendida por el modelo.
+
+    La semidiferencia de los logits en ambos sentidos elimina el término
+    común. En sede neutral queda solo la fuerza relativa, incluso en XGBoost.
+    """
+    def margin(x):
+        if isinstance(model, XGBClassifier):
+            return model.predict(x, output_margin=True).astype(float)
+        return model.decision_function(x)
+
+    strength = (margin(differences) - margin(-differences)) / 2
+    return expit(strength + logit(home_rate))
 
 
 @dataclass
@@ -128,26 +168,28 @@ class Evaluation:
 
     def predictions(self) -> pd.DataFrame:
         # La primera temporada carece de historia para entrenar.
+        probability = self.games[MODELS[0]]
         output = self.games[KEYS].assign(
-            p_home_win=self.games[MODELS[0]].fillna(0.5), model_version=MODEL_VERSION
+            p_home_win=probability.fillna(0.5), model_version=np.where(probability.isna(), NO_HISTORY, MODEL_VERSION)
         )
         return GAME_PREDICTIONS.validate(output)
 
     def metrics(self) -> pd.DataFrame:
         rows = []
         for era, group in self.scored.groupby("era"):
-            row = {"Época": f"E{era}", "Partidos": len(group)}
-            for name in MODELS:
-                row[f"Brier · {name}"] = brier_score_loss(group.home_win, group[name])
-                row[f"Log-loss · {name}"] = log_loss(group.home_win, group[name], labels=[False, True])
-            rows.append(row)
-        return pd.DataFrame(rows).set_index("Época")
+            for name in [BASELINE, *MODELS]:
+                rows.append({
+                    "Época": f"E{era}", "Modelo": name, "Partidos": len(group),
+                    "Brier": brier_score_loss(group.home_win, group[name]),
+                    "Log-loss": log_loss(group.home_win, group[name], labels=[False, True]),
+                })
+        return pd.DataFrame(rows).set_index(["Época", "Modelo"])
 
 
 def evaluate(games: pd.DataFrame) -> Evaluation:
     """Reajusta ambos modelos y el escalador antes de cada temporada."""
     results = games.copy()
-    results[MODELS] = np.nan
+    results[[BASELINE, *MODELS]] = np.nan
     x = games[list(FEATURES)].to_numpy(dtype=float)
     importance = pd.DataFrame()
     importance_season = None
@@ -158,6 +200,8 @@ def evaluate(games: pd.DataFrame) -> Evaluation:
             if not train.any():
                 continue
             y = games.loc[train, "home_win"].astype(int)
+            results.loc[test, BASELINE] = y.mean()
+            home_rate = games.loc[test, "home_rate"].to_numpy(dtype=float)
             logistic = make_pipeline(StandardScaler(), LogisticRegression(random_state=SEED, max_iter=500))
             boosted = XGBClassifier(
                 random_state=SEED, n_jobs=2, tree_method="hist", n_estimators=80,
@@ -165,7 +209,7 @@ def evaluate(games: pd.DataFrame) -> Evaluation:
             )
             for name, model in zip(MODELS, (logistic, boosted), strict=True):
                 model.fit(x[train], y)
-                results.loc[test, name] = model.predict_proba(x[test])[:, 1]
+                results.loc[test, name] = _predict(model, x[test], home_rate)
             if games.loc[test, "season_complete"].all():
                 importance_season = season
                 importance = pd.DataFrame({

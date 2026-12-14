@@ -52,6 +52,9 @@ cada equipo ponderada por partidos jugados con él (Durant 2023: BRK y PHO).
 `game_id, season, season_type, home_franchise_id, away_franchise_id, p_home_win, model_version`
 — una fila por partido; validación temporal (cada temporada se predice con un modelo entrenado en las anteriores) y
 variables solo anteriores al partido (ver «Sin información del futuro»).
+La versión `game-logit-v2` separa la ventaja local de la fuerza relativa. En la primera temporada (1947)
+se guarda `neutral-sin-historia` con 0,5 como valor de relleno. Se excluye de las métricas y no se debe
+mostrar como pronóstico. Los partidos de la burbuja de 2020 sí tienen pronóstico, sin ventaja local.
 
 ### `data/ml/playoff_sim/odds.parquet` (F1, F6)
 `season, scenario_id, mode, from_game_id, team_abbr, p_round1, p_round2, p_conf_finals, p_finals, p_champion, n_sims, model_version`

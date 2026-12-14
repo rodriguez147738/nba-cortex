@@ -1,4 +1,4 @@
-"""Tablas y figuras del notebook de validación del modelo de partido."""
+"""Solo para el notebook de validación. Requiere requirements-dev.txt, incluido matplotlib."""
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -19,6 +19,25 @@ GAMES = {
 
 def metrics_table(result: Evaluation) -> pd.DataFrame:
     return result.metrics().round(5)
+
+
+def annual_calibration(result: Evaluation) -> pd.DataFrame:
+    """Medias por temporada regular. Un sesgo positivo favorece al local."""
+    scored = result.scored
+    regular = scored.loc[scored.season_type.eq("regular")]
+    means = regular.groupby("season")[["home_win", *MODELS]].mean().rename(columns={"home_win": "Real"})
+    for model in MODELS:
+        means[f"Sesgo · {model}"] = means[model] - means["Real"]
+    return means.rename_axis("Temporada")
+
+
+def annual_tables(result: Evaluation) -> None:
+    """Muestra primero las temporadas recientes en bloques de hasta 20 filas."""
+    from IPython.display import display
+
+    table = annual_calibration(result).sort_index(ascending=False).round(4)
+    for start in range(0, len(table), 20):
+        display(table.iloc[start:start + 20])
 
 
 def examples(result: Evaluation) -> pd.DataFrame:
