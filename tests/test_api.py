@@ -259,8 +259,8 @@ def test_openapi_declares_the_error_formats(client):
     schemas = spec["components"]["schemas"]
     assert schemas["HTTPValidationError"]["properties"]["detail"]["type"] == "array"
     assert schemas["ErrorMessage"]["properties"]["detail"]["type"] == "string"
-    for path in ("/games/{game_id}", "/players/{player_id}", "/teams/{team_abbr}/{season}", "/playoffs/{season}",
-                 "/leaders/{season}"):
+    for path in ("/seasons/{season}", "/games/{game_id}", "/players/{player_id}", "/teams/{team_abbr}/{season}",
+                 "/playoffs/{season}", "/leaders/{season}"):
         responses = spec["paths"][V1 + path]["get"]["responses"]
         assert responses["404"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorMessage"), path
         assert "422" in responses, path
@@ -284,6 +284,84 @@ def test_seasons_are_paginated_most_recent_first(client):
     get(client, "/seasons?offset=1000000")                  # el máximo
     for huge in ("1000001", "9223372036854775808"):         # antes: 500 al no caber en un BIGINT
         errors(client, "/seasons", offset=huge)
+
+
+def test_season_detail_has_the_standings(client):
+    body = get(client, "/seasons/2016")
+    assert (body["champion_abbr"], body["finals_result"]) == ("CLE", "4-3")
+    assert [t["team_abbr"] for t in body["standings"]] == ["GSW", "CLE"]  # sin puesto en la liga: por % de victorias
+    gsw, cle = body["standings"]
+    assert (gsw["w"], gsw["l"], gsw["conference_rank"], gsw["made_playoffs"]) == (73, 9, 1, True)
+    assert cle["w"] is None and cle["team_name"] == "Cleveland Cavaliers"  # sin balance en fact_team_season
+    assert get(client, "/seasons/1960")["standings"] == []
+    assert get(client, "/seasons/1999", 404) == {"detail": "No existe la temporada 1999"}
+    get(client, "/seasons/1900", 422)
+
+
+def test_adjacent_game_days_skip_the_days_without_games(client):
+    assert get(client, "/games/adjacent-days", date="2016-04-13") == {
+        "date": "2016-04-13", "previous": "2015-12-25", "next": "2016-06-19"}
+    assert get(client, "/games/adjacent-days", date="2000-01-01")["previous"] is None
+    assert get(client, "/games/adjacent-days", date="2016-06-19")["next"] is None
+    assert "AAAA-MM-DD" in errors(client, "/games/adjacent-days", date="0")[0]["msg"]
+    get(client, "/games/adjacent-days", 422)
+
+
+def test_web_types_match_the_api_contract():
+    """web/src/api/types.gen.ts sale de los esquemas de la API: si cambian, hay que regenerarlo."""
+    from src.api import typescript
+
+    written = typescript.OUTPUT.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert written == typescript.render(create_app().openapi()), "Regenera con: python -m src.api.typescript"
+
+
+def test_typescript_types_of_the_openapi_schemas():
+    from src.api.typescript import ts_type
+
+    assert ts_type({"anyOf": [{"type": "integer"}, {"type": "null"}]}) == "number | null"
+    assert ts_type({"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}}) == \
+        "(string | number)[]"
+    assert ts_type({"$ref": "#/components/schemas/Page_Season_"}) == "Page<Season>"
+    assert ts_type({"type": "string", "enum": ["pts", "ast"]}) == '"pts" | "ast"'
+    assert ts_type({"title": "Input"}) == "unknown"
+    # lo que no sabe traducir falla en vez de convertirse en `unknown` sin avisar
+    for unsupported in ({"type": "tuple"}, {"oneOf": [{"type": "string"}]}, {"allOf": [{"$ref": "#/x/A"}]},
+                        {"not": {"type": "null"}}, {"prefixItems": [{"type": "string"}]}):
+        with pytest.raises(ValueError, match="no soportado"):
+            ts_type(unsupported)
+
+
+def test_typescript_checks_the_whole_shape_of_page():
+    """Page[T] se publica como un genérico: cualquier diferencia en sus campos tiene que fallar, no perderse."""
+    from src.api.typescript import render
+
+    def page(**changes):
+        schema = {"type": "object", "required": ["items", "total"], "properties": {
+            "items": {"type": "array", "items": {"$ref": "#/components/schemas/Season"}},
+            "total": {"type": "integer"}}}
+        for key, value in changes.items():
+            if key == "required":
+                schema["required"] = value
+            else:
+                schema["properties"][key] = value
+        return {"components": {"schemas": {"Page_Season_": schema, "Season": {"type": "object", "properties": {}}}}}
+
+    assert "export interface Page<T> {" in render(page())
+    for broken in (page(total={"type": "string"}), page(items={"type": "integer"}), page(required=["items"]),
+                   page(items={"type": "array", "items": {"$ref": "#/components/schemas/Player"}}),
+                   page(extra={"type": "string"}), page(total={"anyOf": [{"type": "integer"}, {"type": "null"}]})):
+        with pytest.raises(ValueError, match="Page"):
+            render(broken)
+
+
+def test_typescript_leaves_out_the_fastapi_schemas():
+    """El error 422 lo define FastAPI y cambia con su versión: no entra en types.gen.ts (la web lo declara)."""
+    from src.api.typescript import render
+
+    schema = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
+    text = render({"components": {"schemas": {"A": schema, "HTTPValidationError": schema, "ValidationError": schema}}})
+    assert "export interface A {\n  x: number;\n}" in text
+    assert "ValidationError" not in text
 
 
 def test_games_on_date_nests_home_and_away(client):

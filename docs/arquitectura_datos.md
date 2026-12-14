@@ -160,9 +160,25 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   - Fuente única para todas las épocas: Basketball-Reference. nba_api (`PlayoffRank`, 1997+) se descartó porque mezcla
     criterios: en 2021 incluye el play-in (GSW 9.º con mejor balance que MEM) y en 2005 ordena por balance.
   - `division_rank` = orden de la tabla de BBRef, que ya aplica los desempates.
-  - `conference_rank` y `league_rank` = puesto por % de victorias en temporada regular, con los empates compartidos
-    (1, 2, 2, 4…). **No son la cabeza de serie**: esta dependió de los campeones de división (2005: SEA, cabeza de serie
-    3 con peor balance que DAL) y, desde 2021, del play-in. Para el cuadro se usan los emparejamientos reales.
+  - `conference_rank` = puesto por % de victorias en temporada regular con los **desempates oficiales de la NBA**
+    (reglas actuales de nba.com/standings, apartado L.2, aplicadas a todas las temporadas desde 1971). Con dos equipos:
+    enfrentamientos directos, campeón de división, balance en la división (si son de la misma), en la conferencia,
+    contra equipos de postemporada de la propia conferencia y de la otra, y diferencia de puntos. Con más de dos, el
+    campeón de división va primero y los enfrentamientos son entre todos los empatados; tras una separación parcial,
+    los que siguen empatados vuelven a empezar.
+    - **El campeón de división es el real** de cada temporada (`division_rank = 1` de BBRef), no el que saldría de
+      desempatar la división con las reglas actuales. Solo cambia un caso: Oeste 2003, SAS y DAL con 60-22 y 2-2 entre
+      ellos. Con las reglas actuales DAL ganaría la división (18-6 en ella, por 17-7), pero el campeón fue SAS, que queda
+      1.º como en la realidad. En las temporadas recientes BBRef ya desempata con las reglas actuales, así que coincide.
+    - Equipos con plaza: los que jugaron playoffs o play-in y los empatados a % de victorias con alguno de ellos en su
+      conferencia (1971: PHO, empatado con LAL; 2020: PHO, empatado con MEM). No los que tenían mejor balance sin
+      clasificarse, como BOS en 1971, cuando se clasificaba por división.
+    - Contra el `PlayoffRank` oficial de 2016-2020 (sin cabezas de serie por campeón de división; en 2020, un play-in
+      excepcional POR-MEM) solo difieren WAS y CHO en 2020, que la NBA ordenó por la burbuja.
+  - `league_rank` = puesto por % de victorias en la liga, con los empates compartidos (1, 2, 2, 4…): no hay desempate
+    oficial para la liga.
+  - **No son la cabeza de serie**: esta dependió de los campeones de división (2005: SEA, cabeza de serie 3 con peor
+    balance que DAL) y, desde 2021, del play-in. Para el cuadro se usan los emparejamientos reales.
   - El balance coincide con el de `fact_team_season` en todas las temporadas (test de datos).
     Se excluye a los Baltimore Bullets de 1955 (desaparecieron a mitad de temporada).
   - Son puestos **finales**: no sirven como variable para predecir algo de esa misma temporada.

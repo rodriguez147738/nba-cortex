@@ -1,0 +1,86 @@
+// Cliente de la API de NBA Cortex (contrato: docs/contratos_api.md; tipos: types.gen.ts, generados desde la API).
+import type { ErrorMessage, Stat } from './types.gen'
+
+export const API_BASE: string = import.meta.env.VITE_API_BASE ?? '/api/v1'
+
+/** Error de la API con su código HTTP (0 = sin conexión) y un mensaje para mostrar. */
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+type Params = Record<string, string | number | null | undefined>
+
+/** Ruta de la API con su query string (omite los parámetros vacíos). */
+export function apiPath(path: string, params: Params = {}): string {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== null && value !== undefined && value !== '') query.set(key, String(value))
+  }
+  const qs = query.toString()
+  return qs ? `${path}?${qs}` : path
+}
+
+const NO_CONNECTION = 'No se puede conectar con la API. ¿Está arrancada? (uvicorn src.api.main:app)'
+
+// Con la API parada, el proxy de Vite (o cualquier pasarela delante de la API) responde 502/503/504 sin JSON.
+const GATEWAY_ERRORS = new Set([502, 503, 504])
+
+export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(API_BASE + path, { signal, headers: { Accept: 'application/json' } })
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new ApiError(0, NO_CONNECTION)
+  }
+  if (response.ok) return (await response.json()) as T
+  const body: unknown = await response.json().catch(() => null)
+  if (body === null && GATEWAY_ERRORS.has(response.status)) throw new ApiError(0, NO_CONNECTION)
+  throw new ApiError(response.status, errorMessage(response.status, body))
+}
+
+/** Error 422 de FastAPI: la lista de errores de validación (solo se usa `msg`). */
+interface ValidationErrorBody {
+  detail: { loc: (string | number)[]; msg: string; type: string }[]
+}
+
+/** 404: `{"detail": "..."}`; 422: la lista de errores de validación de FastAPI. */
+function errorMessage(status: number, body: unknown): string {
+  if (body !== null && typeof body === 'object' && 'detail' in body) {
+    const detail = (body as ErrorMessage | ValidationErrorBody).detail
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail) && detail.length > 0) return detail.map((e) => e.msg).join('. ')
+  }
+  if (status >= 500) return 'Error del servidor. Inténtalo de nuevo en un momento.'
+  return `Error ${status}`
+}
+
+const id = encodeURIComponent
+
+export interface LeadersQuery {
+  stat: Stat
+  per?: 'game' | 'total'
+  season_type?: 'regular' | 'playoffs'
+  limit?: number
+  offset?: number
+}
+
+/** Rutas de la API que usa la web. */
+export const endpoints = {
+  seasons: () => apiPath('/seasons', { limit: 500 }),
+  season: (season: number) => `/seasons/${season}`,
+  games: (date: string) => apiPath('/games', { date, limit: 500 }),
+  adjacentDays: (date: string) => apiPath('/games/adjacent-days', { date }),
+  game: (gameId: string) => `/games/${id(gameId)}`,
+  players: (q: string, limit = 50, offset = 0) => apiPath('/players', { q, limit, offset }),
+  player: (playerId: string) => `/players/${id(playerId)}`,
+  team: (teamAbbr: string, season: number) => `/teams/${id(teamAbbr)}/${season}`,
+  playoffs: (season: number) => `/playoffs/${season}`,
+  leaders: (season: number, query: LeadersQuery) => apiPath(`/leaders/${season}`, { ...query }),
+}
