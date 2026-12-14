@@ -30,6 +30,28 @@ class Season(BaseModel):
     finals_result: str | None
 
 
+class Standing(BaseModel):
+    team_abbr: str
+    team_name: str
+    franchise_id: int
+    conference: str | None  # desde 1971; antes, solo división
+    division: str | None
+    conference_rank: int | None
+    division_rank: int | None
+    league_rank: int | None
+    g: int | None  # balance de la temporada regular (nulo si no consta)
+    w: int | None
+    l: int | None  # derrotas
+    win_pct: float | None
+    srs: float | None
+    made_playoffs: bool | None
+    played_play_in: bool | None
+
+
+class SeasonDetail(Season):
+    standings: list[Standing]  # por puesto en la liga
+
+
 # --- partidos -------------------------------------------------------------------------------------------------------
 class TeamScore(BaseModel):
     team_abbr: str | None
@@ -47,6 +69,12 @@ class GameSummary(BaseModel):
     series_id: str | None
     series_game_number: int | None
     game_label: str | None
+
+
+class GameDays(BaseModel):
+    date: dt.date
+    previous: dt.date | None  # último día con partidos antes de `date`
+    next: dt.date | None  # primer día con partidos después de `date`
 
 
 class TeamBox(BaseModel):

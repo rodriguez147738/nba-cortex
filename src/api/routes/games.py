@@ -9,7 +9,7 @@ from pydantic import BeforeValidator
 
 from src.api.db import one, rows, scalar
 from src.api.routes import NOT_FOUND, Db, PageParams
-from src.api.schemas import GameDetail, GameSummary, Page
+from src.api.schemas import GameDays, GameDetail, GameSummary, Page
 
 router = APIRouter(tags=["partidos"])
 
@@ -46,6 +46,19 @@ def games_on_date(date: Annotated[IsoDate, Query(description="Día del partido, 
                          ORDER BY g.game_id LIMIT ? OFFSET ?""", [date, page.limit, page.offset])
     total = scalar(db, "SELECT COUNT(*) FROM fact_game WHERE CAST(game_date AS DATE) = ?", [date])
     return {"items": [game_summary(r) for r in found], "total": total}
+
+
+# antes que /games/{game_id}: si no, esta ruta caería en esa y daría 422 por no ser un ID de 10 cifras
+@router.get("/games/adjacent-days", response_model=GameDays)
+def adjacent_game_days(date: Annotated[IsoDate, Query(description="Día de referencia, AAAA-MM-DD (2007-11-14)")],
+                       db: Db):
+    """Días con partidos más cercanos antes y después de una fecha, para navegar de un día de partidos a otro sin
+    pasar por los días vacíos (verano, parones). `null` si no hay ninguno."""
+    previous, following = db.execute("""
+        SELECT (SELECT max(CAST(game_date AS DATE)) FROM fact_game WHERE CAST(game_date AS DATE) < ?),
+               (SELECT min(CAST(game_date AS DATE)) FROM fact_game WHERE CAST(game_date AS DATE) > ?)""",
+                                     [date, date]).fetchone()
+    return {"date": date, "previous": previous, "next": following}
 
 
 @router.get("/games/{game_id}", response_model=GameDetail, responses=NOT_FOUND)
