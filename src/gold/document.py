@@ -4,6 +4,12 @@ from __future__ import annotations
 import duckdb
 
 from src.common import paths
+from src.silver.games import MADE_SHOTS, SEASON_CHECKED
+
+
+def _cols(cols: tuple[str, ...]) -> str:
+    return ", ".join(f"`{c}`" for c in cols)
+
 
 TABLES = {
     "dim_season": ("1 fila por temporada", "season", "Liga, nº de equipos, partidos por tipo, campeón, flags de era (triple, posesiones) y época de datos (`era` 0-3: E0 1947-73, E1 1974-79, E2 1980-96, E3 1997+)."),
@@ -24,7 +30,9 @@ TABLES = {
                        "trae (o que sus jugadores contradicen) se completan con la suma de sus jugadores solo si cuadra con el "
                        "marcador (anotados) o con los totales de temporada de BBRef (el resto); `filled_from_players` lista los "
                        "completados. Nunca las pérdidas (incluyen las de equipo), ni los rebotes antes de 1969 (incluían los de "
-                       "equipo)."),
+                       f"equipo). Los anotados completados ({_cols(MADE_SHOTS)}) solo dependen de su partido; los demás "
+                       f"({_cols(SEASON_CHECKED)}), de la temporada completa: no usarlos para predecir partidos de esa "
+                       "temporada (o de esos playoffs)."),
     "fact_player_game_absence": ("1 fila por jugador ausente y partido (1997+)", "game_id, nba_person_id",
                                  "Jugadores del equipo que no jugaron: `status` (dnp, dnd, dnt, nwt, inactive, other), `category` (injury_illness, coach_decision, rest, personal, "
                                  "suspension, not_with_team, other = motivo que no encaja; unknown = sin motivo: inactivos de Wyatt, "

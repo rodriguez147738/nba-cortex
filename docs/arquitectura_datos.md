@@ -85,7 +85,11 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
       ni nada antes de su primera temporada registrada. Los triples antes de 1979-80 tampoco: donde la fuente no trae
       el box siguen nulos (no se inventa la columna), aunque las comprobaciones de tiro los cuentan como 0;
     - lo que trae la fuente no se toca, y si lo completado incumple una invariante con ella (más triples que
-      intentos, rebotes que no suman el total) se deshace el relleno de ese grupo.
+      intentos, rebotes que no suman el total) se deshace el relleno de ese grupo. Primero los anotados y después el
+      resto: una contradicción del resto no deshace los anotados;
+    - **para el ML**: los anotados completados dependen solo de su partido. El resto (`SEASON_CHECKED` en
+      `src/silver/games.py`) depende de la temporada completa: un modelo que predice antes de que acabe la temporada (o
+      los playoffs) no debe usar esos valores completados (`list_contains(filled_from_players, '<col>')`).
   - **Estadísticas que aún no se contaban** (box scores partido a partido): las fuentes las guardan como 0, así que
     antes de su primera temporada registrada en estas fuentes son nulas (los cortes son de disponibilidad en los box
     scores de Eoin y Wyatt, no de la historia oficial: la BAA ya contaba asistencias en 1946-47): asistencias antes de 1948, rebotes antes de 1951; rebotes

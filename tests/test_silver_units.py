@@ -497,7 +497,22 @@ def test_team_three_point_attempts_from_players_never_exceed_field_goal_attempts
     players = _player_sums([{"game_id": "g1", "pts": 100, **full}])
     out = fill_from_players(teams, players, _bbref(teams, players))
     assert pd.isna(out.loc[0, "fg3a"]) and out.loc[0, "fga"] == 80
-    assert out.loc[0, "filled_from_players"] == []      # se deshace todo el grupo de tiro
+    assert pd.isna(out.loc[0, "fta"])                   # se deshace lo comprobado con la temporada del grupo de tiro…
+    assert out.loc[0, "filled_from_players"] == ["fg", "fg3", "ft"]   # …pero no los anotados, que cuadran con el partido
+
+
+def test_team_made_shots_from_players_do_not_depend_on_later_games():
+    """El ML predice cada partido con lo anterior: los anotados completados solo pueden depender de su partido. Aquí
+    un partido posterior decide si la temporada de triples intentados cuadra con BBRef (y entonces 85 > 80 tiros de
+    campo se deshace) o no; los anotados del primero son los mismos en los dos casos."""
+    full = {"fg": 40, "fga": 88, "fg3": 4, "fg3a": 85, "ft": 16, "fta": 20}
+    teams = _team_games([{"game_id": g, "season": 1985, "team_abbr": "AAA", "pts": 100, "fga": 80} for g in ("g1", "g2")])
+    for later_fg3a in (85, 84):          # BBRef fijo en 170: con 84 la temporada no cuadra
+        players = _player_sums([{"game_id": "g1", "pts": 100, **full},
+                                {"game_id": "g2", "pts": 100, **full, "fg3a": later_fg3a}])
+        first = fill_from_players(teams, players, _bbref(teams, players, {(1985, "AAA", "fg3a"): 170})).loc[0]
+        assert first[["fg", "fg3", "ft"]].tolist() == [40, 4, 16]
+        assert pd.isna(first["fg3a"]) and {"fg", "fg3", "ft"} <= set(first["filled_from_players"])
 
 
 def test_team_totals_from_players_without_bbref_season_fill_only_made_shots():

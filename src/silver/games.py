@@ -270,8 +270,10 @@ FILL_FROM_PLAYERS_SINCE = {
     for c in _BOX if c != "tov"
 }
 # Los anotados se comprueban en el propio partido: los puntos de cada jugador son 2·FG + 3P + TL (clean_impossible) y
-# los del equipo tienen que dar el marcador. El resto, con los totales de temporada de BBRef (fill_from_players).
+# los del equipo tienen que dar el marcador. El resto, con los totales de temporada de BBRef (fill_from_players): su
+# relleno depende de la temporada completa, así que un modelo que predice antes de que acabe no debe usarlos.
 MADE_SHOTS = ("fg", "fg3", "ft")
+SEASON_CHECKED = tuple(c for c in FILL_FROM_PLAYERS_SINCE if c not in MADE_SHOTS)
 
 # Suma por partido y equipo de silver.player_games: valores conocidos (<col>) y cuántos jugadores tienen el dato (n_<col>)
 PLAYER_SUMS_SQL = f"""
@@ -330,7 +332,8 @@ def fill_from_players(df: pd.DataFrame, players: pd.DataFrame, bbref: pd.DataFra
     - columnas y temporadas de FILL_FROM_PLAYERS_SINCE (sin pérdidas, sin rebotes antes de 1969 ni triples antes de
       1980, nada antes de que se registrara), y lo que trae la fuente no se toca;
     - si lo completado incumple una invariante del grupo (tiro o rebotes) con lo que trae la fuente, se deshace el
-      relleno de ese grupo.
+      relleno de ese grupo. Primero los anotados y después el resto (SEASON_CHECKED): una contradicción del resto no
+      deshace los anotados, así que su relleno depende solo de su partido y nunca de partidos posteriores.
 
     `players`: PLAYER_SUMS_SQL. Añade `filled_from_players`: las columnas completadas, en el orden del box."""
     cols = list(FILL_FROM_PLAYERS_SINCE)
@@ -347,16 +350,21 @@ def fill_from_players(df: pd.DataFrame, players: pd.DataFrame, bbref: pd.DataFra
 
     out = df.copy()
     filled = pd.DataFrame(False, index=df.index, columns=cols)
-    for c, since in FILL_FROM_PLAYERS_SINCE.items():
-        checked = score_ok if c in MADE_SHOTS else _mask(season_known[c] & (season_total[c] == b[c]))
-        take = _mask(out[c].isna() & sums[c].notna() & (out["season"] >= since)) & box_complete & checked
-        out.loc[take, c] = sums.loc[take, c]
-        filled[c] = take
-    for group in (SHOOTING, REBOUNDS):
-        undo = filled[group].any(axis=1) & ~group_is_consistent(out, group)
-        for c in group:
-            out.loc[undo & filled[c], c] = pd.NA
-            filled.loc[undo, c] = False
+    for stage in (MADE_SHOTS, SEASON_CHECKED):
+        for c in stage:
+            checked = score_ok if c in MADE_SHOTS else _mask(season_known[c] & (season_total[c] == b[c]))
+            since = FILL_FROM_PLAYERS_SINCE[c]
+            take = _mask(out[c].isna() & sums[c].notna() & (out["season"] >= since)) & box_complete & checked
+            out.loc[take, c] = sums.loc[take, c]
+            filled[c] = take
+        for group in (SHOOTING, REBOUNDS):
+            mine = [c for c in group if c in stage]
+            if not mine:
+                continue
+            undo = filled[mine].any(axis=1) & ~group_is_consistent(out, group)
+            for c in mine:
+                out.loc[undo & filled[c], c] = pd.NA
+                filled.loc[undo, c] = False
     out["filled_from_players"] = [[c for c, f in zip(cols, row) if f] for row in filled.to_numpy()]
     return out
 
