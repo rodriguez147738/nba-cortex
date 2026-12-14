@@ -1,0 +1,366 @@
+"""Tests unitarios de la API (T-13) sobre un Gold sintético mínimo: no necesitan los datos reales."""
+from __future__ import annotations
+
+import datetime as dt
+from concurrent.futures import ThreadPoolExecutor
+
+import duckdb
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.main import create_app
+
+V1 = "/api/v1"
+BOX = "fg BIGINT, fga BIGINT, fg3 BIGINT, fg3a BIGINT, ft BIGINT, fta BIGINT, orb BIGINT, drb BIGINT, trb BIGINT, " \
+      "ast BIGINT, stl BIGINT, blk BIGINT, tov BIGINT, pf BIGINT"
+SCHEMA = {
+    "dim_season": "season BIGINT, league VARCHAR, era INTEGER, era_name VARCHAR, season_complete BOOLEAN, "
+                  "n_teams BIGINT, champion_abbr VARCHAR, runner_up_abbr VARCHAR, finals_result VARCHAR",
+    "dim_player": "player_id VARCHAR, player_name VARCHAR, nba_person_id BIGINT, position VARCHAR, height_in BIGINT, "
+                  "weight_lb BIGINT, birth_date TIMESTAMP, country VARCHAR, colleges VARCHAR, from_season BIGINT, "
+                  "to_season BIGINT, hall_of_fame BOOLEAN, draft_year BIGINT, draft_round BIGINT, draft_number BIGINT",
+    "dim_team_season": "season BIGINT, team_abbr VARCHAR, team_name VARCHAR, franchise_id BIGINT, "
+                       "season_complete BOOLEAN, conference VARCHAR, division VARCHAR, conference_rank BIGINT, "
+                       "division_rank BIGINT, league_rank BIGINT, made_playoffs BOOLEAN, played_play_in BOOLEAN",
+    "fact_game": "game_id VARCHAR, season BIGINT, season_type VARCHAR, game_date TIMESTAMP, home_franchise_id BIGINT, "
+                 "home_team_abbr VARCHAR, away_franchise_id BIGINT, away_team_abbr VARCHAR, home_pts BIGINT, "
+                 "away_pts BIGINT, game_label VARCHAR, series_game_number BIGINT, attendance BIGINT, series_id VARCHAR",
+    "fact_team_game": f"game_id VARCHAR, franchise_id BIGINT, team_abbr VARCHAR, is_home BOOLEAN, win BOOLEAN, "
+                      f"pts BIGINT, game_minutes DOUBLE, {BOX}",
+    "fact_player_game": f"game_id VARCHAR, season BIGINT, season_type VARCHAR, game_date TIMESTAMP, "
+                        f"nba_person_id BIGINT, player_id VARCHAR, player_name VARCHAR, "
+                        f"franchise_id BIGINT, team_abbr VARCHAR, is_home BOOLEAN, starter BOOLEAN, minutes DOUBLE, "
+                        f"pts BIGINT, {BOX}, plus_minus BIGINT",
+    "fact_player_game_absence": "game_id VARCHAR, nba_person_id BIGINT, player_id VARCHAR, player_name VARCHAR, "
+                                "franchise_id BIGINT, team_abbr VARCHAR, status VARCHAR, category VARCHAR, reason VARCHAR",
+    "fact_player_season": "season BIGINT, season_type VARCHAR, player_id VARCHAR, player_name VARCHAR, "
+                          "team_abbr VARCHAR, is_season_total BOOLEAN, n_teams BIGINT, age BIGINT, pos VARCHAR, "
+                          "g BIGINT, gs BIGINT, "
+                          "mp DOUBLE, fg BIGINT, fg3 BIGINT, ft BIGINT, orb BIGINT, drb BIGINT, trb BIGINT, ast BIGINT, "
+                          "stl BIGINT, blk BIGINT, tov BIGINT, pts BIGINT, fg_pct DOUBLE, fg3_pct DOUBLE, "
+                          "ft_pct DOUBLE, efg_pct DOUBLE, ts_pct DOUBLE, per DOUBLE, ws DOUBLE, ws_per_48 DOUBLE, "
+                          "bpm DOUBLE, vorp DOUBLE",
+    "fact_team_season": "season BIGINT, season_type VARCHAR, team_abbr VARCHAR, g BIGINT, w BIGINT, l BIGINT, "
+                        "win_pct DOUBLE, mov DOUBLE, srs DOUBLE, off_rtg DOUBLE, def_rtg DOUBLE, net_rtg DOUBLE, "
+                        "pace DOUBLE",
+    "fact_playoff_series": "series_id VARCHAR, season BIGINT, stage VARCHAR, round_num BIGINT, round_name VARCHAR, "
+                           "winner_abbr VARCHAR, loser_abbr VARCHAR, winner_wins BIGINT, loser_wins BIGINT, "
+                           "series_result VARCHAR, start_date TIMESTAMP, end_date TIMESTAMP",
+    "fact_award_vote": "season BIGINT, award VARCHAR, player_id VARCHAR, player_name VARCHAR, first_place_votes DOUBLE, "
+                       "award_share DOUBLE, winner BOOLEAN",
+    "fact_all_league": "season BIGINT, selection_type VARCHAR, player_id VARCHAR, player_name VARCHAR, team_number BIGINT",
+    "fact_all_star": "season BIGINT, player_id VARCHAR, player_name VARCHAR",
+}
+GSW, CLE, BRK, PHO, LAL, SAC = 1610612744, 1610612739, 1610612751, 1610612756, 1610612747, 1610612758
+G7 = "0041500407"
+PLAY_IN = "0051500101"
+
+
+def _season_row(player_id, name, team, g, pts, total=True, season_type="regular", **kw):
+    return {"season": 2016, "season_type": season_type, "player_id": player_id, "player_name": name,
+            "team_abbr": team, "is_season_total": total, "g": g, "gs": g, "mp": 30.0 * g, "pts": pts, **kw}
+
+
+def _durant_game(game_id, day, team, franchise_id):
+    """Partido de Durant: los usa el orden cronológico de sus equipos (empezó en PHO aunque jugó más en BRK)."""
+    return {"game_id": game_id, "season": 2016, "season_type": "regular", "game_date": day,
+            "nba_person_id": 201142, "player_id": "duranke01", "player_name": "Kevin Durant",
+            "franchise_id": franchise_id, "team_abbr": team, "is_home": True, "starter": True, "minutes": 35.0,
+            "pts": 25}
+
+
+def _g7_player(nba_person_id, player_id, name, team, franchise_id, is_home, starter, minutes, pts):
+    return {"game_id": G7, "season": 2016, "season_type": "playoffs", "game_date": dt.datetime(2016, 6, 19),
+            "nba_person_id": nba_person_id, "player_id": player_id, "player_name": name, "franchise_id": franchise_id,
+            "team_abbr": team, "is_home": is_home, "starter": starter, "minutes": minutes, "pts": pts}
+
+
+DATA = {
+    "dim_season": [
+        {"season": 2016, "league": "NBA", "era": 3, "era_name": "E3", "season_complete": True, "n_teams": 30,
+         "champion_abbr": "CLE", "runner_up_abbr": "GSW", "finals_result": "4-3"},
+        {"season": 2027, "league": "NBA", "era": 3, "era_name": "E3", "season_complete": False, "n_teams": 30},
+        {"season": 1960, "league": "NBA", "era": 0, "era_name": "E0", "season_complete": True, "n_teams": 8},
+    ],
+    "dim_player": [
+        {"player_id": "curryst01", "player_name": "Stephen Curry", "nba_person_id": 201939, "from_season": 2010,
+         "to_season": 2027, "birth_date": dt.datetime(1988, 3, 14)},
+        {"player_id": "doncilu01", "player_name": "Luka Dončić", "nba_person_id": 1629029, "from_season": 2019,
+         "to_season": 2027},
+        {"player_id": "duranke01", "player_name": "Kevin Durant", "nba_person_id": 201142, "from_season": 2008,
+         "to_season": 2027},
+        {"player_id": "smithax01", "player_name": "Axb Smith", "from_season": 1990, "to_season": 1991},
+    ],
+    "dim_team_season": [
+        {"season": 2016, "team_abbr": "GSW", "team_name": "Golden State Warriors", "franchise_id": GSW,
+         "season_complete": True, "conference": "West", "conference_rank": 1, "made_playoffs": True},
+        # sin filas en fact_team_season: su balance sale nulo
+        {"season": 2016, "team_abbr": "CLE", "team_name": "Cleveland Cavaliers", "franchise_id": CLE,
+         "season_complete": True, "conference": "East", "made_playoffs": True},
+    ],
+    "fact_game": [
+        {"game_id": G7, "season": 2016, "season_type": "playoffs", "game_date": dt.datetime(2016, 6, 19),
+         "home_franchise_id": GSW, "home_team_abbr": "GSW", "away_franchise_id": CLE, "away_team_abbr": "CLE",
+         "home_pts": 89, "away_pts": 93, "game_label": "NBA Finals", "series_game_number": 7,
+         "series_id": "2016-R4-CLE-GSW"},
+        *[{"game_id": f"002150040{i}", "season": 2016, "season_type": "regular", "game_date": dt.datetime(2015, 12, 25),
+           "home_franchise_id": GSW, "home_team_abbr": "GSW", "away_franchise_id": CLE, "away_team_abbr": "CLE",
+           "home_pts": 100 + i, "away_pts": 90} for i in range(3)],
+        {"game_id": PLAY_IN, "season": 2016, "season_type": "play_in", "game_date": dt.datetime(2016, 4, 13),
+         "home_franchise_id": LAL, "home_team_abbr": "LAL", "away_franchise_id": SAC, "away_team_abbr": "SAC",
+         "home_pts": 110, "away_pts": 100, "game_label": "Play-In Tournament"},
+    ],
+    "fact_team_game": [
+        {"game_id": G7, "franchise_id": GSW, "team_abbr": "GSW", "is_home": True, "win": False, "pts": 89},
+        {"game_id": G7, "franchise_id": CLE, "team_abbr": "CLE", "is_home": False, "win": True, "pts": 93},
+    ],
+    "fact_player_game": [
+        _g7_player(201939, "curryst01", "Stephen Curry", "GSW", GSW, True, True, 46.0, 17),
+        _g7_player(2544, "jamesle01", "LeBron James", "CLE", CLE, False, True, 47.0, 27),
+        _g7_player(1, None, "Sin Ficha", "CLE", CLE, False, False, 2.0, 0),
+        _durant_game("0021500100", dt.datetime(2015, 11, 1), "PHO", PHO),
+        _durant_game("0021500900", dt.datetime(2016, 2, 20), "BRK", BRK),
+    ],
+    "fact_player_game_absence": [
+        {"game_id": G7, "nba_person_id": 2, "player_id": "bogutan01", "player_name": "Andrew Bogut",
+         "franchise_id": GSW, "team_abbr": "GSW", "status": "inactive", "category": "injury_illness",
+         "reason": "Knee"},
+    ],
+    "fact_player_season": [
+        _season_row("curryst01", "Stephen Curry", "GSW", 79, 2375, per=31.5, ws=17.9, stl=169),
+        _season_row("hardeja01", "James Harden", "HOU", 82, 2376, per=25.3, ws=13.3, stl=138),
+        # traspasado: la fila TOT es la temporada completa; BRK y PHO, sus equipos reales
+        _season_row("duranke01", "Kevin Durant", "TOT", 60, 1500, ws=8.0, stl=40, n_teams=2),
+        _season_row("duranke01", "Kevin Durant", "BRK", 50, 1200, total=False),
+        _season_row("duranke01", "Kevin Durant", "PHO", 10, 300, total=False),
+        # pocos partidos: lidera en promedio pero no llega al mínimo (58 de 82)
+        _season_row("lowgaga01", "Low Games", "GSW", 10, 400, per=40.0, ws=1.0, stl=5),
+        _season_row("curryst01", "Stephen Curry", "GSW", 18, 450, season_type="playoffs"),
+        _season_row("shortpo01", "Short Playoffs", "CLE", 3, 120, season_type="playoffs"),
+        # temporada en curso: 20 partidos jugados, todavía sin playoffs
+        _season_row("curryst01", "Stephen Curry", "GSW", 20, 600, season=2027),
+    ],
+    "fact_team_season": [
+        {"season": 2016, "season_type": "regular", "team_abbr": "GSW", "g": 82, "w": 73, "l": 9, "win_pct": 0.89},
+        {"season": 2016, "season_type": "playoffs", "team_abbr": "GSW", "g": 24, "w": 15, "l": 9},
+        {"season": 2027, "season_type": "regular", "team_abbr": "GSW", "g": 20, "w": 15, "l": 5},
+    ],
+    "fact_playoff_series": [
+        {"series_id": "2016-R4-CLE-GSW", "season": 2016, "stage": "knockout", "round_num": 4, "round_name": "Finals",
+         "winner_abbr": "CLE", "loser_abbr": "GSW", "winner_wins": 4, "loser_wins": 3, "series_result": "4-3",
+         "start_date": dt.datetime(2016, 6, 2), "end_date": dt.datetime(2016, 6, 19)},
+    ],
+    "fact_award_vote": [{"season": 2016, "award": "mvp", "player_id": "curryst01", "award_share": 1.0,
+                         "first_place_votes": 131, "winner": True}],
+    "fact_all_league": [{"season": 2016, "selection_type": "All-NBA", "player_id": "curryst01", "team_number": 1}],
+    "fact_all_star": [{"season": 2016, "player_id": "curryst01"}],
+}
+
+
+@pytest.fixture(scope="module")
+def client(tmp_path_factory):
+    path = tmp_path_factory.mktemp("gold") / "gold.duckdb"
+    con = duckdb.connect(str(path))
+    for table, columns in SCHEMA.items():
+        con.execute(f"CREATE TABLE {table} ({columns})")
+        names = [c.split()[0] for c in columns.split(", ")]
+        for row in DATA.get(table, []):
+            con.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(names))})", [row.get(n) for n in names])
+    con.close()
+    with TestClient(create_app(path)) as c:
+        yield c
+
+
+def get(client, url, status=200, **params):
+    r = client.get(V1 + url, params=params or None)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def test_connection_is_read_only(client):
+    with pytest.raises(duckdb.Error):
+        client.app.state.db.execute("CREATE TABLE x (a INTEGER)")
+
+
+def test_health_checks_that_gold_answers(client):
+    r = client.get("/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok", "gold": "3 temporadas"}
+
+
+def test_concurrent_requests_use_their_own_cursor(client):
+    def leaders(_):
+        return client.get(V1 + "/leaders/2016?stat=pts").json()["items"][0]["player_id"]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert set(pool.map(leaders, range(32))) == {"curryst01"}
+
+
+def test_openapi_lists_the_closed_set_of_stats(client):
+    spec = client.get("/openapi.json").json()
+    params = spec["paths"][V1 + "/leaders/{season}"]["get"]["parameters"]
+    stat = next(p for p in params if p["name"] == "stat")["schema"]
+    enum = spec["components"]["schemas"][stat["$ref"].rsplit("/", 1)[1]]["enum"] if "$ref" in stat else stat["enum"]
+    assert {"pts", "ast", "per", "ws", "vorp"} <= set(enum) and "xyz" not in enum
+
+
+def test_seasons_are_paginated_most_recent_first(client):
+    body = get(client, "/seasons?limit=2")
+    assert body["total"] == 3 and [s["season"] for s in body["items"]] == [2027, 2016]
+    assert get(client, "/seasons?limit=2&offset=2")["items"][0]["season"] == 1960
+    get(client, "/seasons?limit=501", 422)
+    get(client, "/seasons?offset=-1", 422)
+
+
+def test_games_on_date_nests_home_and_away(client):
+    body = get(client, "/games?date=2016-06-19")
+    assert body["total"] == 1
+    game = body["items"][0]
+    assert game["game_date"] == "2016-06-19" and game["series_id"] == "2016-R4-CLE-GSW"
+    assert game["home"] == {"team_abbr": "GSW", "franchise_id": GSW, "pts": 89}
+    assert game["away"]["pts"] == 93
+    assert get(client, "/games?date=2015-12-25&limit=2")["total"] == 3
+    assert get(client, "/games?date=2000-01-01") == {"items": [], "total": 0}
+    play_in = get(client, "/games?date=2016-04-13")["items"]
+    assert [(g["game_id"], g["season_type"], g["series_id"]) for g in play_in] == [(PLAY_IN, "play_in", None)]
+    get(client, "/games?date=2016-13-40", 422)
+    get(client, "/games", 422)
+
+
+def test_game_detail_box_scores_and_absences(client):
+    body = get(client, f"/games/{G7}")
+    assert [t["team_abbr"] for t in body["teams"]] == ["CLE", "GSW"]  # visitante primero
+    assert [p["player_name"] for p in body["players"]] == ["LeBron James", "Sin Ficha", "Stephen Curry"]
+    assert body["players"][1]["player_id"] is None  # jugador sin ficha en BBRef
+    assert body["absences"] == [{"player_id": "bogutan01", "nba_person_id": 2, "player_name": "Andrew Bogut",
+                                 "team_abbr": "GSW", "franchise_id": GSW, "status": "inactive",
+                                 "category": "injury_illness", "reason": "Knee"}]
+    get(client, "/games/0000000000", 404)
+    get(client, "/games/abc", 422)
+
+
+def test_game_detail_without_box_score(client):
+    body = get(client, f"/games/{PLAY_IN}")
+    assert body["season_type"] == "play_in" and body["home"]["pts"] == 110
+    assert body["teams"] == [] and body["players"] == [] and body["absences"] == []
+
+
+def test_player_search_ignores_accents_and_case_and_escapes_wildcards(client):
+    assert [p["player_id"] for p in get(client, "/players?q=DONCIC")["items"]] == ["doncilu01"]
+    assert get(client, "/players?q=dončić")["total"] == 1
+    assert get(client, "/players?q=a_b")["total"] == 0      # "_" no es comodín: no encuentra "Axb Smith"
+    assert get(client, "/players?q=xb sm")["total"] == 1
+    assert get(client, "/players", q="%%")["total"] == 0     # "%" tampoco
+    assert get(client, "/players", q="a\\")["total"] == 0    # ni la barra de escape
+    assert get(client, "/players", q="  Kevin Durant  ")["items"][0]["player_id"] == "duranke01"
+    get(client, "/players?q=a", 422)
+    for blank in ("   ", "  a "):                             # al menos 2 caracteres que no sean espacios
+        assert "al menos 2" in get(client, "/players", 422, q=blank)["detail"]
+
+
+def test_player_detail_with_traded_seasons_and_awards(client):
+    body = get(client, "/players/curryst01")
+    assert body["birth_date"] == "1988-03-14" and body["all_star_seasons"] == [2016]
+    assert body["awards"] == [{"season": 2016, "award": "mvp", "award_share": 1.0, "first_place_votes": 131.0,
+                               "winner": True}]
+    regular = next(s for s in body["seasons"] if s["season_type"] == "regular")
+    assert regular["pts_per_g"] == pytest.approx(2375 / 79)
+    durant = get(client, "/players/duranke01")["seasons"]
+    # la fila TOT y luego sus equipos en el orden en que jugó con ellos (PHO antes, aunque jugó más en BRK)
+    assert [(s["team_abbr"], s["is_season_total"]) for s in durant] == [("TOT", True), ("PHO", False), ("BRK", False)]
+    assert durant[0]["n_teams"] == 2
+    get(client, "/players/nadie99", 404)
+    get(client, "/players/DROP TABLE", 422)
+
+
+def test_team_season_record_roster_and_series(client):
+    body = get(client, "/teams/gsw/2016")
+    assert body["team_abbr"] == "GSW" and body["regular"]["w"] == 73 and body["playoffs"]["g"] == 24
+    assert body["series"] == [{"series_id": "2016-R4-CLE-GSW", "stage": "knockout", "round_num": 4,
+                               "round_name": "Finals", "opponent_abbr": "CLE", "won": False, "series_result": "4-3"}]
+    assert {(p["player_id"], p["season_type"]) for p in body["roster"]} == {
+        ("curryst01", "regular"), ("lowgaga01", "regular"), ("curryst01", "playoffs")}
+    get(client, "/teams/GSW/2015", 404)
+    get(client, "/teams/G1W/2016", 422)
+
+
+def test_team_season_without_record(client):
+    body = get(client, "/teams/CLE/2016")
+    assert body["regular"] is None and body["playoffs"] is None
+    assert [(s["opponent_abbr"], s["won"]) for s in body["series"]] == [("GSW", True)]
+    assert [p["player_id"] for p in body["roster"]] == ["shortpo01"]
+
+
+def test_playoff_bracket_groups_games_by_series(client):
+    body = get(client, "/playoffs/2016")
+    assert body["champion_abbr"] == "CLE" and len(body["series"]) == 1
+    series = body["series"][0]
+    assert series["start_date"] == "2016-06-02" and [g["game_id"] for g in series["games"]] == [G7]
+    assert get(client, "/playoffs/2027")["series"] == []  # temporada en curso sin playoffs todavía
+    get(client, "/playoffs/2000", 404)
+
+
+def test_leaders_per_game_apply_minimum_games(client):
+    body = get(client, "/leaders/2016?stat=pts")
+    assert body["min_games"] == 58 and body["per"] == "game"   # 70 % de 82, redondeado hacia arriba
+    assert [i["player_id"] for i in body["items"]] == ["curryst01", "hardeja01", "duranke01"]
+    assert body["items"][0]["value"] == pytest.approx(2375 / 79)
+    playoffs = get(client, "/leaders/2016?stat=pts&season_type=playoffs")
+    assert playoffs["min_games"] == 4 and [i["player_id"] for i in playoffs["items"]] == ["curryst01"]
+    current = get(client, "/leaders/2027?stat=pts")       # en curso: 70 % de los partidos jugados hasta ahora
+    assert current["min_games"] == 14 and current["items"][0]["value"] == pytest.approx(30.0)
+
+
+def test_leaders_totals_and_traded_players(client):
+    body = get(client, "/leaders/2016?stat=pts&per=total")
+    assert body["min_games"] is None and body["total"] == 4
+    assert [(i["rank"], i["player_id"]) for i in body["items"]][:2] == [(1, "hardeja01"), (2, "curryst01")]
+    durant = next(i for i in body["items"] if i["player_id"] == "duranke01")
+    # nunca "TOT": sus equipos reales por fecha del primer partido con cada uno
+    assert durant["teams"] == ["PHO", "BRK"] and durant["value"] == 1500
+    assert next(i for i in body["items"] if i["player_id"] == "curryst01")["teams"] == ["GSW"]
+
+
+def test_leaders_pagination_has_a_stable_order(client):
+    ties = [i["player_id"] for i in get(client, "/leaders/2016?stat=mp&per=game&limit=10")["items"]]
+    pages = [i["player_id"] for off in range(len(ties)) for i in
+             get(client, f"/leaders/2016?stat=mp&per=game&limit=1&offset={off}")["items"]]
+    assert pages == ties
+
+
+def test_leaders_advanced_stats(client):
+    ws = get(client, "/leaders/2016?stat=ws")              # acumulado: sin mínimo y sin `per`
+    assert ws["per"] is None and ws["min_games"] is None and ws["items"][0]["value"] == 17.9
+    per = get(client, "/leaders/2016?stat=per")            # tasa: con mínimo (Low Games queda fuera)
+    assert per["min_games"] == 58 and [i["player_id"] for i in per["items"]] == ["curryst01", "hardeja01"]
+
+
+def test_leaders_rank_ties_share_the_position(client):
+    body = get(client, "/leaders/2016?stat=mp&per=game")  # todos con 30 minutos por partido
+    assert {i["rank"] for i in body["items"]} == {1}
+
+
+def test_leaders_reject_unknown_or_missing_stats(client):
+    get(client, "/leaders/2016?stat=xyz", 422)
+    get(client, "/leaders/2016?stat=pts&season_type=play_in", 422)
+    get(client, "/leaders/2016?stat=pts&per=week", 422)
+    get(client, "/leaders/2016?stat=bpm", 422)              # no hay datos de esa estadística esa temporada
+    get(client, "/leaders/1999?stat=pts", 404)
+    get(client, "/leaders/2016", 422)
+
+
+def test_leaders_explain_why_there_is_no_data(client):
+    assert "no se registraba" in get(client, "/leaders/1960?stat=stl", 422)["detail"]
+    assert "aún no se han jugado" in get(client, "/leaders/2027?stat=pts&season_type=playoffs", 422)["detail"]
+    assert "temporada en curso" in get(client, "/leaders/2027?stat=bpm", 422)["detail"]
+
+
+def test_cors_allows_the_web_dev_server(client):
+    r = client.get(V1 + "/seasons", headers={"Origin": "http://localhost:5173"})
+    assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+    r = client.get(V1 + "/seasons", headers={"Origin": "http://evil.example"})
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_missing_gold_fails_at_startup(tmp_path):
+    with pytest.raises(FileNotFoundError), TestClient(create_app(tmp_path / "no.duckdb")):
+        pass

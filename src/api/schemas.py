@@ -1,0 +1,300 @@
+"""Esquemas de respuesta (Pydantic). Son el contrato JSON de la API: cambiar uno ya publicado exige una PR revisada
+por Codex (docs/contratos_api.md). Convenciones: snake_case, porcentajes en 0-1, fechas ISO, `season` = año de cierre.
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+from pydantic import BaseModel
+
+
+class Page[T](BaseModel):
+    items: list[T]
+    total: int
+
+
+# --- temporadas -----------------------------------------------------------------------------------------------------
+class Season(BaseModel):
+    season: int
+    league: str
+    era: int
+    era_name: str
+    season_complete: bool
+    n_teams: int
+    champion_abbr: str | None
+    runner_up_abbr: str | None
+    finals_result: str | None
+
+
+# --- partidos -------------------------------------------------------------------------------------------------------
+class TeamScore(BaseModel):
+    team_abbr: str | None
+    franchise_id: int
+    pts: int | None
+
+
+class GameSummary(BaseModel):
+    game_id: str
+    season: int
+    season_type: str
+    game_date: dt.date
+    home: TeamScore
+    away: TeamScore
+    series_id: str | None
+    series_game_number: int | None
+    game_label: str | None
+
+
+class TeamBox(BaseModel):
+    team_abbr: str | None
+    franchise_id: int
+    is_home: bool
+    win: bool | None
+    pts: int | None
+    game_minutes: float | None
+    fg: int | None
+    fga: int | None
+    fg3: int | None
+    fg3a: int | None
+    ft: int | None
+    fta: int | None
+    orb: int | None
+    drb: int | None
+    trb: int | None
+    ast: int | None
+    stl: int | None
+    blk: int | None
+    tov: int | None
+    pf: int | None
+
+
+class PlayerBox(BaseModel):
+    player_id: str | None  # nulo si el jugador aún no tiene ficha en Basketball-Reference
+    nba_person_id: int
+    player_name: str
+    team_abbr: str | None
+    franchise_id: int
+    starter: bool | None
+    minutes: float | None
+    pts: int | None
+    fg: int | None
+    fga: int | None
+    fg3: int | None
+    fg3a: int | None
+    ft: int | None
+    fta: int | None
+    orb: int | None
+    drb: int | None
+    trb: int | None
+    ast: int | None
+    stl: int | None
+    blk: int | None
+    tov: int | None
+    pf: int | None
+    plus_minus: int | None
+
+
+class Absence(BaseModel):
+    player_id: str | None
+    nba_person_id: int
+    player_name: str
+    team_abbr: str | None
+    franchise_id: int
+    status: str
+    category: str
+    reason: str | None
+
+
+class GameDetail(GameSummary):
+    attendance: int | None
+    teams: list[TeamBox]
+    players: list[PlayerBox]
+    absences: list[Absence]  # desde 1997
+
+
+# --- jugadores ------------------------------------------------------------------------------------------------------
+class PlayerSearchItem(BaseModel):
+    player_id: str
+    player_name: str
+    position: str | None
+    from_season: int | None
+    to_season: int | None
+    hall_of_fame: bool | None
+
+
+class PlayerSeason(BaseModel):
+    season: int
+    season_type: str
+    team_abbr: str  # "TOT" en la fila de temporada completa de un traspasado
+    is_season_total: bool  # también true en un jugador de un solo equipo: para no enlazar "TOT", usar n_teams > 1
+    n_teams: int | None
+    age: int | None
+    pos: str | None
+    g: int | None
+    gs: int | None
+    mp: float | None
+    pts: int | None
+    trb: int | None
+    ast: int | None
+    stl: int | None
+    blk: int | None
+    tov: int | None
+    mp_per_g: float | None
+    pts_per_g: float | None
+    trb_per_g: float | None
+    ast_per_g: float | None
+    stl_per_g: float | None
+    blk_per_g: float | None
+    fg_pct: float | None
+    fg3_pct: float | None
+    ft_pct: float | None
+    efg_pct: float | None
+    ts_pct: float | None
+    per: float | None
+    ws: float | None
+    bpm: float | None
+    vorp: float | None
+
+
+class AwardVote(BaseModel):
+    season: int
+    award: str  # mvp, dpoy, roy, smoy, mip, clutch_poy
+    award_share: float | None
+    first_place_votes: float | None
+    winner: bool
+
+
+class Selection(BaseModel):
+    season: int
+    selection_type: str  # All-NBA, All-Defense, All-Rookie, All-BAA
+    team_number: int | None
+
+
+class PlayerDetail(BaseModel):
+    player_id: str
+    player_name: str
+    nba_person_id: int | None
+    position: str | None
+    height_in: int | None
+    weight_lb: int | None
+    birth_date: dt.date | None
+    country: str | None
+    colleges: str | None
+    from_season: int | None
+    to_season: int | None
+    hall_of_fame: bool | None
+    draft_year: int | None
+    draft_round: int | None
+    draft_number: int | None
+    seasons: list[PlayerSeason]
+    awards: list[AwardVote]
+    all_league: list[Selection]
+    all_star_seasons: list[int]
+
+
+# --- equipos --------------------------------------------------------------------------------------------------------
+class TeamRecord(BaseModel):
+    g: int | None
+    w: int | None
+    l: int | None  # derrotas
+    win_pct: float | None
+    mov: float | None
+    srs: float | None
+    off_rtg: float | None
+    def_rtg: float | None
+    net_rtg: float | None
+    pace: float | None
+
+
+class RosterPlayer(BaseModel):
+    player_id: str
+    player_name: str
+    season_type: str
+    pos: str | None
+    age: int | None
+    g: int | None
+    gs: int | None
+    mp_per_g: float | None
+    pts_per_g: float | None
+    trb_per_g: float | None
+    ast_per_g: float | None
+    per: float | None
+    ws: float | None
+
+
+class TeamSeries(BaseModel):
+    series_id: str
+    stage: str  # knockout o round_robin (liguilla de 1954)
+    round_num: int
+    round_name: str
+    opponent_abbr: str
+    won: bool
+    series_result: str | None
+
+
+class TeamSeasonDetail(BaseModel):
+    season: int
+    team_abbr: str
+    team_name: str
+    franchise_id: int
+    season_complete: bool
+    conference: str | None
+    division: str | None
+    conference_rank: int | None
+    division_rank: int | None
+    league_rank: int | None
+    made_playoffs: bool | None
+    played_play_in: bool | None
+    regular: TeamRecord | None
+    playoffs: TeamRecord | None
+    roster: list[RosterPlayer]
+    series: list[TeamSeries]
+
+
+# --- playoffs -------------------------------------------------------------------------------------------------------
+class SeriesGame(BaseModel):
+    game_id: str
+    game_date: dt.date
+    series_game_number: int | None
+    home: TeamScore
+    away: TeamScore
+
+
+class Series(BaseModel):
+    series_id: str
+    stage: str  # knockout o round_robin (liguilla de 1954)
+    round_num: int
+    round_name: str
+    winner_abbr: str
+    loser_abbr: str
+    winner_wins: int | None
+    loser_wins: int | None
+    series_result: str | None
+    start_date: dt.date | None
+    end_date: dt.date | None
+    games: list[SeriesGame]
+
+
+class PlayoffBracket(BaseModel):
+    season: int
+    season_complete: bool
+    champion_abbr: str | None
+    series: list[Series]
+
+
+# --- líderes --------------------------------------------------------------------------------------------------------
+class Leader(BaseModel):
+    rank: int
+    player_id: str
+    player_name: str
+    teams: list[str]  # equipos reales en el orden en que jugó con ellos, nunca "TOT"
+    g: int | None
+    value: float
+
+
+class LeadersPage(Page[Leader]):
+    season: int
+    season_type: str
+    stat: str
+    per: str | None  # None en las avanzadas, que ya son una tasa o un acumulado de la temporada
+    min_games: int | None  # mínimo de partidos aplicado (None si no se aplica)

@@ -17,7 +17,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-02 | Capas Silver y Gold + contratos Pandera + tests de datos | Claude | Codex | hecha (PR #1) |
 | T-03 | **Memoria breve del Capstone (entrega el 22 dic, final del día)** | Antigravity | Claude | pendiente |
 | T-04 | Ampliar los tests de datos de Gold (invariantes y casos límite) | Codex | Claude | pendiente |
-| T-05 | Cruce de IDs de box score: 39 jugadores (≈8.000 actuaciones, 0,55 %) sin `player_id` por variantes de nombre (Nene Hilario, Johnny Kerr) o ID NBA duplicado en origen (Ed O'Bannon 709/77741). Tabla de alias muchos-a-uno `nba_person_id → player_id`. Resultado: 34 cruzados (3 por normalización de letras, 26 por equipo + temporada, 5 alias); quedan 5 novatos de 2027 sin ficha en BBRef | Claude | Codex | en revisión (Codex) |
+| T-05 | Cruce de IDs de box score: 39 jugadores (≈8.000 actuaciones, 0,55 %) sin `player_id` por variantes de nombre (Nene Hilario, Johnny Kerr) o ID NBA duplicado en origen (Ed O'Bannon 709/77741). Tabla de alias muchos-a-uno `nba_person_id → player_id`. Resultado: 34 cruzados (3 por normalización de letras, 26 por equipo + temporada, 5 alias); quedan 5 novatos de 2027 sin ficha en BBRef | Claude | Codex | hecha (PR #4) |
 | T-06 | Datos de fase 1: clasificaciones 1947–2026, ausencias por partido, `series_id`, épocas; `producto.md` y contratos de ML y API | Claude | Codex + Antigravity | hecha (PR #3) |
 | T-07 | Notebook de exploración de Gold (`notebooks/exploracion_datos.ipynb`) | Claude | Codex | hecha (PR #3) |
 
@@ -27,7 +27,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-10 | Variables por época (`src/ml/features.py`: fuerza de equipo, impacto, defensa) | F1-F3 | Codex | Claude | pendiente |
 | T-11 | Modelo de probabilidad de victoria por partido (LogReg/XGBoost + Brier por época, validación temporal) | F1 | Codex | Claude | pendiente |
 | T-12 | Simulador Montecarlo de playoffs partido a partido (10.000 simulaciones vectorizadas, formato de serie por época) | F1 | Codex | Claude | pendiente |
-| T-13 | API FastAPI de solo lectura: partidos, día, jugador, equipo, playoffs (`docs/contratos_api.md`) | F4 | Claude | Codex | pendiente |
+| T-13 | API FastAPI de solo lectura: partidos, día, jugador, equipo, playoffs (`docs/contratos_api.md`) | F4 | Claude | Codex | en revisión (Codex + Antigravity) |
 | T-14 | Web (React + Vite + TypeScript) sobre la API: día, partido, jugador, equipo-temporada, cuadro de playoffs | F4 | Claude | Codex | pendiente |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
