@@ -41,7 +41,6 @@ class SilverTable:
 SILVER_TABLES: list[SilverTable] = [
     SilverTable("team_seasons_xref", teams.build_team_seasons_xref, schemas.TEAM_SEASONS_XREF, "xref_teams"),
     SilverTable("games", games.build_games, schemas.GAMES, "silver_games"),
-    SilverTable("team_games", games.build_team_games, schemas.TEAM_GAMES, "silver_team_games"),
     SilverTable("player_game_evidence", participation.build_participation_evidence, schemas.PLAYER_GAME_EVIDENCE,
                 "silver_player_game_evidence"),
     # después de partidos y evidencia: el cruce por equipo y temporada usa la misma definición de "jugó"
@@ -51,6 +50,9 @@ SILVER_TABLES: list[SilverTable] = [
     # antes de player_games: sus partidos por temporada (BBRef) sirven para quitar filas que los contradicen
     SilverTable("player_seasons", player_seasons.build_player_seasons, schemas.PLAYER_SEASONS, "silver_player_seasons"),
     SilverTable("player_games", games.build_player_games, schemas.PLAYER_GAMES, "silver_player_games"),
+    # después de player_games y player_seasons: los totales que faltan se completan con la suma de sus jugadores,
+    # comprobada con los totales de temporada de BBRef
+    SilverTable("team_games", games.build_team_games, schemas.TEAM_GAMES, "silver_team_games"),
     SilverTable("team_standings", standings.build_team_standings, schemas.TEAM_STANDINGS, "silver_team_standings"),
     # después de player_games: una ausencia contradicha por una participación se descarta
     SilverTable("player_game_absences", absences.build_player_game_absences, schemas.PLAYER_GAME_ABSENCES,

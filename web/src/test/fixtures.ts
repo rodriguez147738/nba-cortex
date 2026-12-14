@@ -1,7 +1,7 @@
 // Respuestas de la API para los tests, tipadas con el contrato (types.gen.ts): si la API cambia, no compilan.
 import type {
   GameDays, GameDetail, GameSummary, LeadersPage, Page, PlayerBox, PlayerDetail, PlayerSearchItem, PlayerSeason,
-  PlayoffBracket, Season, SeasonDetail, Series, SeriesGame, Standing, TeamSeasonDetail,
+  PlayoffBracket, Season, SeasonDetail, Series, SeriesGame, Standing, TeamBox, TeamSeasonDetail,
 } from '../api/types.gen'
 
 export const seasons: Page<Season> = {
@@ -74,9 +74,11 @@ export const g7Detail: GameDetail = {
   attendance: 19596,
   teams: [
     { team_abbr: 'CLE', franchise_id: 20, is_home: false, win: true, pts: 93, game_minutes: 48, fg: 33, fga: 82, fg3: 6,
-      fg3a: 25, ft: 21, fta: 26, orb: 9, drb: 39, trb: 48, ast: 17, stl: 7, blk: 5, tov: 10, pf: 17 },
+      fg3a: 25, ft: 21, fta: 26, orb: 9, drb: 39, trb: 48, ast: 17, stl: 7, blk: 5, tov: 10, pf: 17,
+      filled_from_players: [] },
     { team_abbr: 'GSW', franchise_id: 10, is_home: true, win: false, pts: 89, game_minutes: 48, fg: 32, fga: 83,
-      fg3: 15, fg3a: 41, ft: 10, fta: 15, orb: 9, drb: 30, trb: 39, ast: 22, stl: 11, blk: 5, tov: 13, pf: 21 },
+      fg3: 15, fg3a: 41, ft: 10, fta: 15, orb: 9, drb: 30, trb: 39, ast: 22, stl: 11, blk: 5, tov: 13, pf: 21,
+      filled_from_players: [] },
   ],
   players: [
     box({ nba_person_id: 2544, player_id: 'jamesle01', player_name: 'LeBron James', team_abbr: 'CLE',
@@ -93,9 +95,13 @@ export const g7Detail: GameDetail = {
 }
 
 // partido de 1984 en el que la fuente no trae algunos totales de equipo (como 0028300718), con dos jugadores por
-// equipo (10 puntos cada uno: 4 TC, 1 triple y 1 TL; 1 + 4 rebotes; 2 pérdidas) que sí cuadran con el marcador
-const oldTeam = { game_minutes: 48, pts: 20, fg: 8, fga: 18, fg3: 2, fg3a: null, ft: 2, fta: 4, orb: null, drb: null,
-  trb: 10, ast: 6, stl: 2, blk: 0, tov: null, pf: 4 }
+// equipo (10 puntos cada uno: 4 TC, 1 triple y 1 TL; 1 + 4 rebotes; 2 pérdidas) que sí cuadran con el marcador. Así
+// llega de la API: los triples intentados y los rebotes ofensivos y defensivos son la suma de los jugadores; las
+// pérdidas no se completan (el total de equipo incluye las de equipo)
+const oldTeam: Omit<TeamBox, 'team_abbr' | 'franchise_id' | 'is_home' | 'win'> = {
+  game_minutes: 48, pts: 20, fg: 8, fga: 18, fg3: 2, fg3a: 6, ft: 2, fta: 4, orb: 2, drb: 8, trb: 10, ast: 6, stl: 2,
+  blk: 0, tov: null, pf: 4, filled_from_players: ['fg3a', 'orb', 'drb'],
+}
 export const oldGame: GameDetail = {
   ...g7Detail, game_id: '0028300718', season: 1984, season_type: 'regular', series_id: null, series_game_number: null,
   game_label: null, attendance: null,

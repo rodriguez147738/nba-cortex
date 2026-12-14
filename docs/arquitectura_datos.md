@@ -62,9 +62,30 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     rellenan con la suma de los totales de jugador de BBRef. Cada grupo (tiro, rebotes) se toma entero de una sola
     fuente y solo si cuadra con el marcador oficial; si no, queda nulo. Robos y tapones salen siempre de BBRef (en
     1974-2026 coinciden equipo a equipo). Las pérdidas no se rellenan: el total de equipo incluye pérdidas no
-    atribuidas a ningún jugador.
+    atribuidas a ningún jugador. Un total de partido completado con sus jugadores (ver abajo) cuenta aquí como hueco,
+    para que mande BBRef y no se sume a un partido en que la fuente no coincide con sus jugadores.
   - **Robos y tapones de 1982-85 a 0**: un 0 de equipo con robos o tapones en sus jugadores no se registró. Si el box
     de jugadores está completo (sus puntos suman el marcador), el valor real es su suma; si no, nulo.
+  - **Otros ceros de equipo que sus jugadores contradicen** (201 partidos con 0 rebotes, 293 con 0 asistencias y 75
+    con 0 faltas en 1950-1985): no se registraron y pasan a nulo. Si el 0 es de triples, los tiros de campo y libres
+    del equipo tampoco son fiables (SAS 1983: 39 + 0 + 27 cuadra con los 105 puntos, pero sus jugadores meten 38 + 2
+    triples + 27) y también pasan a nulo.
+  - **Totales de equipo por partido que la fuente no trae o que sus jugadores contradicen** (box ausente en unos
+    17.000 partidos antiguos, 34.000 filas de equipo; triples intentados o desglose de rebotes sin registrar; los ceros
+    del punto anterior) se completan con la suma de sus jugadores (`silver.player_games`) y la columna
+    `filled_from_players` dice cuáles. Antes lo hacía la web al vuelo; ahora, sin inventar nada:
+    - solo con el box de jugadores completo: sus puntos suman el marcador y todos tienen el dato;
+    - los anotados (tiros de campo, triples y libres), si 2·TC + 3P + TL de los jugadores da el marcador;
+    - el resto (intentos, rebotes, asistencias, robos, tapones y faltas), solo si la suma de todos los partidos de ese
+      equipo y temporada es exactamente la de los totales de temporada de BBRef de sus jugadores. Los box de jugador
+      antiguos también tienen ceros no registrados y su suma se quedaría corta: MNL 1958 suma el 23 % de sus rebotes
+      y BOS 1975, el 27 % de sus robos. Por eso se completan muchas menos columnas que tiros anotados;
+    - nunca las pérdidas (el total de equipo incluye las de equipo: en BBRef, de 20 a 37 por temporada más que la
+      suma de sus jugadores), ni los rebotes antes de 1968-69 (hasta entonces el total incluye los rebotes de equipo),
+      ni nada antes de su primera temporada registrada. Los triples antes de 1979-80 tampoco: donde la fuente no trae
+      el box siguen nulos (no se inventa la columna), aunque las comprobaciones de tiro los cuentan como 0;
+    - lo que trae la fuente no se toca, y si lo completado incumple una invariante con ella (más triples que
+      intentos, rebotes que no suman el total) se deshace el relleno de ese grupo.
   - **Estadísticas que aún no se contaban** (box scores partido a partido): las fuentes las guardan como 0, así que
     antes de su primera temporada registrada en estas fuentes son nulas (los cortes son de disponibilidad en los box
     scores de Eoin y Wyatt, no de la historia oficial: la BAA ya contaba asistencias en 1946-47): asistencias antes de 1948, rebotes antes de 1951; rebotes

@@ -12,12 +12,15 @@ from src.ingestion import scrape_bbref
 from src.ingestion.scrape_bbref import replacement_problems, safe_write
 from src.quality.coverage_report import _ranges
 from src.silver.games import (
+    FILL_FROM_PLAYERS_SINCE,
     PLAYED_SQL,
     clean_box_zeros,
     clean_impossible,
     clean_player_rebounds,
     clean_unrecorded_by_era,
     clean_unrecorded_minutes,
+    fill_from_players,
+    null_zeros_contradicted_by_players,
     reconcile_team_with_players,
     resolve_game_minutes,
     validate_starters,
@@ -27,7 +30,7 @@ from src.silver.player_seasons import _per100_rename, mark_season_totals
 from src.silver.schemas import _is_competition_ranking, _rank_follows_win_pct
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
-from src.silver.team_seasons import FILL_FROM_PLAYERS, _possessions, fill_from_player_totals
+from src.silver.team_seasons import FILL_FROM_PLAYERS, _possessions, build_playoffs, fill_from_player_totals
 
 BOX = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
 
@@ -394,6 +397,148 @@ def test_reconcile_team_with_players_decides_which_value_is_wrong():
     assert pd.isna(out.loc[4, "stl"]) and pd.isna(out.loc[4, "blk"])
     assert pd.isna(out.loc[5, "stl"]) and out.loc[5, "blk"] == 4
     assert (out.loc[6, "stl"], out.loc[6, "blk"]) == (0, 0)
+
+
+def _team_games(rows: list[dict]) -> pd.DataFrame:
+    """Filas de silver.team_games: lo que no se da es NULL (box que la fuente no trae)."""
+    df = pd.DataFrame([{"franchise_id": 1, "season_type": "regular", **dict.fromkeys(BOX, pd.NA), **r} for r in rows])
+    return df.astype({c: "Int64" for c in [*BOX, "pts"]})
+
+
+def _player_sums(rows: list[dict]) -> pd.DataFrame:
+    """Sumas de jugadores por partido (games.PLAYER_SUMS_SQL); por defecto, los 2 jugadores tienen todos los datos."""
+    return pd.DataFrame([{"franchise_id": 1, "n_players": 2, **dict.fromkeys(BOX, pd.NA), **{f"n_{c}": 2 for c in BOX},
+                          **r} for r in rows])
+
+
+def _bbref(team_games: pd.DataFrame, players: pd.DataFrame, override: dict | None = None) -> pd.DataFrame:
+    """Totales de temporada de BBRef de los jugadores de cada equipo = la suma de sus partidos, salvo `override`
+    ({(temporada, equipo, columna): valor})."""
+    keys = ["season", "season_type", "team_abbr"]
+    cols = list(FILL_FROM_PLAYERS_SINCE)
+    b = team_games[["game_id", *keys]].merge(players, on="game_id").groupby(keys, as_index=False)[cols].sum()
+    for (season, team, col), value in (override or {}).items():
+        b.loc[(b["season"] == season) & (b["team_abbr"] == team), col] = value
+    return b
+
+
+def test_team_zeros_contradicted_by_players_become_null():
+    """201 partidos con 0 rebotes y 293 con 0 asistencias (1950-1985) cuyos jugadores suman más: no se registraron."""
+    teams = _team_games([{"game_id": "g1", "season": 1960, "team_abbr": "AAA", "pts": 100, "trb": 0, "ast": 0, "pf": 0},
+                         {"game_id": "g2", "season": 1960, "team_abbr": "AAA", "pts": 90, "trb": 0, "ast": 0},
+                         # SAS 1983: 39 + 0 triples + 27 = 105, pero sus jugadores meten 38 + 2 + 27
+                         {"game_id": "g3", "season": 1983, "team_abbr": "SAS", "pts": 105, "fg": 39, "fg3": 0,
+                          "ft": 27, "fga": 80}])
+    players = _player_sums([{"game_id": "g1", "pts": 100, "trb": 61, "ast": 0, "pf": 25},   # g2: sin jugadores
+                            {"game_id": "g3", "pts": 105, "fg": 38, "fg3": 2, "ft": 27, "fga": 80}])
+    out = null_zeros_contradicted_by_players(teams, players)
+    assert pd.isna(out.loc[0, "trb"]) and pd.isna(out.loc[0, "pf"])
+    assert out.loc[0, "ast"] == 0                       # 0 corroborado por los jugadores: es real
+    assert (out.loc[1, "trb"], out.loc[1, "ast"]) == (0, 0)   # sin jugadores no hay contradicción
+    assert out.loc[2, ["fg", "fg3", "ft"]].isna().all() and out.loc[2, "fga"] == 80   # los anotados van juntos
+
+
+def test_team_totals_filled_from_players_only_when_checked():
+    full = {"fg": 40, "fga": 88, "fg3": 0, "fg3a": 0, "ft": 20, "fta": 26, "orb": 12, "drb": 30, "trb": 42, "ast": 22,
+            "stl": 9, "blk": 4, "tov": 14, "pf": 21}
+    teams = _team_games([
+        {"game_id": "g1", "season": 1975, "team_abbr": "AAA", "pts": 100},                       # box ausente
+        {"game_id": "g2", "season": 1975, "team_abbr": "AAA", "pts": 100, **full, "ast": 20},    # box de la fuente
+        {"game_id": "g3", "season": 1960, "team_abbr": "BBB", "pts": 100},                       # con rebotes de equipo
+        {"game_id": "g4", "season": 1975, "team_abbr": "CCC", "pts": 101},                       # faltan jugadores
+    ])
+    players = _player_sums([{"game_id": g, "pts": 100, **full} for g in ("g1", "g2", "g3", "g4")])
+    # BBRef: a los jugadores de AAA en 1975 les faltan asistencias en los partidos (ceros no registrados)
+    out = fill_from_players(teams, players, _bbref(teams, players, {(1975, "AAA", "ast"): 60}))
+    g1, g2, g3, g4 = (out.loc[i] for i in range(4))
+    assert g1["filled_from_players"] == ["fg", "fga", "ft", "fta", "orb", "drb", "trb", "stl", "blk", "pf"]
+    assert (g1["fg"], g1["fta"], g1["trb"], g1["stl"]) == (40, 26, 42, 9)
+    assert pd.isna(g1["ast"])                                    # su temporada no cuadra con BBRef
+    assert pd.isna(g1["tov"])                                    # el total incluye las pérdidas de equipo
+    assert pd.isna(g1["fg3"]) and pd.isna(g1["fg3a"])            # sin línea de tres antes de 1979-80
+    assert g2["filled_from_players"] == [] and g2["ast"] == 20   # lo que trae la fuente no se toca
+    assert g3["filled_from_players"] == ["fg", "fga", "ft", "fta", "ast", "pf"]
+    assert pd.isna(g3["trb"])                                    # hasta 1967-68 el total incluye los de equipo
+    assert g3[["orb", "drb", "stl", "blk"]].isna().all()         # no se registraban antes de 1973-74
+    assert g4["filled_from_players"] == [] and pd.isna(g4["fg"])  # los jugadores no suman el marcador
+
+
+def test_team_totals_from_players_need_every_player_and_the_score():
+    full = {"fg": 40, "fga": 88, "fg3": 4, "fg3a": 10, "ft": 16, "fta": 20, "orb": 12, "drb": 30, "trb": 42, "ast": 22,
+            "stl": 9, "blk": 4, "tov": 14, "pf": 21}
+    teams = _team_games([{"game_id": g, "season": 1984, "team_abbr": "AAA", "pts": 100} for g in ("g1", "g2")])
+    players = _player_sums([{"game_id": "g1", "pts": 100, **full, "n_stl": 1},       # a un jugador le falta el robo
+                            {"game_id": "g2", "pts": 100, **full, "fg": 41}])        # 2·41 + 4 + 16 ≠ 100
+    out = fill_from_players(teams, players, _bbref(teams, players))
+    assert "stl" not in out.loc[0, "filled_from_players"] and pd.isna(out.loc[0, "stl"])
+    assert pd.isna(out.loc[1, "stl"])        # sin el dato en un partido, la temporada no se puede comprobar
+    assert out.loc[0, ["fg", "fg3", "ft"]].tolist() == [40, 4, 16]
+    assert out.loc[1, ["fg", "fg3", "ft"]].isna().all() and out.loc[1, "fga"] == 88
+
+
+def test_team_totals_from_players_never_contradict_the_source():
+    full = {"fg": 40, "fga": 88, "fg3": 4, "fg3a": 3, "ft": 16, "fta": 20, "orb": 12, "drb": 33, "trb": 45, "ast": 22,
+            "stl": 9, "blk": 4, "tov": 14, "pf": 21}
+    # la fuente trae 5 triples y 40 rebotes; sus jugadores, 3 triples intentados y 12 + 33 rebotes
+    teams = _team_games([{"game_id": "g1", "season": 1985, "team_abbr": "AAA", "pts": 100, "fg": 40, "fga": 88,
+                          "fg3": 5, "ft": 15, "fta": 20, "trb": 40, "ast": 22}])
+    players = _player_sums([{"game_id": "g1", "pts": 100, **full}])
+    out = fill_from_players(teams, players, _bbref(teams, players))
+    assert pd.isna(out.loc[0, "fg3a"])                            # 5 de 3 sería imposible: no se rellena
+    assert pd.isna(out.loc[0, "orb"]) and pd.isna(out.loc[0, "drb"])   # 12 + 33 ≠ 40
+    assert out.loc[0, "filled_from_players"] == ["stl", "blk", "pf"]
+    assert (out.loc[0, "fg3"], out.loc[0, "trb"]) == (5, 40)
+
+
+def test_team_three_point_attempts_from_players_never_exceed_field_goal_attempts():
+    full = {"fg": 40, "fga": 88, "fg3": 4, "fg3a": 85, "ft": 16, "fta": 20}
+    # la fuente trae 80 tiros de campo; sus jugadores, 85 triples intentados
+    teams = _team_games([{"game_id": "g1", "season": 1985, "team_abbr": "AAA", "pts": 100, "fga": 80}])
+    players = _player_sums([{"game_id": "g1", "pts": 100, **full}])
+    out = fill_from_players(teams, players, _bbref(teams, players))
+    assert pd.isna(out.loc[0, "fg3a"]) and out.loc[0, "fga"] == 80
+    assert out.loc[0, "filled_from_players"] == []      # se deshace todo el grupo de tiro
+
+
+def test_team_totals_from_players_without_bbref_season_fill_only_made_shots():
+    """El play-in no tiene totales de temporada en BBRef: solo los anotados, que se comprueban con el marcador."""
+    full = {"fg": 40, "fga": 88, "fg3": 4, "fg3a": 10, "ft": 16, "fta": 20, "orb": 12, "drb": 30, "trb": 42, "ast": 22,
+            "stl": 9, "blk": 4, "tov": 14, "pf": 21}
+    teams = _team_games([{"game_id": "g1", "season": 2021, "season_type": "play_in", "team_abbr": "AAA", "pts": 100}])
+    players = _player_sums([{"game_id": "g1", "pts": 100, **full}])
+    out = fill_from_players(teams, players, _bbref(teams, players).iloc[0:0])
+    assert out.loc[0, "filled_from_players"] == ["fg", "fg3", "ft"]
+    assert out.loc[0, ["fga", "trb", "ast", "stl"]].isna().all()
+
+
+def test_playoff_team_totals_count_filled_games_as_gaps():
+    """LAL 1982: la fuente trae 3 triples intentados en un partido y en el otro se completan 5 con sus jugadores, pero
+    BBRef dice 7 en la serie. Lo completado cuenta como hueco y manda BBRef, en vez de sumar 3 + 5 = 8."""
+    con = duckdb.connect()
+    shooting = {"fg": 40, "fga": 80, "ft": 18, "fta": 20}
+    games = pd.DataFrame([
+        {"game_id": g, "franchise_id": f, "opp_franchise_id": 3 - f, "team_abbr": "AAA" if f == 1 else "BBB",
+         "win": f == 1, **dict.fromkeys(BOX, pd.NA), **shooting, "fg3": fg3, "fg3a": fg3a, "pts": 98 + fg3,
+         "filled": filled}
+        for g, f, fg3, fg3a, filled in [("g1", 1, 1, 3, ""), ("g1", 2, 0, 1, ""),
+                                         ("g2", 1, 2, 5, "fg3a"), ("g2", 2, 0, 1, "")]
+    ]).astype({c: "Int64" for c in [*BOX, "pts"]})
+    con.register("games_df", games)
+    con.execute("""CREATE TABLE silver_team_games AS
+                   SELECT * EXCLUDE (filled), 1982 AS season, 'playoffs' AS season_type, 48.0 AS game_minutes,
+                          CASE WHEN filled = '' THEN []::VARCHAR[] ELSE string_split(filled, ',') END AS filled_from_players
+                   FROM games_df""")
+    con.execute("""CREATE TABLE xref_teams AS SELECT * FROM (VALUES (1982, 1, 'NBA', 'A'), (1982, 2, 'NBA', 'B'))
+                   t(season, franchise_id, lg, team_name)""")
+    seasons = pd.DataFrame([{"season": 1982, "season_type": "playoffs", "team_abbr": "AAA", "is_season_total": False,
+                             "n_teams": 1, **dict.fromkeys(FILL_FROM_PLAYERS, pd.NA),
+                             "fg": 80, "fga": 160, "fg3": 3, "fg3a": 7, "ft": 36, "fta": 40}])
+    con.register("seasons_df", seasons.astype({c: "Int64" for c in FILL_FROM_PLAYERS}))
+    con.execute("CREATE TABLE silver_player_seasons AS SELECT * FROM seasons_df")
+    out = build_playoffs(con).set_index("team_abbr")
+    assert out.loc["AAA", "fg3a"] == 7
+    assert out.loc["AAA", "opp_fg3a"] == 2 and out.loc["BBB", "fg3a"] == 2
+    assert pd.isna(out.loc["BBB", "opp_fg3a"])      # el rival solo tiene BBRef para sus propios totales
 
 
 def _standings_table(table_id: str, groups: dict[str, list[tuple[str, str, int, int]]]) -> str:

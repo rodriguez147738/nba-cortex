@@ -4,6 +4,7 @@ por Codex (docs/contratos_api.md). Convenciones: snake_case, porcentajes en 0-1,
 from __future__ import annotations
 
 import datetime as dt
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -77,6 +78,11 @@ class GameDays(BaseModel):
     next: dt.date | None  # primer día con partidos después de `date`
 
 
+# Totales de equipo que Silver puede completar con la suma de sus jugadores (games.FILL_FROM_PLAYERS_SINCE): nunca las
+# pérdidas, que incluyen las de equipo
+FilledStat = Literal["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "pf"]
+
+
 class TeamBox(BaseModel):
     team_abbr: str | None
     franchise_id: int
@@ -98,6 +104,8 @@ class TeamBox(BaseModel):
     blk: int | None
     tov: int | None
     pf: int | None
+    # totales que la fuente no trae o que sus jugadores contradicen: suma comprobada de sus jugadores
+    filled_from_players: list[FilledStat]
 
 
 class PlayerBox(BaseModel):

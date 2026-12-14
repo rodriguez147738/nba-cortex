@@ -48,7 +48,7 @@ declara en `web/src/api/client.ts`.
 | `GET /seasons/{season}` | F4 | la temporada y su clasificación: cada equipo con conferencia (desde 1971), división, puestos, balance de la regular, SRS y si jugó playoffs o play-in, por puesto en la liga (con empates; en la temporada en curso, sin puestos, por % de victorias). Un equipo que desapareció a mitad de temporada sigue en ella sin balance (Baltimore 1955) |
 | `GET /games?date=2007-11-14` | F4 | partidos del día: `game_id`, equipos, marcador, `season_type`, `series_id` |
 | `GET /games/adjacent-days?date=2016-07-01` | F4 | el día con partidos anterior y el siguiente (`previous`, `next`; `null` si no hay), para saltar los días vacíos: `2016-06-19` y `2016-10-25` |
-| `GET /games/{game_id}` | F4 | partido + box score de los dos equipos (`teams[]`, `players[]`) + ausencias (`absences[]`) |
+| `GET /games/{game_id}` | F4 | partido + box score de los dos equipos (`teams[]`, `players[]`) + ausencias (`absences[]`). Cada equipo trae `filled_from_players`: los totales que la fuente no tenía (o que sus jugadores contradicen) y Gold completa con la suma comprobada de sus jugadores (la web lo indica en una nota; nunca suma por su cuenta) |
 | `GET /players?q=lillard` | F4 | búsqueda por nombre (al menos 2 letras o números) sin distinguir mayúsculas, acentos, letras como ß/ð/ı, apóstrofos ni puntos (`oneal`, `jr smith`, `pleiss`): `player_id`, nombre, temporadas. Primero el nombre exacto y luego los más recientes |
 | `GET /players/{player_id}` | F4 | bio + temporadas (`regular`, `playoffs`) + premios |
 | `GET /players/{player_id}/similar?season=2016` | F7 | 10 vecinos con `similarity` |
