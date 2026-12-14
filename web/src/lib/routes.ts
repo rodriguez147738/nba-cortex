@@ -1,0 +1,38 @@
+// Direcciones de las páginas de la web (en español). Un único sitio para construirlas.
+const id = encodeURIComponent
+
+export const to = {
+  home: () => '/',
+  season: (season: number) => `/temporada/${season}`,
+  day: (date: string) => `/dia/${date}`,
+  game: (gameId: string) => `/partido/${id(gameId)}`,
+  player: (playerId: string) => `/jugador/${id(playerId)}`,
+  team: (teamAbbr: string, season: number) => `/equipo/${id(teamAbbr)}/${season}`,
+  playoffs: (season: number) => `/playoffs/${season}`,
+  series: (season: number, seriesId: string) => `/playoffs/${season}/${id(seriesId)}`,
+  leaders: (season: number, query = '') => `/lideres/${season}${query}`,
+  search: (q: string) => `/buscar?${new URLSearchParams({ q })}`,
+}
+
+/** Año de cierre de una temporada desde la URL; null si no es un año válido. */
+export function parseSeason(text: string | undefined): number | null {
+  if (!text || !/^\d{4}$/.test(text)) return null
+  const season = Number(text)
+  return season >= 1947 && season <= 2100 ? season : null
+}
+
+// Los mismos formatos que valida la API (src/api/routes): lo que no los cumple no se pide y da un 404 en español.
+const GAME_ID = /^\d{10}$/
+const PLAYER_ID = /^[a-z.'-]{1,12}\d{2}$/
+const TEAM_ABBR = /^[A-Za-z]{2,4}$/
+const MAX_OFFSET = 1_000_000
+
+export const isGameId = (text: string): boolean => GAME_ID.test(text)
+export const isPlayerId = (text: string): boolean => PLAYER_ID.test(text)
+export const isTeamAbbr = (text: string): boolean => TEAM_ABBR.test(text)
+
+/** Desplazamiento de una lista paginada (`?desde=`): un entero entre 0 y el máximo de la API; si no, 0. */
+export function parseOffset(text: string | null): number {
+  const offset = Number(text)
+  return Number.isInteger(offset) && offset > 0 && offset <= MAX_OFFSET ? offset : 0
+}

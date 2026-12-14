@@ -1,0 +1,125 @@
+// Textos en español de los valores que la API devuelve como códigos. Un código nuevo se muestra tal cual.
+import type { Stat } from '../api/types.gen'
+
+function lookup(table: Record<string, string>, code: string | null | undefined): string {
+  if (!code) return ''
+  return table[code] ?? code
+}
+
+const SEASON_TYPES: Record<string, string> = {
+  regular: 'Temporada regular',
+  playoffs: 'Playoffs',
+  play_in: 'Play-in',
+}
+export const seasonTypeLabel = (code: string) => lookup(SEASON_TYPES, code)
+
+const ROUNDS: Record<string, string> = {
+  'First Round': 'Primera ronda',
+  'Conference Semifinals': 'Semifinales de conferencia',
+  'Conference Finals': 'Final de conferencia',
+  Finals: 'Final',
+  'Round Robin': 'Liguilla',
+}
+export const roundLabel = (code: string) => lookup(ROUNDS, code)
+
+const ROUND_PHRASES: Record<string, string> = {
+  'First Round': 'en la primera ronda',
+  'Conference Semifinals': 'en las semifinales de conferencia',
+  'Conference Finals': 'en la final de conferencia',
+  Finals: 'en la final',
+  'Round Robin': 'en la liguilla',
+}
+/** "Eliminado en la primera ronda" */
+export const roundPhrase = (code: string) => ROUND_PHRASES[code] ?? `en ${code}`
+
+// Épocas de datos (dim_season.era, docs/producto.md): qué estadísticas existen en cada una
+const ERAS: Record<number, string> = {
+  0: 'Época E0 (1947-1973): puntos, tiros, libres, asistencias y rebotes (desde 1951); sin robos, tapones ni triples.',
+  1: 'Época E1 (1974-1979): se añaden robos, tapones, rebotes ofensivos y defensivos y pérdidas (desde 1978).',
+  2: 'Época E2 (1980-1996): se añade el triple.',
+  3: 'Época E3 (desde 1997): box score completo, +/- y ausencias con su motivo.',
+}
+/** Qué datos hay en una época; si llega una nueva, su nombre tal cual. */
+export const eraNote = (era: number, name: string) => ERAS[era] ?? name
+
+const CONFERENCES: Record<string, string> = { East: 'Conferencia Este', West: 'Conferencia Oeste' }
+export const conferenceLabel = (code: string) => lookup(CONFERENCES, code)
+
+const DIVISIONS: Record<string, string> = {
+  Eastern: 'Este', Western: 'Oeste', Central: 'Central', Atlantic: 'Atlántico', Pacific: 'Pacífico',
+  Midwest: 'Medio Oeste', Southeast: 'Sureste', Southwest: 'Suroeste', Northwest: 'Noroeste',
+}
+export const divisionLabel = (code: string) => `División ${lookup(DIVISIONS, code)}`
+
+const AWARDS: Record<string, string> = {
+  mvp: 'MVP',
+  dpoy: 'Mejor defensor',
+  roy: 'Mejor novato',
+  smoy: 'Mejor sexto hombre',
+  mip: 'Jugador más mejorado',
+  clutch_poy: 'Mejor jugador en los finales igualados',
+}
+export const awardLabel = (code: string) => lookup(AWARDS, code)
+
+const SELECTIONS: Record<string, string> = {
+  'All-NBA': 'Mejor quinteto de la NBA',
+  'All-BAA': 'Mejor quinteto de la BAA',
+  'All-Defense': 'Mejor quinteto defensivo',
+  'All-Rookie': 'Mejor quinteto de novatos',
+}
+export const selectionLabel = (code: string) => lookup(SELECTIONS, code)
+
+const ABSENCE_STATUS: Record<string, string> = {
+  dnp: 'No jugó',
+  dnd: 'No se vistió',
+  dnt: 'No viajó',
+  nwt: 'No estaba con el equipo',
+  inactive: 'Inactivo',
+  other: 'Otra',
+}
+export const absenceStatusLabel = (code: string) => lookup(ABSENCE_STATUS, code)
+
+const ABSENCE_CATEGORY: Record<string, string> = {
+  injury_illness: 'Lesión o enfermedad',
+  coach_decision: 'Decisión técnica',
+  rest: 'Descanso',
+  personal: 'Motivos personales',
+  suspension: 'Sanción',
+  not_with_team: 'Fuera del equipo',
+  other: 'Otro motivo',
+  unknown: 'Sin motivo conocido',
+}
+export const absenceCategoryLabel = (code: string) => lookup(ABSENCE_CATEGORY, code)
+
+export interface StatInfo {
+  label: string
+  /** game/total: estadísticas de conteo, que admiten promedio o total; rate/cumulative: avanzadas */
+  kind: 'count' | 'rate' | 'cumulative'
+  digits: number
+}
+
+export const STATS: Record<Stat, StatInfo> = {
+  pts: { label: 'Puntos', kind: 'count', digits: 1 },
+  trb: { label: 'Rebotes', kind: 'count', digits: 1 },
+  orb: { label: 'Rebotes ofensivos', kind: 'count', digits: 1 },
+  drb: { label: 'Rebotes defensivos', kind: 'count', digits: 1 },
+  ast: { label: 'Asistencias', kind: 'count', digits: 1 },
+  stl: { label: 'Robos', kind: 'count', digits: 1 },
+  blk: { label: 'Tapones', kind: 'count', digits: 1 },
+  tov: { label: 'Pérdidas', kind: 'count', digits: 1 },
+  fg: { label: 'Tiros de campo anotados', kind: 'count', digits: 1 },
+  fg3: { label: 'Triples anotados', kind: 'count', digits: 1 },
+  ft: { label: 'Tiros libres anotados', kind: 'count', digits: 1 },
+  mp: { label: 'Minutos', kind: 'count', digits: 1 },
+  per: { label: 'PER (eficiencia)', kind: 'rate', digits: 1 },
+  bpm: { label: 'BPM (+/- por 100 posesiones)', kind: 'rate', digits: 1 },
+  ws_per_48: { label: 'Win Shares por 48 minutos', kind: 'rate', digits: 3 },
+  ws: { label: 'Win Shares', kind: 'cumulative', digits: 1 },
+  vorp: { label: 'VORP (valor sobre un reemplazo)', kind: 'cumulative', digits: 1 },
+}
+
+export const STAT_CODES = Object.keys(STATS) as Stat[]
+
+export function isStat(code: string | null): code is Stat {
+  return code !== null && Object.hasOwn(STATS, code)
+}

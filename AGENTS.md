@@ -9,7 +9,8 @@ por serie. Las 8 funcionalidades y sus decisiones están en `docs/producto.md`.
 - Python 3.12 · pandas · DuckDB · Pandera · PyArrow · pytest
 - Datos: Lakehouse Medallion local en `data/` (Bronze → Silver → Gold). Gold = `data/gold/nba_cortex.duckdb`.
 - API: FastAPI de solo lectura sobre Gold (`src/api/`, contrato en `docs/contratos_api.md` y `src/api/schemas.py`).
-- Fases siguientes (aún no existen): servidor MCP (FastMCP), frontend web, scikit-learn/XGBoost/PyTorch.
+- Web: React 19 + Vite + TypeScript en `web/` (Vitest + Testing Library, Playwright, oxlint), solo consume la API.
+- Fases siguientes (aún no existen): servidor MCP (FastMCP), scikit-learn/XGBoost/PyTorch.
 
 ## Comandos
 - Entorno: `.venv\Scripts\python.exe` (Windows). Instalar: `pip install -r requirements.txt -r requirements-dev.txt`
@@ -18,12 +19,17 @@ por serie. Las 8 funcionalidades y sus decisiones están en `docs/producto.md`.
 - Pipeline completo Silver + Gold: `python -m src.pipeline`  (solo Silver: `--layer silver`; solo Gold: `--layer gold`)
 - Informe de cobertura de datos: `python -m src.quality.coverage_report`
 - API local: `uvicorn src.api.main:app --reload` → http://127.0.0.1:8000/docs
+- Web (Node.js 22+, siempre desde la raíz con `--prefix web`): `npm --prefix web install`, `npm --prefix web run dev`
+  → http://127.0.0.1:5173 (necesita la API en marcha). Tests: `npm --prefix web test`, `run typecheck`, `run lint` y
+  `run e2e` (Playwright contra la API real). Tras cambiar `src/api/schemas.py`: `python -m src.api.typescript`.
 
 ## Estructura
 - `src/ingestion/` descargas a Bronze (Kaggle, nba_api, hoopR, Basketball-Reference).
 - `src/silver/` limpieza, deduplicación y conformado. `src/silver/schemas.py` = contratos Pandera.
 - `src/gold/` modelo dimensional + OBTs en DuckDB.
 - `src/api/` API FastAPI (un router por recurso en `routes/`, esquemas de respuesta en `schemas.py`).
+- `web/` web de consulta: páginas en `src/pages/`, lógica sin React en `src/lib/`, tipos generados en
+  `src/api/types.gen.ts` (no se editan a mano). Ver `web/README.md`.
 - `src/quality/` auditorías e informe de cobertura. `tests/` pytest. `data/reference/` datos de referencia versionados.
 - `docs/` catálogo, cobertura, contratos de Gold y reparto de trabajo (`docs/plan_trabajo.md`).
 

@@ -1,0 +1,85 @@
+import { expect, test, type Page } from '@playwright/test'
+
+// Recorrido por las páginas con los datos reales: casos conocidos de Gold (los mismos que tests/test_api_data.py).
+
+/** Falla si la página escribe errores en la consola (excepciones de React, peticiones rotas…). */
+function watchConsole(page: Page): string[] {
+  const errors: string[] = []
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+  page.on('pageerror', (error) => errors.push(error.message))
+  return errors
+}
+
+test('portada: temporadas con su campeón', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/')
+  await expect(page.getByRole('link', { name: /^2015-16/ })).toContainText('CLE')
+  await expect(page.getByRole('link', { name: /^1946-47/ })).toContainText('PHW')
+  expect(errors).toEqual([])
+})
+
+test('día: la jornada del 14-11-2007 y su box score', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/dia/2007-11-14')
+  await expect(page.getByText(/^13 partidos/)).toBeVisible()
+  await page.getByRole('link', { name: 'Box score: UTA en TOR' }).click()
+  await expect(page).toHaveURL(/\/partido\/0020700104$/)
+  await expect(page.getByRole('table', { name: 'Box score · UTA' })).toBeVisible()
+  // la fecha del partido vuelve a la jornada, y de ahí se pasa al día anterior con partidos
+  await page.getByRole('link', { name: 'Miércoles, 14 de noviembre de 2007' }).click()
+  await page.getByRole('link', { name: /13 nov 2007/ }).click()
+  await expect(page).toHaveURL(/\/dia\/2007-11-13$/)
+  expect(errors).toEqual([])
+})
+
+test('partido: séptimo de la final de 2016', async ({ page }) => {
+  await page.goto('/partido/0041500407')
+  const cle = page.getByRole('table', { name: 'Box score · CLE' })
+  await expect(cle.getByRole('row', { name: /LeBron James/ })).toContainText('27')
+  await expect(page.getByRole('link', { name: 'Partido 7 de la serie' })).toBeVisible()
+})
+
+test('jugador traspasado: Durant 2023 con su total y sus dos equipos', async ({ page }) => {
+  await page.goto('/jugador/duranke01')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Kevin Durant')
+  const table = page.getByRole('table', { name: 'Temporada regular' })
+  const season = table.getByRole('row').filter({ has: page.getByRole('link', { name: '2022-23' }) })
+  await expect(season).toContainText('Total (2 eq.)')
+  await expect(table.locator('a[href="/equipo/BRK/2023"]')).toHaveText('BRK')
+  await expect(table.locator('a[href="/equipo/PHO/2023"]')).toHaveText('PHO')
+})
+
+test('equipo: los Warriors del 73-9', async ({ page }) => {
+  await page.goto('/equipo/GSW/2016')
+  await expect(page.getByText('73-9').first()).toBeVisible()
+  await expect(page.getByText('Subcampeón (4-3)')).toBeVisible()
+})
+
+test('playoffs: cuadro de 2016 y la serie de la final', async ({ page }) => {
+  await page.goto('/playoffs/2016')
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText([
+    'Primera ronda', 'Semifinales de conferencia', 'Final de conferencia', 'Final',
+  ])
+  await page.getByRole('link', { name: 'Serie CLE-GSW: partidos' }).click()
+  const rows = page.getByRole('table', { name: 'Partidos de la serie' }).getByRole('row')
+  await expect(rows).toHaveCount(8)
+  await expect(rows.last()).toContainText('CLE 4-3')
+})
+
+test('temporada 1954-55: divisiones y Baltimore sin balance', async ({ page }) => {
+  await page.goto('/temporada/1955')
+  await expect(page.getByRole('table', { name: 'División Este' })).toContainText('Syracuse Nationals')
+  await expect(page.getByRole('table')).toHaveCount(2)
+  await expect(page.getByText(/^Sin balance en los datos/)).toContainText('Baltimore Bullets')
+  await expect(page.getByRole('link', { name: 'Cuadro de playoffs' })).toBeVisible()
+})
+
+test('líderes y búsqueda', async ({ page }) => {
+  await page.goto('/lideres/2016')
+  await expect(page.getByRole('table').getByRole('row').nth(1)).toContainText('Stephen Curry')
+  await page.getByRole('combobox', { name: 'Buscar jugador' }).fill('pleiss')
+  await page.getByRole('option', { name: /Tibor Pleiß/ }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Tibor Pleiß')
+})
