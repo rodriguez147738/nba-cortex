@@ -15,8 +15,10 @@ import { isPlayerId } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
 const seasonColumns: Column<PlayerSeason>[] = [
+  // las filas de cada equipo de un traspasado repiten la temporada, más suave: la primera columna queda fija al
+  // desplazar la tabla y es la cabecera de la fila para los lectores de pantalla, así que nunca va vacía
   { key: 'season', label: 'Temporada', value: (s) => s.season,
-    render: (s) => (isTradedPart(s) ? '' : <SeasonLink season={s.season} />) },
+    render: (s) => (isTradedPart(s) ? <span className="muted">{seasonLabel(s.season)}</span> : <SeasonLink season={s.season} />) },
   { key: 'team', label: 'Equipo', value: (s) => s.team_abbr,
     render: (s) => (isTradedTotal(s)
       ? <span title="Temporada completa: suma de sus equipos">Total ({s.n_teams} eq.)</span>
@@ -64,8 +66,10 @@ function Selections({ selections }: { selections: Selection[] }) {
 }
 
 function PlayerView({ p }: { p: PlayerDetail }) {
+  const hasRegular = p.seasons.some((s) => s.season_type === 'regular')
   const hasPlayoffs = p.seasons.some((s) => s.season_type === 'playoffs')
-  const [type, setType] = useState<'regular' | 'playoffs'>('regular')
+  // hay quien solo jugó playoffs (Luca Vildoza): se empieza por lo que tenga
+  const [type, setType] = useState<'regular' | 'playoffs'>(hasRegular ? 'regular' : 'playoffs')
   const rows = p.seasons.filter((s) => s.season_type === type)
   const palmares = honours(p)
   const facts: [string, string][] = [
@@ -110,7 +114,7 @@ function PlayerView({ p }: { p: PlayerDetail }) {
       <section aria-labelledby="temporadas">
         <div className="section-head">
           <h2 id="temporadas">Temporadas</h2>
-          {hasPlayoffs && (
+          {hasRegular && hasPlayoffs && (
             <Segmented label="Tipo de temporada" value={type} onChange={setType}
               options={[{ key: 'regular', label: 'Temporada regular' }, { key: 'playoffs', label: 'Playoffs' }]} />
           )}

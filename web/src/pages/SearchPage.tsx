@@ -4,6 +4,7 @@ import { endpoints } from '../api/client'
 import type { Page, PlayerSearchItem } from '../api/types.gen'
 import { useApi } from '../api/useApi'
 import { Async } from '../components/Async'
+import { Pager } from '../components/Pager'
 import { SearchBox } from '../components/SearchBox'
 import { seasonLabel } from '../lib/format'
 import { parseOffset, to } from '../lib/routes'
@@ -31,7 +32,7 @@ export function SearchPage() {
     <>
       <header className="page-header">
         <h1>Buscar jugadores</h1>
-        <SearchBox large />
+        <SearchBox large initialValue={q} key={q} />
       </header>
       {!ready ? (
         <p className="status empty">Escribe al menos 2 letras o números del nombre.</p>
@@ -41,6 +42,7 @@ export function SearchPage() {
             <>
               <p className="muted">
                 {page.total === 0 ? `Ningún jugador coincide con «${q}».` : `${page.total} ${page.total === 1 ? 'jugador coincide' : 'jugadores coinciden'} con «${q}».`}
+                {page.items.length === 0 && offset > 0 && <> <Link to={pageLink(0)}>Ver desde el primero</Link></>}
               </p>
               <ul className="result-list">
                 {page.items.map((p) => (
@@ -51,12 +53,7 @@ export function SearchPage() {
                   </li>
                 ))}
               </ul>
-              {page.total > PAGE_SIZE && (
-                <nav className="pager" aria-label="Más resultados">
-                  {offset > 0 ? <Link to={pageLink(Math.max(0, offset - PAGE_SIZE))}>← Anteriores</Link> : <span />}
-                  {offset + PAGE_SIZE < page.total ? <Link to={pageLink(offset + PAGE_SIZE)}>Siguientes →</Link> : <span />}
-                </nav>
-              )}
+              {page.items.length > 0 && <Pager offset={offset} pageSize={PAGE_SIZE} total={page.total} href={pageLink} />}
             </>
           )}
         </Async>

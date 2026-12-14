@@ -1,5 +1,42 @@
-import type { GameSummary } from '../api/types.gen'
+import type { GameSummary, PlayerBox, TeamBox } from '../api/types.gen'
 import { seasonTypeLabel } from './labels'
+
+/** Estadísticas del box score que suman los jugadores, con su nombre para las notas. */
+export const BOX_STATS = {
+  fg: 'tiros de campo anotados', fga: 'tiros de campo intentados', fg3: 'triples anotados',
+  fg3a: 'triples intentados', ft: 'tiros libres anotados', fta: 'tiros libres intentados',
+  orb: 'rebotes ofensivos', drb: 'rebotes defensivos', trb: 'rebotes', ast: 'asistencias', stl: 'robos',
+  blk: 'tapones', tov: 'pérdidas', pf: 'faltas personales',
+} as const
+
+export type BoxStat = keyof typeof BOX_STATS
+
+/**
+ * Totales de un equipo completando con la suma de sus jugadores los que no trae la fuente (en muchos partidos
+ * antiguos faltan los intentos de triple, los rebotes ofensivos y defensivos o las pérdidas del equipo, pero no los
+ * de cada jugador). Solo si todos los jugadores tienen el dato: con un hueco, la suma no sería el total. Devuelve
+ * también cuáles se han completado.
+ */
+export function withPlayerTotals(team: TeamBox, players: PlayerBox[]): { team: TeamBox; filled: BoxStat[] } {
+  const out: TeamBox = { ...team }
+  const filled: BoxStat[] = []
+  for (const key of Object.keys(BOX_STATS) as BoxStat[]) {
+    if (team[key] !== null || players.length === 0) continue
+    let sum = 0
+    for (const p of players) {
+      const value = p[key]
+      if (value === null) {
+        sum = Number.NaN
+        break
+      }
+      sum += value
+    }
+    if (Number.isNaN(sum)) continue
+    out[key] = sum
+    filled.push(key)
+  }
+  return { team: out, filled }
+}
 
 /** Qué partido es: play-in, partido n.º X de una serie o una etiqueta especial de la regular (Copa, Londres…). */
 export function gameTag(g: GameSummary): string {

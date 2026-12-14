@@ -383,3 +383,119 @@ describe('navegación', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('uvicorn')
   })
 })
+
+describe('partido: totales y accesibilidad', () => {
+  it('los totales de equipo que no trae la fuente se suman de los jugadores', async () => {
+    const old = { ...g7Detail, teams: g7Detail.teams.map((t) => ({ ...t, fg3a: null, tov: null })) }
+    mockApi({ '/games/0041500407': old })
+    renderAt('/partido/0041500407')
+    const cle = await screen.findByRole('table', { name: 'Box score · CLE' })
+    // CLE: triples 6 del equipo y 3 + 3 intentados de sus dos jugadores; pérdidas 2 + 2
+    expect(cells(within(cle).getAllByRole('row').at(-1)!)).toEqual(expect.arrayContaining(['Total del equipo', '6-6', '4']))
+    expect(screen.getByText(/se calculan/)).toHaveTextContent('(triples intentados, pérdidas)')
+  })
+
+  it('titular anunciado y tablas que se desplazan enfocables con el teclado', async () => {
+    mockApi({ '/games/0041500407': g7Detail })
+    renderAt('/partido/0041500407')
+    const cle = await screen.findByRole('table', { name: 'Box score · CLE' })
+    expect(within(bodyRows(cle)[0]).getByText('(titular)')).toHaveClass('visually-hidden')
+    expect(screen.getByRole('region', { name: 'Box score · CLE' })).toHaveAttribute('tabindex', '0')
+    expect(screen.queryByText(/se calculan/)).toBeNull()  // con todos los totales, sin nota
+  })
+})
+
+describe('jugador: filas y temporadas', () => {
+  it('las filas de cada equipo de un traspasado llevan la temporada (sin enlace)', async () => {
+    mockApi({ '/players/duranke01': durant })
+    renderAt('/jugador/duranke01')
+    await screen.findByRole('heading', { level: 1, name: 'Kevin Durant' })
+    const [, brk] = bodyRows(screen.getByRole('table', { name: 'Temporada regular' }))
+    expect(brk.children[0]).toHaveTextContent('2022-23')
+    expect(within(brk.children[0] as HTMLElement).queryByRole('link')).toBeNull()
+  })
+
+  it('solo jugó playoffs: empieza por los playoffs, sin conmutador', async () => {
+    const playoffsOnly = { ...durant, player_id: 'vildolu01', seasons: durant.seasons.filter((s) => s.season_type === 'playoffs') }
+    mockApi({ '/players/vildolu01': playoffsOnly })
+    renderAt('/jugador/vildolu01')
+    expect(bodyRows(await screen.findByRole('table', { name: 'Playoffs' }))).toHaveLength(1)
+    expect(screen.queryByRole('radiogroup', { name: 'Tipo de temporada' })).toBeNull()
+  })
+})
+
+describe('día: sin los días vecinos', () => {
+  it('si fallan el día anterior y el siguiente, se avisa y queda el selector', async () => {
+    mockApi({ '/games': { items: [], total: 0 } })  // /games/adjacent-days: 404
+    renderAt('/dia/2016-07-01')
+    expect(await screen.findByText(/No se han podido cargar el día anterior/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Ir a otro día')).toBeInTheDocument()
+    expect(await screen.findByText('No hay partidos registrados este día.')).toBeInTheDocument()
+  })
+})
+
+describe('temporada: tarjetas de líderes', () => {
+  const season1950: SeasonDetail = { ...season1955, season: 1950 }
+  const tied = { ...ptsLeaders2016, items: ptsLeaders2016.items.map((l) => ({ ...l, rank: 1 })) }
+
+  it('con el puesto de la API (empatados), sin rebotes antes de 1951 y avisando de otros errores', async () => {
+    const fetchMock = mockApi({
+      '/seasons/1950': season1950, '/seasons?limit=500': seasons, '/leaders/1950?stat=pts&limit=5': tied,
+      '/leaders/1950?stat=ast&limit=5': { status: 500, body: null },
+    })
+    renderAt('/temporada/1950')
+    const points = await screen.findByRole('region', { name: 'Líderes en puntos' })
+    expect((await within(points).findAllByRole('listitem')).map((li) => li.getAttribute('value'))).toEqual(['1', '1'])
+    const assists = await screen.findByRole('region', { name: 'Líderes en asistencias' })
+    expect(await within(assists).findByRole('status')).toHaveTextContent('No se han podido cargar los líderes.')
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).some((u) => u.includes('stat=trb'))).toBe(false)
+  })
+
+  it('la nota de los puestos explica los desempates', async () => {
+    mockApi({ '/seasons/2016': season2016, '/seasons?limit=500': seasons })
+    renderAt('/temporada/2016')
+    await screen.findByRole('table', { name: 'Conferencia Este' })
+    expect(screen.getByText(/desempates oficiales de la NBA/)).toHaveTextContent('En la liga, los empatados comparten puesto.')
+  })
+})
+
+describe('listas paginadas', () => {
+  it('líderes: una página más allá del final ofrece volver al principio', async () => {
+    mockApi({ '/leaders/2016': { ...ptsLeaders2016, items: [], total: 271 }, '/seasons?limit=500': seasons })
+    renderAt('/lideres/2016?desde=500')
+    expect(await screen.findByText(/no llega hasta el puesto 501/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Volver al principio' })).toHaveAttribute('href', '/lideres/2016?stat=pts')
+    expect(screen.queryByRole('navigation', { name: 'Más resultados' })).toBeNull()
+  })
+
+  it('líderes: el puesto va con el nombre y el valor justo después', async () => {
+    mockApi({ '/leaders/2016': ptsLeaders2016, '/seasons?limit=500': seasons })
+    renderAt('/lideres/2016')
+    const [first] = bodyRows(await screen.findByRole('table'))
+    expect(cells(first).slice(0, 2)).toEqual(['1. Stephen Curry', '30,1'])
+  })
+
+  it('pasar de página sube al principio', async () => {
+    mockApi({ '/leaders/2016': { ...ptsLeaders2016, total: 120 }, '/seasons?limit=500': seasons })
+    renderAt('/lideres/2016')
+    const next = await screen.findByRole('link', { name: 'Siguientes →' })
+    const before = vi.mocked(window.scrollTo).mock.calls.length
+    await userEvent.setup().click(next)
+    expect(await screen.findByText('51-100 de 120')).toBeInTheDocument()
+    expect(vi.mocked(window.scrollTo).mock.calls.length).toBeGreaterThan(before)
+  })
+
+  it('búsqueda: el cuadro muestra la búsqueda actual; el paginador, el rango', async () => {
+    mockApi({ '/players': { items: search.items, total: 120 } })
+    renderAt('/buscar?q=smith&desde=50')
+    expect(screen.getByRole('combobox', { name: 'Nombre del jugador' })).toHaveValue('smith')
+    expect(await screen.findByText('51-100 de 120')).toBeInTheDocument()
+  })
+
+  it('búsqueda con menos de 2 letras: la página explica el mínimo', async () => {
+    mockApi({ '/seasons?limit=500': seasons })
+    renderAt('/')
+    await userEvent.setup().type(screen.getByRole('combobox', { name: 'Buscar jugador' }), 'a{Enter}')
+    expect(await screen.findByText('Escribe al menos 2 letras o números del nombre.')).toBeInTheDocument()
+  })
+})

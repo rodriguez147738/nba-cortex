@@ -64,13 +64,25 @@ def interface(name: str, schema: dict[str, Any]) -> str:
     return "\n".join([f"export interface {name} {{", *fields, "}"])
 
 
+def is_page_of(name: str, schema: dict[str, Any]) -> bool:
+    """¿`schema` es exactamente Page[T] (items: T[] y total: entero, los dos obligatorios) con la T de su nombre?"""
+    props = schema.get("properties", {})
+    items, total = props.get("items", {}), props.get("total", {})
+    page = GENERIC_PAGE.match(name)
+    return (page is not None and set(props) == {"items", "total"}
+            and sorted(schema.get("required", [])) == ["items", "total"]
+            and items.get("type") == "array" and "$ref" in items.get("items", {})
+            and ref_name(items["items"]["$ref"]) == page.group(1)
+            and total.get("type") == "integer")
+
+
 def render(openapi: dict[str, Any]) -> str:
     """Texto completo de types.gen.ts para un /openapi.json."""
     blocks = []
     schemas = {name: s for name, s in openapi["components"]["schemas"].items() if name not in FASTAPI_SCHEMAS}
     pages = sorted(name for name in schemas if GENERIC_PAGE.match(name))
-    for name in pages:  # todas las páginas tienen la misma forma: un único genérico
-        if set(schemas[name]["properties"]) != {"items", "total"}:
+    for name in pages:  # todas las páginas se publican como un único genérico: tienen que tener su forma exacta
+        if not is_page_of(name, schemas[name]):
             raise ValueError(f"{name} no tiene la forma de Page[T]")
     if pages:
         blocks.append("export interface Page<T> {\n  items: T[];\n  total: number;\n}")

@@ -7,7 +7,7 @@ import { Async, ErrorView } from '../components/Async'
 import { PlayerLink, SeasonLink, TeamLink } from '../components/links'
 import { StatTable, type Column } from '../components/StatTable'
 import { clock, day, int, longDay, pct, signed } from '../lib/format'
-import { ratio, shots, winnerSide } from '../lib/games'
+import { BOX_STATS, ratio, shots, winnerSide, withPlayerTotals } from '../lib/games'
 import { absenceCategoryLabel, absenceStatusLabel, seasonTypeLabel } from '../lib/labels'
 import { isGameId, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
@@ -43,7 +43,9 @@ const playerColumns: Column<PlayerBox>[] = [
   { key: 'player', label: 'Jugador', value: (p) => p.player_name, render: (p) => (
     <>
       <PlayerLink id={p.player_id} name={p.player_name} />
-      {p.starter && <span className="starter" title="Titular">T</span>}
+      {p.starter && (
+        <><span className="starter" title="Titular" aria-hidden="true">T</span><span className="visually-hidden"> (titular)</span></>
+      )}
     </>
   ) },
   { key: 'min', label: 'MIN', title: 'Minutos', numeric: true, value: (p) => p.minutes, render: (p) => clock(p.minutes) },
@@ -124,6 +126,9 @@ function Scoreboard({ g }: { g: GameDetail }) {
 
 function GameView({ g }: { g: GameDetail }) {
   const sides = [g.away, g.home]
+  const completed = g.teams.map((t) => withPlayerTotals(t, g.players.filter((p) => p.franchise_id === t.franchise_id)))
+  const teams = completed.map((c) => c.team)
+  const filled = [...new Set(completed.flatMap((c) => c.filled))]
   return (
     <>
       <header className="page-header">
@@ -143,9 +148,15 @@ function GameView({ g }: { g: GameDetail }) {
           {g.attendance !== null && <> · {int(g.attendance)} espectadores</>}
         </p>
       </header>
-      {g.teams.length > 0 && (
-        <StatTable caption="Estadísticas de equipo" columns={teamColumns(g.season)} rows={g.teams}
+      {teams.length > 0 && (
+        <StatTable caption="Estadísticas de equipo" columns={teamColumns(g.season)} rows={teams}
           rowKey={(t) => String(t.franchise_id)} sortable={false} />
+      )}
+      {filled.length > 0 && (
+        <p className="section-note">
+          La fuente no trae algunos totales de equipo ({filled.map((k) => BOX_STATS[k]).join(', ')}): se calculan
+          sumando a los jugadores.
+        </p>
       )}
       {g.players.length === 0 && <p className="status empty">No hay estadísticas de jugadores de este partido.</p>}
       {sides.map((side) => {
@@ -154,7 +165,7 @@ function GameView({ g }: { g: GameDetail }) {
         return (
           <StatTable key={side.franchise_id} caption={<>Box score · <TeamLink abbr={side.team_abbr} season={g.season} /></>}
             columns={playerColumns} rows={players} rowKey={(p) => String(p.nba_person_id)}
-            footer={totals(g.teams.find((t) => t.franchise_id === side.franchise_id))} />
+            footer={totals(teams.find((t) => t.franchise_id === side.franchise_id))} />
         )
       })}
       {g.absences.length > 0 && <Absences absences={g.absences} season={g.season} />}

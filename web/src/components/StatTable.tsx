@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 
 import { compareValues, isEmptyValue as isEmpty } from '../lib/text'
 
@@ -40,6 +40,7 @@ type Sort = { key: string; dir: 'asc' | 'desc' }
 export function StatTable<R>({ caption, columns, rows, rowKey, rowClassName, sortable = true,
   hideEmptyColumns = true, footer, hideCaption = false }: Props<R>) {
   const [sort, setSort] = useState<Sort | null>(null)
+  const captionId = useId()
 
   const visible = useMemo(
     () => (hideEmptyColumns ? columns.filter((c) => c.keep || rows.some((r) => !isEmpty(c.value(r)))) : columns),
@@ -62,10 +63,11 @@ export function StatTable<R>({ caption, columns, rows, rowKey, rowClassName, sor
     })
   }
 
+  // el contenedor se desplaza en horizontal: se puede enfocar con el teclado para moverlo con las flechas
   return (
-    <div className="table-scroll">
+    <div className="table-scroll" tabIndex={0} role="region" aria-labelledby={captionId}>
       <table className="stat-table">
-        <caption className={hideCaption ? 'visually-hidden' : undefined}>{caption}</caption>
+        <caption id={captionId} className={hideCaption ? 'visually-hidden' : undefined}>{caption}</caption>
         <thead>
           <tr>
             {visible.map((c) => {

@@ -2,7 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { ApiError, endpoints } from '../api/client'
 import type { GameDays, GameSummary, Page } from '../api/types.gen'
-import { useApi } from '../api/useApi'
+import { useApi, type ApiState } from '../api/useApi'
 import { Async, ErrorView } from '../components/Async'
 import { SeasonLink, TeamLink } from '../components/links'
 import { day, isIsoDay, longDay } from '../lib/format'
@@ -61,15 +61,21 @@ function DatePicker({ date }: { date: string }) {
   )
 }
 
-function DayNav({ date }: { date: string }) {
-  const state = useApi<GameDays>(endpoints.adjacentDays(date))
+function DayNav({ date, state }: { date: string; state: ApiState<GameDays> }) {
   const days = state.status === 'success' ? state.data : null
   return (
-    <nav className="pager day-nav" aria-label="Otros días">
-      {days?.previous ? <Link to={to.day(days.previous)} rel="prev">← {day(days.previous)}</Link> : <span />}
-      <DatePicker date={date} />
-      {days?.next ? <Link to={to.day(days.next)} rel="next">{day(days.next)} →</Link> : <span />}
-    </nav>
+    <>
+      <nav className="pager day-nav" aria-label="Otros días">
+        {days?.previous ? <Link to={to.day(days.previous)} rel="prev">← {day(days.previous)}</Link> : <span />}
+        <DatePicker date={date} />
+        {days?.next ? <Link to={to.day(days.next)} rel="next">{day(days.next)} →</Link> : <span />}
+      </nav>
+      {state.status === 'error' && (
+        <p className="muted" role="status">
+          No se han podido cargar el día anterior y el siguiente con partidos: elige otro día con el selector.
+        </p>
+      )}
+    </>
   )
 }
 
@@ -77,6 +83,8 @@ export function DayPage() {
   const { date = '' } = useParams()
   const valid = isIsoDay(date)
   const state = useApi<Page<GameSummary>>(valid ? endpoints.games(date) : null)
+  const days = useApi<GameDays>(valid ? endpoints.adjacentDays(date) : null)
+  const hasNeighbours = days.status === 'success' && (days.data.previous !== null || days.data.next !== null)
   useTitle(valid ? longDay(date) : null)
   if (!valid) return <ErrorView error={new ApiError(404, 'La fecha tiene que ir en formato AAAA-MM-DD.')} />
   return (
@@ -85,13 +93,14 @@ export function DayPage() {
         <p className="eyebrow">Partidos del día</p>
         <h1>{longDay(date)}</h1>
       </header>
-      <DayNav date={date} />
+      <DayNav date={date} state={days} />
       <Async state={state}>
         {(page) => {
           if (page.items.length === 0) {
             return (
               <p className="status empty">
-                No hay partidos registrados este día. Las flechas llevan al día con partidos más cercano.
+                No hay partidos registrados este día.
+                {hasNeighbours && ' Las flechas llevan al día con partidos más cercano.'}
               </p>
             )
           }

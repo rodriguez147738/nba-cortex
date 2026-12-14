@@ -18,7 +18,7 @@ function standingColumns(season: number, byConference: boolean): Column<Standing
   return [
     { key: 'team', label: 'Equipo', value: (t) => t.team_name,
       render: (t) => <TeamLink abbr={t.team_abbr} season={season}>{t.team_name}</TeamLink> },
-    { key: 'rank', label: 'Pto.', title: `Puesto en la ${byConference ? 'conferencia' : 'división'} por % de victorias`,
+    { key: 'rank', label: 'Pto.', title: `Puesto en la ${byConference ? 'conferencia' : 'división'}, con los desempates`,
       numeric: true, value: (t) => (byConference ? t.conference_rank : t.division_rank),
       render: (t) => ordinal(byConference ? t.conference_rank : t.division_rank) },
     { key: 'w', label: 'V', title: 'Victorias', numeric: true, value: (t) => t.w, render: (t) => int(t.w) },
@@ -27,7 +27,7 @@ function standingColumns(season: number, byConference: boolean): Column<Standing
       render: (t) => pct(t.win_pct) },
     { key: 'srs', label: 'SRS', title: 'Simple Rating System: diferencia de puntos ajustada por el calendario',
       numeric: true, value: (t) => t.srs, render: (t) => signed(t.srs, 2) },
-    { key: 'league', label: 'Liga', title: 'Puesto en la liga por % de victorias', numeric: true, value: (t) => t.league_rank,
+    { key: 'league', label: 'Liga', title: 'Puesto en la liga por % de victorias (los empatados lo comparten)', numeric: true, value: (t) => t.league_rank,
       render: (t) => ordinal(t.league_rank) },
     { key: 'po', label: 'PO', title: 'Jugó los playoffs', value: (t) => (t.made_playoffs ? 1 : t.played_play_in ? 0.5 : null),
       render: (t) => (t.made_playoffs ? <span className="badge ok">Playoffs</span>
@@ -35,22 +35,29 @@ function standingColumns(season: number, byConference: boolean): Column<Standing
   ]
 }
 
-function LeaderCard({ season, stat }: { season: number; stat: 'pts' | 'trb' | 'ast' }) {
+type CardStat = 'pts' | 'trb' | 'ast'
+const REBOUNDS_SINCE = 1951  // los rebotes se registran desde 1950-51
+
+function LeaderCard({ season, stat }: { season: number; stat: CardStat }) {
   const state = useApi<LeadersPage>(endpoints.leaders(season, { stat, limit: 5 }))
-  // estadística que no se registraba esa temporada (rebotes antes de 1951): no se muestra la tarjeta
-  if (state.status === 'error' || (state.status === 'success' && state.data.items.length === 0)) return null
+  // 422: la estadística no se registraba esa temporada; sin nadie: aún no hay quien llegue al mínimo
+  const unrecorded = state.status === 'error' && state.error.status === 422
+  if (unrecorded || (state.status === 'success' && state.data.items.length === 0)) return null
   return (
     <section className="card leader-card" aria-label={`Líderes en ${STATS[stat].label.toLowerCase()}`}>
       <h3>{STATS[stat].label} por partido</h3>
       {state.status === 'success' ? (
         <ol>
+          {/* value: el puesto de la API, para que los empatados lo compartan (1, 2, 2, 4) */}
           {state.data.items.map((l) => (
-            <li key={l.player_id}>
+            <li key={l.player_id} value={l.rank}>
               <PlayerLink id={l.player_id} name={l.player_name} />
               <span className="leader-value">{num(l.value, 1)}</span>
             </li>
           ))}
         </ol>
+      ) : state.status === 'error' ? (
+        <p className="muted" role="status">No se han podido cargar los líderes.</p>
       ) : <p className="muted">Cargando…</p>}
       <Link className="more" to={to.leaders(season, `?stat=${stat}`)}>Ver todos</Link>
     </section>
@@ -62,6 +69,8 @@ function SeasonView({ s }: { s: SeasonDetail }) {
   const missing = teamsWithoutRecord(s.standings)
   const byConference = s.standings.some((t) => t.conference)
   const columns = standingColumns(s.season, byConference)
+  const cards: CardStat[] = s.season < REBOUNDS_SINCE ? ['pts', 'ast'] : ['pts', 'trb', 'ast']
+  const ranked = s.standings.some((t) => t.league_rank !== null)
   return (
     <>
       <header className="page-header">
@@ -80,13 +89,18 @@ function SeasonView({ s }: { s: SeasonDetail }) {
         </p>
       </header>
       <div className="leader-cards">
-        {(['pts', 'trb', 'ast'] as const).map((stat) => <LeaderCard key={stat} season={s.season} stat={stat} />)}
+        {cards.map((stat) => <LeaderCard key={stat} season={s.season} stat={stat} />)}
       </div>
       <h2>Clasificación</h2>
-      <p className="section-note">
-        Puestos por porcentaje de victorias: los equipos empatados comparten puesto (no se aplican los desempates
-        oficiales, así que no siempre coinciden con el orden de los playoffs).
-      </p>
+      {ranked && (
+        <p className="section-note">
+          {byConference
+            ? 'Puestos por porcentaje de victorias. En la conferencia, con los desempates oficiales de la NBA '
+              + '(enfrentamientos directos, campeón de división, balance en la división y en la conferencia…). '
+            : 'Puestos por porcentaje de victorias. En la división, con los desempates de la época. '}
+          En la liga, los empatados comparten puesto. No son las cabezas de serie de los playoffs.
+        </p>
+      )}
       <div className="standings">
         {groups.map((g) => (
           <StatTable key={g.name} caption={g.name} columns={columns} rows={g.teams} rowKey={(t) => t.team_abbr} />

@@ -740,6 +740,14 @@ main.container {
   font-variant-numeric: tabular-nums;
 }
 
+/* puesto delante del nombre en la tabla de líderes */
+.leader-rank {
+  display: inline-block;
+  min-width: 2.2em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .more {
   font-size: 0.88rem;
 }

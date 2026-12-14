@@ -1,9 +1,12 @@
 import type { PlayerDetail, PlayerSeason } from '../api/types.gen'
 import { awardLabel, selectionLabel } from './labels'
 
-/** "2009 · 1.ª ronda · n.º 7"; sin ronda, no fue drafteado (la API nunca devuelve los centinelas de Gold). */
+/**
+ * "2009 · 1.ª ronda · n.º 7"; sin año ni ronda, no fue drafteado (la API nunca devuelve los centinelas de Gold). Hay
+ * drafteados de 1949 con año pero sin ronda conocida.
+ */
 export function draftText(p: Pick<PlayerDetail, 'draft_year' | 'draft_round' | 'draft_number'>): string {
-  if (p.draft_round === null) return 'No drafteado'
+  if (p.draft_round === null) return p.draft_year === null ? 'No drafteado' : `${p.draft_year} · ronda desconocida`
   return [p.draft_year, `${p.draft_round}.ª ronda`, p.draft_number !== null ? `n.º ${p.draft_number}` : null]
     .filter((x) => x !== null).join(' · ')
 }

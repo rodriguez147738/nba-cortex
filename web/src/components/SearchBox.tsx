@@ -15,9 +15,12 @@ function years(item: PlayerSearchItem): string {
   return item.from_season === item.to_season ? `${item.from_season}` : `${item.from_season}–${item.to_season ?? ''}`
 }
 
-/** Buscador de jugadores con sugerencias mientras se escribe (combobox accesible con el teclado). */
-export function SearchBox({ large = false }: { large?: boolean }) {
-  const [text, setText] = useState('')
+/**
+ * Buscador de jugadores con sugerencias mientras se escribe (combobox accesible con el teclado). `initialValue`: la
+ * búsqueda actual, en /buscar (cambiar de búsqueda exige montarlo de nuevo, con `key`).
+ */
+export function SearchBox({ large = false, initialValue = '' }: { large?: boolean; initialValue?: string }) {
+  const [text, setText] = useState(initialValue)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
@@ -30,7 +33,8 @@ export function SearchBox({ large = false }: { large?: boolean }) {
   }, [text])
 
   const ready = alnumCount(query) >= 2
-  const state = useApi<Page<PlayerSearchItem>>(ready ? endpoints.players(query, SUGGESTIONS) : null)
+  // solo se piden sugerencias mientras se escribe (no por el texto inicial de /buscar)
+  const state = useApi<Page<PlayerSearchItem>>(ready && open ? endpoints.players(query, SUGGESTIONS) : null)
   const items = ready && state.status === 'success' ? state.data.items : []
   const showList = open && items.length > 0 && text.trim() === query
 
@@ -49,8 +53,8 @@ export function SearchBox({ large = false }: { large?: boolean }) {
   function submit(event: FormEvent) {
     event.preventDefault()
     if (showList && active >= 0) return choose(items[active])
+    // con menos de 2 letras también: la página de búsqueda explica el mínimo
     const q = text.trim()
-    if (alnumCount(q) < 2) return
     reset()
     navigate(to.search(q))
   }

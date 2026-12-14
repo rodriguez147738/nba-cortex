@@ -92,7 +92,9 @@ function TeamView({ t }: { t: TeamSeasonDetail }) {
             <span className="stat-label">Clasificación</span>
             <span className="stat-value small">{ranks[0] ?? '—'}</span>
             <span className="muted">{ranks.slice(1).join(' · ')}</span>
-            {ranks.length > 0 && <span className="muted small">Por % de victorias; los empatados comparten puesto.</span>}
+            {t.league_rank !== null && (
+              <span className="muted small">Con los desempates oficiales, salvo en la liga: ahí los empatados comparten puesto.</span>
+            )}
           </div>
           <div className="card stat-card">
             <span className="stat-label">Playoffs</span>

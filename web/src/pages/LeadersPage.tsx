@@ -5,6 +5,7 @@ import type { Leader, LeadersPage as LeadersResponse, Stat } from '../api/types.
 import { useApi } from '../api/useApi'
 import { Async, ErrorView } from '../components/Async'
 import { PlayerLink, TeamLink } from '../components/links'
+import { Pager } from '../components/Pager'
 import { SeasonPager } from '../components/SeasonPager'
 import { StatTable, type Column } from '../components/StatTable'
 import { Segmented } from '../components/Tabs'
@@ -19,16 +20,17 @@ const PAGE_SIZE = 50
 
 function columns(q: Query, season: number): Column<Leader>[] {
   const valueLabel = STATS[q.stat].kind === 'count' ? (q.per === 'game' ? 'Por partido' : 'Total') : 'Valor'
+  // el puesto va con el nombre (la primera columna queda fija al desplazar) y el valor justo después: en el móvil se
+  // ven los dos sin desplazar la tabla
   return [
-    { key: 'rank', label: '#', title: 'Puesto (los empatados comparten puesto)', numeric: true, value: (l) => l.rank },
-    { key: 'player', label: 'Jugador', value: (l) => l.player_name,
-      render: (l) => <PlayerLink id={l.player_id} name={l.player_name} /> },
+    { key: 'player', label: 'Jugador', title: 'Puesto y jugador (los empatados comparten puesto)', value: (l) => l.rank,
+      render: (l) => <><span className="leader-rank">{l.rank}.</span> <PlayerLink id={l.player_id} name={l.player_name} /></> },
+    { key: 'value', label: valueLabel, title: STATS[q.stat].label, numeric: true, value: (l) => l.value,
+      render: (l) => <strong>{leaderValue(l.value, q.stat, q.per)}</strong> },
     { key: 'teams', label: 'Equipos', value: (l) => l.teams.join(' '),
       render: (l) => l.teams.map((t, i) => <span key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={season} /></span>) },
     { key: 'g', label: 'PJ', title: 'Partidos jugados', numeric: true, value: (l) => l.g, render: (l) => int(l.g) },
     { key: 'mp', label: 'MIN', title: 'Minutos en la temporada', numeric: true, value: (l) => l.mp, render: (l) => int(l.mp) },
-    { key: 'value', label: valueLabel, title: STATS[q.stat].label, numeric: true, value: (l) => l.value,
-      render: (l) => <strong>{leaderValue(l.value, q.stat, q.per)}</strong> },
   ]
 }
 
@@ -82,16 +84,20 @@ export function LeadersPage() {
         {(page) => (
           <>
             <p className="section-note">{minimums(page)} Los traspasados cuentan con toda su temporada.</p>
-            {page.items.length === 0
-              ? <p className="status empty">Nadie llega al mínimo todavía.</p>
-              : <StatTable caption={`${info.label}, ${q.type === 'playoffs' ? 'playoffs' : 'temporada regular'}`}
-                hideCaption columns={columns(q, season)} rows={page.items} rowKey={(l) => l.player_id} sortable={false} />}
-            {page.total > PAGE_SIZE && (
-              <nav className="pager" aria-label="Más resultados">
-                {q.offset > 0 ? <Link to={queryString({ ...q, offset: Math.max(0, q.offset - PAGE_SIZE) })}>← Anteriores</Link> : <span />}
-                <span className="muted">{q.offset + 1}-{Math.min(q.offset + PAGE_SIZE, page.total)} de {page.total}</span>
-                {q.offset + PAGE_SIZE < page.total ? <Link to={queryString({ ...q, offset: q.offset + PAGE_SIZE })}>Siguientes →</Link> : <span />}
-              </nav>
+            {page.items.length === 0 && q.offset > 0 ? (
+              <p className="status empty">
+                La lista tiene {page.total} jugadores: no llega hasta el puesto {q.offset + 1}.{' '}
+                <Link to={queryString({ ...q, offset: 0 })}>Volver al principio</Link>
+              </p>
+            ) : page.items.length === 0 ? (
+              <p className="status empty">Nadie llega al mínimo todavía.</p>
+            ) : (
+              <StatTable caption={`${info.label}, ${q.type === 'playoffs' ? 'playoffs' : 'temporada regular'}`}
+                hideCaption columns={columns(q, season)} rows={page.items} rowKey={(l) => l.player_id} sortable={false} />
+            )}
+            {page.items.length > 0 && (
+              <Pager offset={q.offset} pageSize={PAGE_SIZE} total={page.total}
+                href={(offset) => queryString({ ...q, offset })} />
             )}
           </>
         )}

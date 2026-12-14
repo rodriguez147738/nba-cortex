@@ -331,6 +331,29 @@ def test_typescript_types_of_the_openapi_schemas():
             ts_type(unsupported)
 
 
+def test_typescript_checks_the_whole_shape_of_page():
+    """Page[T] se publica como un genérico: cualquier diferencia en sus campos tiene que fallar, no perderse."""
+    from src.api.typescript import render
+
+    def page(**changes):
+        schema = {"type": "object", "required": ["items", "total"], "properties": {
+            "items": {"type": "array", "items": {"$ref": "#/components/schemas/Season"}},
+            "total": {"type": "integer"}}}
+        for key, value in changes.items():
+            if key == "required":
+                schema["required"] = value
+            else:
+                schema["properties"][key] = value
+        return {"components": {"schemas": {"Page_Season_": schema, "Season": {"type": "object", "properties": {}}}}}
+
+    assert "export interface Page<T> {" in render(page())
+    for broken in (page(total={"type": "string"}), page(items={"type": "integer"}), page(required=["items"]),
+                   page(items={"type": "array", "items": {"$ref": "#/components/schemas/Player"}}),
+                   page(extra={"type": "string"}), page(total={"anyOf": [{"type": "integer"}, {"type": "null"}]})):
+        with pytest.raises(ValueError, match="Page"):
+            render(broken)
+
+
 def test_typescript_leaves_out_the_fastapi_schemas():
     """El error 422 lo define FastAPI y cambia con su versión: no entra en types.gen.ts (la web lo declara)."""
     from src.api.typescript import render

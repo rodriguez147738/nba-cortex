@@ -17,11 +17,13 @@ export function BallIcon() {
 }
 
 export function Layout() {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
+  // también al pasar de página en una lista (?desde=), aunque la dirección sea la misma
+  const listPage = new URLSearchParams(search).get('desde')
 
   useEffect(() => {
     window.scrollTo(0, 0)
-  }, [pathname])
+  }, [pathname, listPage])
 
   return (
     <>

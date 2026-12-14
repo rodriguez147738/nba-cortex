@@ -53,7 +53,9 @@ function BracketView({ b }: { b: PlayoffBracket }) {
           {b.season_complete ? 'No hay series de playoffs para esta temporada.' : 'Los playoffs de esta temporada aún no han empezado.'}
         </p>
       ) : (
-        <div className="bracket" style={{ '--rounds': list.length } as CSSProperties}>
+        // se desplaza en horizontal en pantallas estrechas: enfocable con el teclado
+        <div className="bracket" style={{ '--rounds': list.length } as CSSProperties} tabIndex={0} role="region"
+          aria-label="Cuadro de playoffs">
           {list.map((r) => (
             <section key={r.num} className="bracket-round" aria-labelledby={`ronda-${r.num}`}>
               <h2 id={`ronda-${r.num}`}>{r.name}</h2>
