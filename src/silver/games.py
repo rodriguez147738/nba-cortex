@@ -11,12 +11,12 @@ Reglas de limpieza (ver docs/arquitectura_datos.md):
 - Victoria, localía y rival de equipos y jugadores se derivan siempre del partido consolidado.
 - Valores imposibles (más aciertos que intentos, rebotes que no suman) pasan a NULL: son datos no registrados.
 - Equipo-partido: los totales que la fuente no trae, o que sus jugadores contradicen, se completan con la suma
-  comprobada de sus jugadores (`fill_from_players`).
+  comprobada de sus jugadores (`fill_from_players`), el único sitio en que se toman valores de los jugadores.
 - Jugador-partido: se quitan las filas que contradicen los partidos por temporada de Basketball-Reference
   (`drop_contradicted_by_bbref`).
 Requiere las vistas `xref_teams` (silver.team_seasons_xref), `silver_player_seasons` y, para jugador-partido,
 `silver_player_game_evidence` y `xref_players`; equipo-partido, además, `silver_player_games`. `played_rows_ctes` (qué
-filas son partidos jugados) la usa también el cruce de jugadores (players.py).
+filas son partidos jugados) la usan también el cruce de jugadores (players.py) y `season_corrected_sql`.
 """
 from __future__ import annotations
 
@@ -139,12 +139,10 @@ def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
             SELECT * FROM w WHERE game_id NOT IN (SELECT game_id FROM e)
         ), g AS (SELECT game_id, season, season_type, game_date, home_franchise_id, home_pts, away_pts FROM silver_games),
         pm AS (  -- sumas de los jugadores: respaldo para la duración y para decidir qué dato del equipo es erróneo
+                 -- (los totales que se toman de los jugadores salen de silver.player_games: fill_from_players)
             SELECT {bronze.gid('gameId')} AS game_id, CAST(playerteamId AS BIGINT) AS franchise_id,
-                   SUM(TRY_CAST(numMinutes AS DOUBLE)) AS player_minutes,
-                   SUM(fieldGoalsMade) AS p_fg, SUM(threePointersMade) AS p_fg3, SUM(threePointersAttempted) AS p_fg3a,
-                   SUM(freeThrowsMade) AS p_ft, SUM(reboundsOffensive) AS p_orb, SUM(reboundsDefensive) AS p_drb,
-                   SUM(steals) AS p_stl, SUM(blocks) AS p_blk, SUM(points) AS p_pts, COUNT(*) AS n_players,
-                   COUNT(steals) AS n_stl, COUNT(blocks) AS n_blk
+                   SUM(TRY_CAST(numMinutes AS DOUBLE)) AS player_minutes, SUM(threePointersAttempted) AS p_fg3a,
+                   SUM(reboundsOffensive) AS p_orb, SUM(reboundsDefensive) AS p_drb
             FROM {bronze.eoin('PlayerStatistics')} GROUP BY ALL
         )
         -- el marcador y la victoria salen siempre de silver.games (ya corregido), no del box score de equipo
@@ -169,7 +167,9 @@ def build_team_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     cols = list(df.columns)
     cols.insert(cols.index("fg"), cols.pop(cols.index("game_minutes")))
     df = clean_impossible(clean_unrecorded_by_era(df[cols]))
-    players = con.execute(PLAYER_SUMS_SQL).df()
+    players = con.execute(PLAYER_SUMS_SQL).df().merge(con.execute(season_corrected_sql()).df(),
+                                                      on=["game_id", "franchise_id"], how="left")
+    players["season_corrected"] = players["season_corrected"].eq(True)
     return fill_from_players(null_zeros_contradicted_by_players(df, players), players,
                              con.execute(BBREF_TEAM_SUMS_SQL).df())
 
@@ -210,8 +210,7 @@ def clean_box_zeros(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-_PLAYER_SUMS = ["p_fg", "p_fg3", "p_fg3a", "p_ft", "p_orb", "p_drb", "p_stl", "p_blk", "p_pts",
-                "n_players", "n_stl", "n_blk"]
+_PLAYER_SUMS = ["p_fg3a", "p_orb", "p_drb"]
 
 
 def _mask(cond: pd.Series) -> pd.Series:
@@ -224,26 +223,20 @@ def reconcile_team_with_players(df: pd.DataFrame) -> pd.DataFrame:
     - Rebotes: si los jugadores corroboran ofensivos y defensivos, el total erróneo se recalcula (orb + drb).
     - Triples de 1982-85: 0 intentados en el equipo con intentos en sus jugadores = intento no registrado (NULL).
       Los anotados se conservan: cuadran con el marcador y con sus jugadores (UTA 1984: 21).
-    - Puntos ≠ 2·FG + 3P + FT: si las canastas sumadas de los jugadores sí cuadran con el marcador, se toman de ellos.
-    - Robos y tapones de 1982-85 (8ª revisión): 0 en el equipo con robos/tapones en sus jugadores es un dato no
-      registrado. Si el box de jugadores está completo (sus puntos suman el marcador y todos tienen el dato), el valor
-      real es su suma (cuadra con los totales de BBRef: playoffs 1984, 1.224 robos); si no, NULL."""
+    - Puntos ≠ 2·FG + 3P + FT: las canastas son las erróneas (los puntos cuadran con el marcador) y pasan a NULL aquí,
+      antes que clean_impossible, para que una canasta errónea no anule también su intento (STL 1960, 0025900170:
+      más tiros libres anotados que los 33 intentados, que son buenos).
+    Aquí no se toma ningún valor de los jugadores: los ceros que sus jugadores contradicen (robos y tapones de
+    1982-85…) los anula null_zeros_contradicted_by_players, y fill_from_players completa lo anulado, comprobado y
+    marcado (revisión de la PR #8: antes las canastas, los robos y los tapones se tomaban aquí de los jugadores sin
+    marca ni comprobación, y sus box de 1982-85 también tienen robos sin registrar: PHI 1982 suma 271 de 856)."""
     df = df.copy()
-    players_complete = df["p_pts"] == df["pts"]
-    for c in ("stl", "blk"):
-        false_zero = _mask((df[c] == 0) & (df[f"p_{c}"] > 0))
-        known = _mask(players_complete & (df[f"n_{c}"] == df["n_players"]))
-        df.loc[false_zero & known, c] = df.loc[false_zero & known, f"p_{c}"]
-        df.loc[false_zero & ~known, c] = pd.NA
     split = df["orb"] + df["drb"]
     fix_trb = _mask((split > 0) & (split != df["trb"]) & (df["p_orb"] == df["orb"]) & (df["p_drb"] == df["drb"]))
     df.loc[fix_trb, "trb"] = split[fix_trb]
     unrecorded_3 = _mask((df["fg3a"] == 0) & (df["p_fg3a"] > 0))
     df.loc[unrecorded_3, "fg3a"] = pd.NA
-    wrong_pts = _mask(2 * df["fg"] + df["fg3"] + df["ft"] != df["pts"])
-    players_ok = _mask(2 * df["p_fg"] + df["p_fg3"] + df["p_ft"] == df["pts"])
-    for c in ("fg", "fg3", "ft"):
-        df.loc[wrong_pts & players_ok, c] = df.loc[wrong_pts & players_ok, f"p_{c}"]
+    df.loc[_mask(2 * df["fg"] + df["fg3"] + df["ft"] != df["pts"]), ["fg", "fg3", "ft"]] = pd.NA
     return df
 
 
@@ -304,15 +297,19 @@ def null_zeros_contradicted_by_players(df: pd.DataFrame, players: pd.DataFrame) 
 
     Los anotados van juntos: si el 0 es de triples, los tiros de campo y libres del equipo tampoco son fiables (SAS
     1983, 0028200047: 39 + 0 + 27 cuadra con los 105 puntos, pero sus jugadores meten 38 + 2 triples + 27) y pasan a
-    NULL; fill_from_players los toma de los jugadores si cuadran con el marcador."""
+    NULL; fill_from_players los toma de los jugadores si cuadran con el marcador. Los anotados no se anulan donde los
+    jugadores los ha corregido la temporada completa (`season_corrected`, season_corrected_sql): dependerían de
+    partidos posteriores."""
     p = _align_players(df, players)
+    game_only = ~p["season_corrected"].eq(True)
     df = df.copy()
     made_lost = pd.Series(False, index=df.index)
     for c in _BOX:
         zero = _mask((df[c] == 0) & (p[c] > 0))
-        df.loc[zero, c] = pd.NA
         if c in MADE_SHOTS:
+            zero &= game_only
             made_lost |= zero
+        df.loc[zero, c] = pd.NA
     df.loc[made_lost, list(MADE_SHOTS)] = pd.NA
     return df
 
@@ -324,7 +321,8 @@ def fill_from_players(df: pd.DataFrame, players: pd.DataFrame, bbref: pd.DataFra
     inventar nada:
 
     - solo con el box de jugadores completo: sus puntos suman el marcador y todos tienen el dato;
-    - anotados (TC, triples, TL): solo si 2·TC + 3P + TL de los jugadores da el marcador;
+    - anotados (TC, triples, TL): solo si 2·TC + 3P + TL de los jugadores da el marcador (sin línea de tres, un triple
+      desconocido cuenta como 0) y si esos jugadores no los ha corregido la temporada completa (`season_corrected`);
     - el resto, solo si la suma de TODOS los partidos de ese equipo y temporada (por tipo) es exactamente la de los
       totales de temporada de BBRef de sus jugadores (`bbref`, BBREF_TEAM_SUMS_SQL). Los box de jugador antiguos
       tienen ceros no registrados (rebotes de 1951-64; asistencias, robos y tapones de 1974-82…) y su suma se quedaría
@@ -335,7 +333,8 @@ def fill_from_players(df: pd.DataFrame, players: pd.DataFrame, bbref: pd.DataFra
       relleno de ese grupo. Primero los anotados y después el resto (SEASON_CHECKED): una contradicción del resto no
       deshace los anotados, así que su relleno depende solo de su partido y nunca de partidos posteriores.
 
-    `players`: PLAYER_SUMS_SQL. Añade `filled_from_players`: las columnas completadas, en el orden del box."""
+    `players`: PLAYER_SUMS_SQL con `season_corrected`. Añade `filled_from_players`: las columnas completadas, en el
+    orden del box."""
     cols = list(FILL_FROM_PLAYERS_SINCE)
     p = _align_players(df, players)
     # suma de la columna solo si todos los jugadores la tienen
@@ -346,7 +345,8 @@ def fill_from_players(df: pd.DataFrame, players: pd.DataFrame, bbref: pd.DataFra
     season_known = sums.notna().groupby(keys, dropna=False).transform("all")
     b = df[["season", "season_type", "team_abbr"]].merge(bbref, on=["season", "season_type", "team_abbr"], how="left")
     b.index = df.index
-    score_ok = _mask(2 * sums["fg"] + sums["fg3"] + sums["ft"] == df["pts"])
+    fg3 = sums["fg3"].where(sums["fg3"].notna() | (df["season"] >= 1980), 0)   # como group_is_consistent
+    score_ok = _mask(2 * sums["fg"] + fg3 + sums["ft"] == df["pts"]) & ~p["season_corrected"].eq(True)
 
     out = df.copy()
     filled = pd.DataFrame(False, index=df.index, columns=cols)
@@ -489,6 +489,19 @@ def played_rows_ctes() -> str:
             LEFT JOIN silver_player_game_evidence e USING (game_id, nba_person_id)
             WHERE ({PLAYED_SQL}) OR {EVIDENCE_PLAYED_SQL}
         )"""
+
+
+def season_corrected_sql() -> str:
+    """Filas equipo-partido cuyos jugadores cambió drop_contradicted_by_bbref (filas quitadas o pasadas al rival): esa
+    corrección decide con la temporada completa de BBRef, así que la suma de sus jugadores depende de partidos
+    posteriores (CLE 0027600038, 1976: Elmore Smith sale con dos equipos el mismo día y se queda en el que da BBRef al
+    acabar la temporada; revisión de Codex de la PR #8). Unas 190 filas, casi todas antes de 1997."""
+    return f"""
+        WITH {played_rows_ctes()},
+        raw AS (SELECT game_id, franchise_id, nba_person_id FROM j),
+        kept AS (SELECT game_id, franchise_id, nba_person_id FROM silver_player_games),
+        diff AS ((SELECT * FROM raw EXCEPT ALL SELECT * FROM kept) UNION ALL (SELECT * FROM kept EXCEPT ALL SELECT * FROM raw))
+        SELECT DISTINCT game_id, franchise_id, TRUE AS season_corrected FROM diff"""
 
 
 def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:

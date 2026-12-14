@@ -42,9 +42,9 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   0 pérdidas, o 0 rebotes ofensivos y defensivos a la vez se marca como nulo.
 - **Valores imposibles = no registrados** (equipos y jugadores). Antes de anular, se intenta saber qué dato falla:
   - Equipos: se comparan con la suma de sus jugadores. Si los jugadores corroboran el desglose de rebotes, se recalcula
-    el total; si las canastas de los jugadores cuadran con el marcador y las del equipo no, se toman de los jugadores;
-    0 triples intentados con intentos en sus jugadores (1982-85) = intento no registrado (los anotados se conservan:
-    cuadran con el marcador y con sus jugadores).
+    el total; 0 triples intentados con intentos en sus jugadores (1982-85) = intento no registrado (los anotados se
+    conservan: cuadran con el marcador y con sus jugadores). Ningún otro valor se toma aquí de los jugadores: lo que
+    no cuadra pasa a nulo y solo lo completa, comprobado y marcado, el relleno con sus jugadores (ver abajo).
   - Más aciertos que intentos (21 triples de 0 intentados, UTA 1984): el intento pasa a nulo. Más triples que canastas,
     o más canastas de 2 que intentos de 2: el desglose de tiro pasa a nulo.
   - Puntos ≠ 2·FG + 3P + FT sin forma de reconciliar: las canastas pasan a nulo (los puntos cuadran con el marcador).
@@ -64,12 +64,11 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     1974-2026 coinciden equipo a equipo). Las pérdidas no se rellenan: el total de equipo incluye pérdidas no
     atribuidas a ningún jugador. Un total de partido completado con sus jugadores (ver abajo) cuenta aquí como hueco,
     para que mande BBRef y no se sume a un partido en que la fuente no coincide con sus jugadores.
-  - **Robos y tapones de 1982-85 a 0**: un 0 de equipo con robos o tapones en sus jugadores no se registró. Si el box
-    de jugadores está completo (sus puntos suman el marcador), el valor real es su suma; si no, nulo.
-  - **Otros ceros de equipo que sus jugadores contradicen** (201 partidos con 0 rebotes, 293 con 0 asistencias y 75
-    con 0 faltas en 1950-1985): no se registraron y pasan a nulo. Si el 0 es de triples, los tiros de campo y libres
-    del equipo tampoco son fiables (SAS 1983: 39 + 0 + 27 cuadra con los 105 puntos, pero sus jugadores meten 38 + 2
-    triples + 27) y también pasan a nulo.
+  - **Ceros de equipo que sus jugadores contradicen** (robos y tapones de 1982-85; 201 partidos con 0 rebotes, 293
+    con 0 asistencias y 75 con 0 faltas en 1950-1985): no se registraron y pasan a nulo. Si el 0 es de triples, los
+    tiros de campo y libres del equipo tampoco son fiables (SAS 1983: 39 + 0 + 27 cuadra con los 105 puntos, pero sus
+    jugadores meten 38 + 2 triples + 27) y también pasan a nulo. Los robos y tapones no se toman sin más de sus
+    jugadores: sus box de 1982-85 también tienen robos sin registrar (PHI 1982 suma 271 de los 856 de BBRef).
   - **Totales de equipo por partido que la fuente no trae o que sus jugadores contradicen** (box ausente en unos
     17.000 partidos antiguos, 34.000 filas de equipo; triples intentados o desglose de rebotes sin registrar; los ceros
     del punto anterior) se completan con la suma de sus jugadores (`silver.player_games`) y la columna
@@ -87,6 +86,9 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     - lo que trae la fuente no se toca, y si lo completado incumple una invariante con ella (más triples que
       intentos, rebotes que no suman el total) se deshace el relleno de ese grupo. Primero los anotados y después el
       resto: una contradicción del resto no deshace los anotados;
+    - los anotados no se toman de unos jugadores que haya corregido la temporada completa (`drop_contradicted_by_bbref`
+      quitó o pasó al rival alguna de sus filas: unas 190 filas de equipo, casi todas antes de 1997; CLE 1976, con
+      Elmore Smith en dos equipos el mismo día), y en esas filas tampoco se anulan sus anotados a 0;
     - **para el ML**: los anotados completados dependen solo de su partido. El resto (`SEASON_CHECKED` en
       `src/silver/games.py`) depende de la temporada completa: un modelo que predice antes de que acabe la temporada (o
       los playoffs) no debe usar esos valores completados (`list_contains(filled_from_players, '<col>')`).

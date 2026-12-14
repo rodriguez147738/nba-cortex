@@ -227,10 +227,11 @@ def test_historical_threes_kept_when_attempts_unknown(gold):
 
 # Cobertura de referencia de los años con triples no registrados (4ª revisión, verificada por Codex): una pérdida
 # simultánea de fg, fg3 y ft no se ve en las invariantes, pero sí en el nº de filas conocidas y en las sumas.
-# 1982 y 1983 suben (454 → 1.957 y 1.922 → 1.971 filas) porque los anotados que la fuente no trae se completan con
-# sus jugadores cuando cuadran con el marcador (games.fill_from_players).
+# 1982 y 1983 suben (454 → 1.953 y 1.922 → 1.971 filas) porque los anotados que la fuente no trae se completan con
+# sus jugadores cuando cuadran con el marcador (games.fill_from_players), salvo en 4 filas de 1982 cuyos jugadores ha
+# corregido la temporada completa (season_corrected_sql).
 HISTORICAL_SHOOTING = {  # season: (filas con fg3, suma fg3, suma fg, suma ft)
-    1982: (1957, 1166, 84708, 41674),
+    1982: (1953, 1166, 84527, 41566),
     1983: (1971, 1071, 85763, 41177),
     1984: (2044, 1274, 88562, 46274),
     1985: (2022, 1825, 88571, 45672),
@@ -277,14 +278,16 @@ def test_no_unrecorded_zeros_in_team_games(gold):
     assert dict(zip(box, bad)) == dict.fromkeys(box, 0)
     # SAS 1983: 39 + 0 triples + 27 = 105 en el equipo; sus jugadores, 38 + 2 + 27 (los anotados se toman de ellos)
     sas = q(gold, "SELECT fg, fg3, ft, filled_from_players FROM fact_team_game WHERE game_id = '0028200047' AND team_abbr = 'SAS'")
-    assert sas == [(38, 2, 27, ["fg", "fg3", "ft"])]
+    assert sas == [(38, 2, 27, ["fg", "fg3", "ft", "blk"])]   # sus 4 tapones, que antes se tomaban sin marca
 
 
-# Totales de partido completados con sus jugadores, por columna (cobertura de referencia). Los anotados (34.034 filas
+# Totales de partido completados con sus jugadores, por columna (cobertura de referencia). Los anotados (33.889 filas
 # de equipo) se comprueban con el marcador; el resto, con los totales de temporada de BBRef, que descartan las
 # temporadas con ceros no registrados en los box de jugador (la web completaba ~34.000 de cada columna sin comprobarlo).
-FILLED_FROM_PLAYERS = {"fg": 34034, "fga": 5727, "fg3": 5349, "fg3a": 2415, "ft": 34034, "fta": 9054, "orb": 2931,
-                       "drb": 2687, "trb": 7566, "ast": 7669, "stl": 1554, "blk": 1369, "pf": 7482}
+# Robos y tapones incluyen los ceros de 1982-85 que antes se tomaban de los jugadores sin marca (1.804 y 2.261 que
+# cuadran con BBRef; los 3.652 y 2.853 que no, son NULL).
+FILLED_FROM_PLAYERS = {"fg": 33889, "fga": 5727, "fg3": 5296, "fg3a": 2415, "ft": 33889, "fta": 9054, "orb": 2931,
+                       "drb": 2687, "trb": 7566, "ast": 7669, "stl": 3358, "blk": 3630, "pf": 7482}
 
 
 def _player_game_sums(cols: list[str]) -> str:
@@ -329,6 +332,40 @@ def test_team_totals_filled_from_players_are_checked(gold):
     bos = q(gold, """SELECT COUNT(*), COUNT(stl), COUNT(*) FILTER (WHERE list_contains(filled_from_players, 'stl'))
                      FROM fact_team_game WHERE season = 1975 AND team_abbr = 'BOS' AND season_type = 'regular'""")
     assert bos == [(82, 0, 0)]
+
+
+EOIN_TEAM_COLUMNS = {"fg": "fieldGoalsMade", "fga": "fieldGoalsAttempted", "fg3": "threePointersMade",
+                     "fg3a": "threePointersAttempted", "ft": "freeThrowsMade", "fta": "freeThrowsAttempted",
+                     "orb": "reboundsOffensive", "drb": "reboundsDefensive", "ast": "assists", "stl": "steals",
+                     "blk": "blocks", "tov": "turnovers", "pf": "foulsPersonal"}
+
+
+def test_team_totals_only_differ_from_the_source_where_marked(gold):
+    """Revisión de la PR #8 (Codex y Antigravity): ningún total de equipo se toma de sus jugadores sin marcarlo. Frente
+    al box de equipo de Eoin, un valor conocido de Gold distinto del de la fuente está en filled_from_players; si no,
+    es NULL (no registrado). Antes, 5.456 robos y 5.114 tapones de 1982-85 se tomaban de los jugadores sin marca ni
+    comprobación (PHI 0028100896: 1 robo). El total de rebotes no entra: se recalcula con su propio desglose."""
+    from src.common import bronze
+    e = f"""e AS (SELECT {bronze.gid('gameId')} AS game_id, CAST(teamId AS BIGINT) AS franchise_id,
+                         {', '.join(f'TRY_CAST({src} AS BIGINT) AS {c}' for c, src in EOIN_TEAM_COLUMNS.items())}
+                  FROM {bronze.eoin('TeamStatistics')} WHERE teamId > 0)"""
+    bad = q(gold, f"""
+        WITH {e}
+        SELECT {', '.join(f'''COUNT(*) FILTER (WHERE t.{c} IS NOT NULL AND t.{c} IS DISTINCT FROM e.{c}
+                                                AND NOT list_contains(t.filled_from_players, '{c}'))'''
+                          for c in EOIN_TEAM_COLUMNS)}
+        FROM fact_team_game t JOIN e USING (game_id, franchise_id) WHERE t.source = 'eoin'""")[0]
+    assert dict(zip(EOIN_TEAM_COLUMNS, bad)) == dict.fromkeys(EOIN_TEAM_COLUMNS, 0)
+    phi = q(gold, "SELECT stl, filled_from_players FROM fact_team_game WHERE game_id = '0028100896' AND team_abbr = 'PHI'")
+    assert phi[0][0] is None and "stl" not in phi[0][1]
+
+
+def test_team_made_shots_never_filled_from_players_corrected_with_the_season(gold):
+    """CLE 0027600038 (1976): Elmore Smith sale con dos equipos el mismo día y drop_contradicted_by_bbref lo deja en el
+    que da BBRef al acabar la temporada. Con lo sabido ese día sus jugadores sumarían 137, no 114: los anotados no se
+    completan, para que no dependan de partidos posteriores (revisión de Codex de la PR #8)."""
+    cle = q(gold, "SELECT fg, ft, filled_from_players FROM fact_team_game WHERE game_id = '0027600038' AND team_abbr = 'CLE'")
+    assert cle[0][:2] == (None, None) and not {"fg", "fg3", "ft"} & set(cle[0][2])
 
 
 def test_team_total_is_the_players_sum_where_it_is_filled(gold):

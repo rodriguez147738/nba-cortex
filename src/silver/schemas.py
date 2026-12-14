@@ -108,8 +108,11 @@ TEAM_GAMES = DataFrameSchema(
         # 48 minutos + 5 por prórroga
         "game_minutes": Column(float, [Check.in_range(48, 80), Check(lambda s: ((s - 48) % 5).eq(0))], nullable=True),
         # columnas completadas con la suma de sus jugadores: solo las que se pueden rellenar (nunca las pérdidas)
-        "filled_from_players": Column(object, Check(lambda s: s.map(lambda v: set(v) <= set(FILL_FROM_PLAYERS_SINCE)),
-                                                    error="columna completada que no se puede rellenar")),
+        "filled_from_players": Column(object, [
+            Check(lambda s: s.map(lambda v: set(v) <= set(FILL_FROM_PLAYERS_SINCE)),
+                  error="columna completada que no se puede rellenar"),
+            Check(lambda s: s.map(lambda v: len(v) == len(set(v))), error="columna completada repetida"),
+        ]),
     },
     unique=["game_id", "franchise_id"],
     checks=[
@@ -117,6 +120,9 @@ TEAM_GAMES = DataFrameSchema(
         Check(lambda d: all(d.loc[[c in v for v in d["filled_from_players"]], c].notna().all()
                             for c in FILL_FROM_PLAYERS_SINCE),
               error="columna marcada como completada pero nula"),
+        Check(lambda d: all(d.loc[[c in v for v in d["filled_from_players"]], "season"].ge(since).all()
+                            for c, since in FILL_FROM_PLAYERS_SINCE.items()),
+              error="columna completada antes de su primera temporada (FILL_FROM_PLAYERS_SINCE)"),
         Check(lambda d: d.groupby("game_id")["game_minutes"].nunique().le(1).all(),
               error="los dos equipos de un partido con duración distinta"),
         BOX_CONSISTENT,
