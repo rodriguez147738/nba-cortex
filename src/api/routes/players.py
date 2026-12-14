@@ -30,6 +30,14 @@ def search_key(expr: str) -> str:
 
 NORMALIZED_NAME = search_key("player_name")
 
+# Draft: el oficial de la NBA (dim_player) si dice en qué ronda lo eligieron; si no (Gold guarda -1, 0 o -22 para los
+# no drafteados, y la NBA no tiene a algunos que sí lo fueron, como Kenny Higgs en 1978), la elección de BBRef con la
+# que llegó a la liga: la última hasta su primera temporada (a Sabonis lo eligieron en 1985 y 1986). Si no, null.
+BBREF_PICK = """
+    SELECT d.season, d.round, d.overall_pick FROM fact_draft_pick d JOIN dim_player p USING (player_id)
+    WHERE d.player_id = ?
+    ORDER BY d.season <= p.from_season DESC, d.season DESC, d.overall_pick NULLS LAST LIMIT 1"""
+
 
 @router.get("/players", response_model=Page[PlayerSearchItem])
 def search_players(q: Annotated[str, Query(min_length=2, max_length=60, description="Parte del nombre (lillard)")],
@@ -37,7 +45,7 @@ def search_players(q: Annotated[str, Query(min_length=2, max_length=60, descript
     """Búsqueda por nombre sin distinguir mayúsculas, acentos, apóstrofos ni puntos (`oneal`, `jr smith`, `pleiss`).
     Primero el nombre exacto y luego los más recientes."""
     key = scalar(db, f"SELECT {search_key('?')}", [q])
-    if len(key.replace(" ", "")) < 2:
+    if sum(c.isalnum() for c in key) < 2:
         raise invalid("q", "La búsqueda necesita al menos 2 letras o números", q)
     literal = key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     where = f"{NORMALIZED_NAME} LIKE ? ESCAPE '\\'"
@@ -54,13 +62,17 @@ def search_players(q: Annotated[str, Query(min_length=2, max_length=60, descript
 def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
     """Ficha, temporadas (regular y playoffs; de un traspasado, la fila TOT y luego sus equipos en el orden en que
     jugó con ellos) y premios."""
-    bio = one(db, """
-        SELECT player_id, player_name, nba_person_id, position, height_in, weight_lb,
-               CAST(birth_date AS DATE) AS birth_date, country, colleges, from_season, to_season, hall_of_fame,
-               CASE WHEN draft_year > 0 THEN draft_year END AS draft_year,
-               CASE WHEN draft_round > 0 THEN draft_round END AS draft_round,
-               CASE WHEN draft_number > 0 THEN draft_number END AS draft_number
-        FROM dim_player WHERE player_id = ?""", [player_id], not_found=f"No existe el jugador {player_id}")
+    bio = one(db, f"""
+        WITH bbref_pick AS ({BBREF_PICK})
+        SELECT p.player_id, p.player_name, p.nba_person_id, p.position, p.height_in, p.weight_lb,
+               CAST(p.birth_date AS DATE) AS birth_date, p.country, p.colleges, p.from_season, p.to_season,
+               p.hall_of_fame,
+               CASE WHEN p.draft_round > 0 AND p.draft_year > 0 THEN p.draft_year ELSE b.season END AS draft_year,
+               CASE WHEN p.draft_round > 0 AND p.draft_year > 0 THEN p.draft_round ELSE b.round END AS draft_round,
+               CASE WHEN p.draft_round > 0 AND p.draft_year > 0 THEN (CASE WHEN p.draft_number > 0 THEN p.draft_number END)
+                    ELSE b.overall_pick END AS draft_number
+        FROM dim_player p LEFT JOIN bbref_pick b ON TRUE
+        WHERE p.player_id = ?""", [player_id, player_id], not_found=f"No existe el jugador {player_id}")
     per_game = ", ".join(f"CASE WHEN g > 0 THEN {c} / g END AS {c}_per_g" for c in PER_GAME)
     # stint: 0 la fila TOT y 1, 2… sus equipos en el orden de BBRef; es único por temporada y tipo
     seasons = rows(db, f"""

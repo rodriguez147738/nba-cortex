@@ -67,6 +67,6 @@ def game_detail(game_id: Annotated[str, Path(pattern=r"^\d{10}$", description="I
         SELECT a.player_id, a.nba_person_id, a.player_name, a.team_abbr, a.franchise_id, a.status, a.category, a.reason
         FROM fact_player_game_absence a JOIN fact_game g USING (game_id)
         WHERE a.game_id = ?
-        ORDER BY a.franchise_id = g.home_franchise_id, a.player_name""", [game_id])
+        ORDER BY a.franchise_id = g.home_franchise_id, a.player_name, a.nba_person_id""", [game_id])
     return {**game_summary(game), "attendance": game["attendance"], "teams": teams, "players": players,
             "absences": absences}

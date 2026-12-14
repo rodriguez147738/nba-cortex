@@ -825,6 +825,25 @@ def test_traded_player_keeps_bbref_team_order():
         ["TOT", 0, True, 3], ["BRK", 1, False, 1], ["GSW", 2, False, 1], ["DET", 3, False, 1]]
 
 
+def test_in_file_order_keeps_csv_rows_in_order(tmp_path):
+    """La conexión de Bronze desactiva preserve_insertion_order: un CSV leído por bloques en paralelo sale desordenado
+    (así se invertían equipos de un traspasado, revisión T-13). in_file_order lo lee en orden y restaura el ajuste."""
+    import csv
+
+    from src.common import bronze
+
+    path = tmp_path / "orden.csv"
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["seq", "season", "team"])
+        writer.writerows([i, 1950 + i % 70, ["TOT", "AAA", "BBB"][i % 3]] for i in range(300_000))
+    con = bronze.connect()
+    sql = f"SELECT * FROM read_csv({sql_path(path)}, header=true, buffer_size=65536) WHERE season > 0"
+    for _ in range(3):
+        assert bronze.in_file_order(con, sql)["seq"].tolist() == list(range(300_000))
+    assert con.execute("SELECT current_setting('preserve_insertion_order')").fetchone()[0] is False
+
+
 def test_player_seasons_schema_checks_team_order():
     import pandera
 

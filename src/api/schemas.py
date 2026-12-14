@@ -132,7 +132,7 @@ class PlayerSeason(BaseModel):
     team_abbr: str  # "TOT" en la fila de temporada completa de un traspasado
     is_season_total: bool  # también true en un jugador de un solo equipo: para no enlazar "TOT", usar n_teams > 1
     n_teams: int | None
-    stint: int  # orden del equipo en la temporada según BBRef: 0 en la fila "TOT", 1, 2… sus equipos
+    stint: int  # orden de las filas de BBRef, cronológico: 0 en la fila "TOT", 1, 2… sus equipos (una fila por equipo)
     age: int | None
     pos: str | None
     g: int | None
@@ -188,7 +188,7 @@ class PlayerDetail(BaseModel):
     from_season: int | None
     to_season: int | None
     hall_of_fame: bool | None
-    # null si no fue drafteado o no consta (Gold guarda -1 para los no drafteados)
+    # oficial de la NBA; si no lo tiene, la elección de BBRef con la que llegó a la liga; null si no fue drafteado
     draft_year: int | None
     draft_round: int | None
     draft_number: int | None

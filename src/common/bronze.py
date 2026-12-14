@@ -5,6 +5,7 @@ Nunca se usa ignore_errors=true: una fila que no se puede leer debe romper el pi
 from __future__ import annotations
 
 import duckdb
+import pandas as pd
 
 from src.common import paths
 
@@ -67,3 +68,18 @@ def connect() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     con.execute("SET preserve_insertion_order = false")
     return con
+
+
+def in_file_order(con: duckdb.DuckDBPyConnection, sql: str) -> pd.DataFrame:
+    """Ejecuta `sql` (lectura y filtro de un fichero, sin ORDER BY) devolviendo las filas en el orden del fichero.
+
+    `connect()` desactiva `preserve_insertion_order` por rendimiento y, así, DuckDB lee un CSV grande por bloques en
+    paralelo y puede desordenarlo. Hace falta cuando el orden de las filas es un dato: el de los equipos de un
+    traspasado en Basketball-Reference (`stint`). Restaura la configuración anterior al terminar.
+    """
+    previous = con.execute("SELECT current_setting('preserve_insertion_order')").fetchone()[0]
+    con.execute("SET preserve_insertion_order = true")
+    try:
+        return con.execute(sql).df()
+    finally:
+        con.execute(f"SET preserve_insertion_order = {'true' if previous else 'false'}")

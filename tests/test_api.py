@@ -55,6 +55,8 @@ SCHEMA = {
                        "award_share DOUBLE, winner BOOLEAN",
     "fact_all_league": "season BIGINT, selection_type VARCHAR, player_id VARCHAR, player_name VARCHAR, team_number BIGINT",
     "fact_all_star": "season BIGINT, player_id VARCHAR, player_name VARCHAR",
+    "fact_draft_pick": "season BIGINT, round BIGINT, overall_pick BIGINT, team_abbr VARCHAR, player_id VARCHAR, "
+                       "player_name VARCHAR, college VARCHAR",
 }
 GSW, CLE, LAL, SAC = 1610612744, 1610612739, 1610612747, 1610612758
 G7 = "0041500407"
@@ -83,7 +85,8 @@ DATA = {
     ],
     "dim_player": [
         {"player_id": "curryst01", "player_name": "Stephen Curry", "nba_person_id": 201939, "from_season": 2010,
-         "to_season": 2027, "birth_date": dt.datetime(1988, 3, 14)},
+         "to_season": 2027, "birth_date": dt.datetime(1988, 3, 14), "draft_year": 2009, "draft_round": 1,
+         "draft_number": 7},
         {"player_id": "doncilu01", "player_name": "Luka Dončić", "nba_person_id": 1629029, "from_season": 2019,
          "to_season": 2027},
         {"player_id": "duranke01", "player_name": "Kevin Durant", "nba_person_id": 201142, "from_season": 2008,
@@ -97,6 +100,16 @@ DATA = {
         {"player_id": "onealsh01", "player_name": "Shaquille O'Neal", "from_season": 1993, "to_season": 2011},
         {"player_id": "smithjr01", "player_name": "J.R. Smith", "from_season": 2005, "to_season": 2020,
          "draft_year": -1, "draft_round": -1, "draft_number": -1},
+        # centinelas mixtos de la NBA (no drafteados) y elecciones que solo tiene BBRef
+        {"player_id": "mccontj01", "player_name": "T.J. McConnell", "from_season": 2016, "to_season": 2027,
+         "draft_year": 2015, "draft_round": 0, "draft_number": -1},
+        {"player_id": "norveza01", "player_name": "Zach Norvell", "from_season": 2020, "to_season": 2020,
+         "draft_year": 2019, "draft_round": -22, "draft_number": -22},
+        {"player_id": "higgske01", "player_name": "Kenny Higgs", "from_season": 1979, "to_season": 1983,
+         "draft_year": -1, "draft_round": -1, "draft_number": -1},
+        {"player_id": "sabonar01", "player_name": "Arvydas Sabonis", "from_season": 1996, "to_season": 2003},
+        {"player_id": "oldpick01", "player_name": "Old Pick", "from_season": 1950, "to_season": 1952,
+         "draft_year": 1949, "draft_round": 1, "draft_number": -1},
     ],
     "dim_team_season": [
         {"season": 2016, "team_abbr": "GSW", "team_name": "Golden State Warriors", "franchise_id": GSW,
@@ -162,6 +175,13 @@ DATA = {
                          "first_place_votes": 131, "winner": True}],
     "fact_all_league": [{"season": 2016, "selection_type": "All-NBA", "player_id": "curryst01", "team_number": 1}],
     "fact_all_star": [{"season": 2016, "player_id": "curryst01"}],
+    "fact_draft_pick": [
+        {"season": 1978, "round": 3, "overall_pick": 57, "team_abbr": "DEN", "player_id": "higgske01"},
+        {"season": 1985, "round": 4, "overall_pick": 77, "team_abbr": "ATL", "player_id": "sabonar01"},
+        {"season": 1986, "round": 1, "overall_pick": 24, "team_abbr": "POR", "player_id": "sabonar01"},
+        # distinta de la de la NBA a propósito: manda la oficial
+        {"season": 2009, "round": 1, "overall_pick": 99, "team_abbr": "GSW", "player_id": "curryst01"},
+    ],
 }
 
 
@@ -299,11 +319,11 @@ def test_player_search_ignores_accents_and_case_and_escapes_wildcards(client):
     assert get(client, "/players?q=dončić")["total"] == 1
     assert get(client, "/players?q=a_b")["total"] == 0      # "_" no es comodín: no encuentra "Axb Smith"
     assert get(client, "/players?q=xb sm")["total"] == 1
-    assert get(client, "/players", q="%%")["total"] == 0     # "%" tampoco
-    assert get(client, "/players", q="a\\")["total"] == 0    # ni la barra de escape
+    assert get(client, "/players", q="a%b")["total"] == 0    # "%" tampoco
+    assert get(client, "/players", q="ax\\")["total"] == 0   # ni la barra de escape
     assert get(client, "/players", q="  Kevin Durant  ")["items"][0]["player_id"] == "duranke01"
     get(client, "/players?q=a", 422)
-    for blank in ("   ", "  a ", "'."):                       # al menos 2 letras o números
+    for blank in ("   ", "  a ", "'.", "!!", "%%", "__", "a%"):  # al menos 2 letras o números
         assert "al menos 2" in errors(client, "/players", q=blank)[0]["msg"]
 
 
@@ -332,12 +352,19 @@ def test_player_detail_with_traded_seasons_and_awards(client):
     get(client, "/players/DROP TABLE", 422)
 
 
-def test_undrafted_player_has_null_draft(client):
-    """Gold guarda -1 para los no drafteados: la API lo devuelve nulo, nunca como un número de elección."""
-    jr = get(client, "/players/smithjr01")
-    assert (jr["draft_year"], jr["draft_round"], jr["draft_number"]) == (None, None, None)
-    tibor = get(client, "/players/pleisti01")
-    assert (tibor["draft_year"], tibor["draft_round"], tibor["draft_number"]) == (2010, 2, 31)
+@pytest.mark.parametrize(("player_id", "draft"), [
+    ("pleisti01", (2010, 2, 31)),     # oficial de la NBA
+    ("curryst01", (2009, 1, 7)),      # la NBA manda aunque BBRef diga otra cosa
+    ("smithjr01", (None, None, None)),  # -1: no drafteado
+    ("mccontj01", (None, None, None)),  # 2015, 0, -1: no drafteado, aunque tenga año
+    ("norveza01", (None, None, None)),  # 2019, -22, -22
+    ("higgske01", (1978, 3, 57)),     # -1 en la NBA, elegido según BBRef
+    ("sabonar01", (1986, 1, 24)),     # elegido dos veces: la última antes de llegar a la liga
+    ("oldpick01", (1949, 1, None)),   # ronda conocida, número no
+])
+def test_draft_never_returns_sentinels(client, player_id, draft):
+    body = get(client, f"/players/{player_id}")
+    assert (body["draft_year"], body["draft_round"], body["draft_number"]) == draft
 
 
 def test_team_season_record_roster_and_series(client):

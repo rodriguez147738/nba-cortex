@@ -72,7 +72,8 @@ def finalize(df: pd.DataFrame, season_type: str) -> pd.DataFrame:
 
 
 def build_regular(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    tot = con.execute(f"SELECT * FROM {bronze.sumitro('Player Totals')} WHERE lg IN ('NBA','BAA')").df()
+    # en el orden del fichero: de él sale `stint` (orden de los equipos de un traspasado)
+    tot = bronze.in_file_order(con, f"SELECT * FROM {bronze.sumitro('Player Totals')} WHERE lg IN ('NBA','BAA')")
     adv = con.execute(f"SELECT * FROM {bronze.sumitro('Advanced')} WHERE lg IN ('NBA','BAA')").df()
     p100 = con.execute(f"SELECT * FROM {bronze.sumitro('Per 100 Poss')} WHERE lg IN ('NBA','BAA')").df()
     info = con.execute(f"SELECT season, lg, player_id, team, experience FROM {bronze.sumitro('Player Season Info')} WHERE lg IN ('NBA','BAA')").df()
@@ -92,8 +93,10 @@ def mark_season_totals(df: pd.DataFrame) -> pd.DataFrame:
     """Fila total y orden de los equipos de cada jugador y temporada (`df` en el orden de filas de BBRef).
 
     Sumitro usa 'TOT' (antiguo) o '2TM'/'3TM'... (nuevo) para la fila total de un traspasado. Después vienen sus
-    equipos en el orden en que jugó con ellos (Scolari 1951: WSC y luego SYR): `stint` guarda ese orden (1, 2…) y vale
-    0 en la fila total. Es la única fuente del orden que cubre 1947-1960, donde faltan box scores de jugador.
+    equipos, una fila por equipo, en orden cronológico (Scolari 1951: WSC y luego SYR): `stint` guarda ese orden de
+    filas (1, 2…) y vale 0 en la fila total. Si volvió a un equipo, BBRef junta sus etapas en una sola fila (Pepe
+    Sánchez 2001 jugó en PHI, ATL y otra vez PHI; BBRef: ATL, PHI). Es la única fuente del orden que cubre 1947-1960,
+    donde faltan box scores de jugador.
     """
     df = df.copy()
     multi = df["team"].eq("TOT") | df["team"].str.fullmatch(r"\dTM")

@@ -37,6 +37,24 @@ def test_keys_are_unique(gold, table, key):
     assert dup == 0, f"{table}: {dup} claves duplicadas ({key})"
 
 
+def test_stint_is_the_row_order_of_bbref(gold):
+    """`stint` reproduce exactamente el orden de las filas de equipo de cada traspasado en el CSV de Sumitro (leído
+    aquí con el módulo csv, que no reordena), en todas las temporadas."""
+    import csv
+    from collections import defaultdict
+
+    expected = defaultdict(list)
+    with (paths.SUMITRO / "Player Totals.csv").open(encoding="utf-8", errors="replace", newline="") as f:
+        for row in csv.DictReader(f):
+            if row["lg"] in ("NBA", "BAA") and row["team"] != "TOT" and row["team"][1:] != "TM":
+                expected[(int(row["season"]), row["player_id"])].append(row["team"])
+    expected = {k: v for k, v in expected.items() if len(v) > 1}
+    got = {(s, p): teams for s, p, teams in q(gold, """
+        SELECT season, player_id, list(team_abbr ORDER BY stint) FROM fact_player_season
+        WHERE season_type = 'regular' AND stint > 0 GROUP BY ALL HAVING COUNT(*) > 1""")}
+    assert len(expected) > 2800 and got == expected
+
+
 def test_traded_players_keep_bbref_team_order(gold):
     """`stint` = orden de BBRef. Casos conocidos (también sin box score de jugador: Scolari 1951) y, donde hay
     fechas, el mismo orden que el primer partido con cada equipo salvo los que volvieron a un equipo o tienen un

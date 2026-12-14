@@ -79,11 +79,16 @@ def test_traded_players_before_box_scores_keep_bbref_order(client):
         assert next(i for i in total if i["player_id"] == player_id)["teams"] == teams
 
 
-def test_undrafted_players_have_null_draft(client):
-    for player_id in ("vildolu01", "scolafr01"):  # -1 en Gold
-        body = get(client, f"/players/{player_id}")
-        assert (body["draft_year"], body["draft_round"], body["draft_number"]) == (None, None, None)
-    assert get(client, "/players/holidaa01")["draft_year"] == 2018
+@pytest.mark.parametrize(("player_id", "draft"), [
+    ("vildolu01", (None, None, None)), ("scolafr01", (None, None, None)),  # -1 en Gold
+    ("mccontj01", (None, None, None)),  # 2015, 0, -1: no drafteado
+    ("norveza01", (None, None, None)),  # 2019, -22, -22
+    ("higgske01", (1978, 3, 57)),       # -1 en la NBA; elegido según BBRef
+    ("sabonar01", (1986, 1, 24)), ("curryst01", (2009, 1, 7)),
+])
+def test_draft_never_returns_sentinels(client, player_id, draft):
+    body = get(client, f"/players/{player_id}")
+    assert (body["draft_year"], body["draft_round"], body["draft_number"]) == draft
     curry = get(client, "/players/curryst01")
     assert {(a["season"], a["award"]) for a in curry["awards"] if a["winner"]} >= {(2015, "mvp"), (2016, "mvp")}
 
