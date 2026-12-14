@@ -52,9 +52,26 @@ cada equipo ponderada por partidos jugados con él (Durant 2023: BRK y PHO).
 `game_id, season, season_type, home_franchise_id, away_franchise_id, p_home_win, model_version`
 — una fila por partido; validación temporal (cada temporada se predice con un modelo entrenado en las anteriores) y
 variables solo anteriores al partido (ver «Sin información del futuro»).
-La versión `game-logit-v2` separa la ventaja local de la fuerza relativa. En la primera temporada (1947)
+La versión `game-logit-v3` mantiene la ventaja local separada de la fuerza relativa. En la primera temporada (1947)
 se guarda `neutral-sin-historia` con 0,5 como valor de relleno. Se excluye de las métricas y no se debe
 mostrar como pronóstico. Los partidos de la burbuja de 2020 sí tienen pronóstico, sin ventaja local.
+
+Las variables añadidas en v3 se calculan antes de la fecha del partido y se expresan como diferencias entre local y visitante.
+
+- **Jugadores (E3)**. La lista del encuentro anterior reúne a quienes jugaron y a los ausentes registrados.
+  La producción de cada jugador sigue su `nba_person_id` aunque cambie de equipo. Se suma en la regular
+  de esa temporada `PTS + TRB + AST + STL + BLK − (FGA − FG) − (FTA − FT) − TOV` y se divide entre
+  partidos jugados más cinco para moderar muestras pequeñas. El mínimo es cero. El impacto de las bajas
+  suma la producción de las cuatro categorías conocidas y la rotación suma las ocho mayores aportaciones
+  restantes. El modelo aprende los dos pesos conjuntamente. Esta lista es una estimación, sujeta a la
+  cobertura de ausencias, traspasos y regresos aún desconocidos. No se usan índices individuales de cierre.
+- **SRS regularizado**. Ajusta el margen de la regular por los rivales y añade diez partidos de margen
+  cero ante un rival medio para estabilizar el comienzo. El SRS de `team_strength` conserva su definición original.
+- **Ataque y defensa**. Puntos anotados y recibidos por 100 posesiones de regular. Las posesiones por partido
+  se estiman con la media de `FGA + 0,44 × FTA − ORB + TOV` de ambos equipos. Solo cuentan partidos con
+  los dos registros completos. Si falta un rating en el cruce, su diferencia aporta cero.
+- **Forma reciente**. Margen medio en los últimos diez partidos de regular o en los disponibles si hay menos.
+  En playoffs se mantiene esta referencia y se conserva por separado el margen previo de playoffs.
 
 ### `data/ml/playoff_sim/odds.parquet` (F1, F6)
 `season, scenario_id, mode, from_game_id, team_abbr, p_round1, p_round2, p_conf_finals, p_finals, p_champion, n_sims, model_version`

@@ -18,6 +18,7 @@ from threadpoolctl import threadpool_limits
 from xgboost import XGBClassifier
 
 from src.common import paths
+from src.ml.game_context import ABSENCES, rotation_snapshots, schedule_strength
 from src.ml.schemas import GAME_PREDICTIONS, MODEL_VERSION, NO_HISTORY
 
 OUTPUT = paths.DATA_DIR / "ml" / "game_model" / "predictions.parquet"
@@ -26,12 +27,11 @@ BUBBLE_START = pd.Timestamp("2020-07-30")
 PREVIOUS_SEASON_WEIGHT = 0.25
 SEED = 42
 KEYS = ["game_id", "season", "season_type", "home_franchise_id", "away_franchise_id"]
-ABSENCES = ["injury_illness", "suspension", "personal", "not_with_team"]
 MODELS = ["Logística", "XGBoost"]
 BASELINE = "Tasa histórica"
 
 # Solo diferencias local - visitante. Intercambiar los equipos equivale a negar el vector.
-FEATURES = {
+V2_FEATURES = {
     "margin": "Margen en liga regular",
     "balance": "Balance de victorias",
     "prior": "Margen de la campaña anterior",
@@ -46,6 +46,14 @@ FEATURES = {
     "turnovers": "Pérdidas",
     "threes": "Triples anotados",
 }
+BLOCKS = {
+    "Bajas ponderadas": {"missing_impact": "Impacto de las bajas"},
+    "Rotación disponible": {"rotation": "Rotación disponible"},
+    "SRS": {"srs": "SRS regularizado"},
+    "Ratings": {"off_rtg": "Ataque por 100 posesiones", "def_rtg": "Defensa por 100 posesiones"},
+    "Forma reciente": {"recent_margin": "Margen últimos 10 de liga"},
+}
+FEATURES = {**V2_FEATURES, **{key: label for block in BLOCKS.values() for key, label in block.items()}}
 
 # RANGE excluye el día entero, incluso si hay dos partidos en la misma
 # fecha. Las bajas y el descanso siguen el calendario entre fases. Las
@@ -61,9 +69,13 @@ WITH absent AS (
     FROM fact_team_game JOIN dim_season USING (season)
     WHERE season_complete AND season_type = 'regular'
     GROUP BY season, franchise_id
+), possessions AS (
+    SELECT game_id, avg(fga + 0.44 * fta - orb + tov) AS poss
+    FROM fact_team_game WHERE season_type = 'regular'
+    GROUP BY game_id HAVING count(fga + 0.44 * fta - orb + tov) = 2 AND poss > 0
 ), box AS (
     SELECT t.game_id, t.season, t.season_type, t.game_date, t.franchise_id,
-           t.is_home, d.era, d.season_complete, p.last_margin,
+           t.is_home, d.era, d.season_complete, p.last_margin, poss, pts, opp_pts,
            CASE WHEN d.era >= 3 THEN coalesce(a.missing, 0) ELSE 0 END AS missing,
            CASE WHEN t.season_type = 'playoffs' THEN pts - opp_pts END AS po_diff,
            CASE WHEN t.season_type = 'regular' THEN pts - opp_pts END AS diff,
@@ -75,8 +87,12 @@ WITH absent AS (
     FROM fact_team_game t JOIN dim_season d USING (season)
     LEFT JOIN absent a USING (game_id, franchise_id)
     LEFT JOIN previous p USING (season, franchise_id)
+    LEFT JOIN possessions USING (game_id)
 )
-SELECT game_id, is_home, era, season_complete,
+SELECT game_id, franchise_id, is_home, era, season_complete,
+       last_value(game_id) OVER w AS previous_game_id,
+       100 * sum(pts) FILTER (WHERE poss IS NOT NULL) OVER w / sum(poss) OVER w AS off_rtg,
+       100 * sum(opp_pts) FILTER (WHERE poss IS NOT NULL) OVER w / sum(poss) OVER w AS def_rtg,
        sum(diff) OVER w / (count(diff) OVER w + 10) AS margin,
        sum(won) OVER w / (count(won) OVER w + 10) AS balance,
        last_margin * 10 / (count(diff) OVER w + 10) AS prior,
@@ -127,14 +143,20 @@ def game_features(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
                home_team_abbr, away_team_abbr, home_pts, away_pts, home_win
         FROM fact_game ORDER BY season, game_date, game_id
     """).df().set_index("game_id")
-    history = con.execute(_HISTORY, [ABSENCES]).df().set_index("game_id")
+    history = con.execute(_HISTORY, [ABSENCES]).df()
+    snapshots = rotation_snapshots(con).rename(columns={"game_id": "previous_game_id"})
+    history = history.merge(
+        snapshots, on=["previous_game_id", "franchise_id"], how="left", validate="many_to_one"
+    ).set_index("game_id")
     history["rest"] = history.days.fillna(4).clip(1, 4) - 1
     history["back_to_back"] = history.rest.eq(0).astype(int)
-    neutral = ["margin", "balance", "prior", "po_margin", "absences"]
+    neutral = ["margin", "balance", "prior", "po_margin", "absences", "missing_impact"]
     history[neutral] = history[neutral].fillna(0)
     home = history.loc[history.is_home].loc[games.index]
     away = history.loc[~history.is_home].loc[games.index]
-    delta = (home[list(FEATURES)] - away[list(FEATURES)]).fillna(0)
+    schedule = schedule_strength(games)
+    columns = [key for key in FEATURES if key not in schedule]
+    delta = (home[columns] - away[columns]).fillna(0).join(schedule)
     games = pd.concat([games, home[["era", "season_complete"]], delta], axis=1).reset_index()
     games["neutral"] = games.season.eq(2020) & games.game_date.ge(BUBBLE_START)
     games["home_rate"] = _home_rate(games)
@@ -186,6 +208,34 @@ class Evaluation:
         return pd.DataFrame(rows).set_index(["Época", "Modelo"])
 
 
+def _folds(games: pd.DataFrame):
+    for season in sorted(games.season.unique()):
+        train = games.season.lt(season) & games.season_complete
+        if train.any():
+            yield season, train, games.season.eq(season)
+
+
+def _logistic():
+    return make_pipeline(StandardScaler(), LogisticRegression(random_state=SEED, max_iter=500))
+
+
+def block_predictions(result: Evaluation) -> pd.DataFrame:
+    """Reentrena v2 y cada ampliación por separado para comparar la logística en las mismas fechas."""
+    games = result.games
+    variants = {"v2": {}, **BLOCKS}
+    predictions = pd.DataFrame(index=games.index, columns=list(variants), dtype=float)
+    with threadpool_limits(limits=1, user_api="blas"):
+        for name, block in variants.items():
+            x = games[[*V2_FEATURES, *block]].to_numpy(dtype=float)
+            for _, train, test in _folds(games):
+                if not games.loc[test, "season_complete"].all():
+                    continue
+                model = _logistic().fit(x[train], games.loc[train, "home_win"].astype(int))
+                predictions.loc[test, name] = _predict(model, x[test], games.loc[test, "home_rate"].to_numpy())
+    predictions["v3 completa"] = games[MODELS[0]]
+    return predictions.loc[result.scored.index]
+
+
 def evaluate(games: pd.DataFrame) -> Evaluation:
     """Reajusta ambos modelos y el escalador antes de cada temporada."""
     results = games.copy()
@@ -194,15 +244,11 @@ def evaluate(games: pd.DataFrame) -> Evaluation:
     importance = pd.DataFrame()
     importance_season = None
     with threadpool_limits(limits=1, user_api="blas"):
-        for season in sorted(games.season.unique()):
-            train = games.season.lt(season) & games.season_complete
-            test = games.season.eq(season)
-            if not train.any():
-                continue
+        for season, train, test in _folds(games):
             y = games.loc[train, "home_win"].astype(int)
             results.loc[test, BASELINE] = y.mean()
             home_rate = games.loc[test, "home_rate"].to_numpy(dtype=float)
-            logistic = make_pipeline(StandardScaler(), LogisticRegression(random_state=SEED, max_iter=500))
+            logistic = _logistic()
             boosted = XGBClassifier(
                 random_state=SEED, n_jobs=2, tree_method="hist", n_estimators=80,
                 learning_rate=0.07, max_depth=3, min_child_weight=20,

@@ -2,7 +2,7 @@
 
 import pandera.pandas as pa
 
-MODEL_VERSION = "game-logit-v2"
+MODEL_VERSION = "game-logit-v3"
 NO_HISTORY = "neutral-sin-historia"
 
 GAME_PREDICTIONS = pa.DataFrameSchema(

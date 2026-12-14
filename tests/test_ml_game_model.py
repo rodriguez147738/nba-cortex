@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from pandera.errors import SchemaError
 
-from src.ml.game_model import BASELINE, FEATURES, KEYS, MODELS, evaluate, game_features
+from src.ml.game_model import BASELINE, FEATURES, KEYS, MODELS, block_predictions, evaluate, game_features
 from src.ml.schemas import GAME_PREDICTIONS, MODEL_VERSION, NO_HISTORY
 
 
@@ -30,10 +30,18 @@ def schedule():
                    IF(is_home, home_franchise_id, away_franchise_id) AS franchise_id,
                    is_home = home_win AS win, IF(is_home, home_pts, away_pts) AS pts,
                    IF(is_home, away_pts, home_pts) AS opp_pts,
-                   40 AS fg, 85 AS fga, 44 AS trb, 20 AS ast, 8 AS stl, 3 AS blk, 12 AS tov, 10 AS fg3
+                   40 AS fg, 85 AS fga, 20 AS fta, 10 AS orb, 44 AS trb, 20 AS ast,
+                   8 AS stl, 3 AS blk, 12 AS tov, 10 AS fg3
             FROM fact_game CROSS JOIN (VALUES (true), (false)) AS sides(is_home);
+            CREATE TABLE fact_player_game AS
+            SELECT season, season_type, game_id, franchise_id, franchise_id * 100 + player AS nba_person_id,
+                   IF(player = 1, 30, 8) AS pts, 4 AS trb, 3 AS ast, 1 AS stl, 0 AS blk,
+                   10 AS fga, 5 AS fg, 2 AS fta, 2 AS ft, 1 AS tov
+            FROM fact_team_game CROSS JOIN range(1, 4) AS players(player)
+            WHERE NOT (game_id = '2000-3' AND franchise_id = 1 AND player = 1);
             CREATE TABLE fact_player_game_absence AS
-            SELECT '2000-3' AS game_id, 1 AS franchise_id, category, 'inactive' AS status
+            SELECT '2000-3' AS game_id, 1 AS franchise_id, category, 'inactive' AS status,
+                   IF(category = 'injury_illness', 101, 2000 + row_number() OVER ()) AS nba_person_id
             FROM (VALUES ('injury_illness'), ('personal'), ('suspension'), ('not_with_team'),
                          ('coach_decision'), ('unknown'), ('rest')) AS categories(category)
         """)
@@ -57,7 +65,8 @@ def test_strictly_previous_games_and_absences(schedule):
         WHERE game_date >= DATE '2000-01-04';
         UPDATE fact_team_game SET win = NOT win, pts = opp_pts, opp_pts = pts, fg = 20
         WHERE game_date >= DATE '2000-01-04';
-        INSERT INTO fact_player_game_absence VALUES ('2000-4', 2, 'injury_illness', 'inactive')
+        UPDATE fact_player_game SET pts = pts + 50 WHERE game_id >= '2000-4' AND franchise_id = 1;
+        INSERT INTO fact_player_game_absence VALUES ('2000-4', 2, 'injury_illness', 'inactive', 999)
     """)
     after = game_features(schedule)
     cutoff = before.game_date <= pd.Timestamp("2000-01-04")
@@ -67,6 +76,52 @@ def test_strictly_previous_games_and_absences(schedule):
         evaluate(before).games.loc[cutoff, [BASELINE, *MODELS]], evaluate(after).games.loc[cutoff, [BASELINE, *MODELS]]
     )
     assert after.set_index("game_id").at["2000-5", "absences"] == -1
+
+
+def test_absent_star_weighs_more_than_reserve_and_returns_to_rotation(schedule):
+    star = game_features(schedule).set_index("game_id")
+    assert star.at["2000-3", "missing_impact"] == 0
+    assert star.at["2000-4", "missing_impact"] > 0
+    assert star.at["2000-4", "rotation"] < 0
+    assert star.at["2000-5", "missing_impact"] == 0
+    schedule.execute("""
+        UPDATE fact_player_game_absence SET nba_person_id = 102 WHERE category = 'injury_illness';
+        UPDATE fact_player_game SET nba_person_id = 101, pts = 30
+        WHERE game_id = '2000-3' AND nba_person_id = 102
+    """)
+    bench = game_features(schedule).set_index("game_id")
+    assert bench.at["2000-4", "absences"] == star.at["2000-4", "absences"]
+    assert 0 < bench.at["2000-4", "missing_impact"] < star.at["2000-4", "missing_impact"]
+    assert bench.at["2000-4", "rotation"] > star.at["2000-4", "rotation"]
+    schedule.execute("UPDATE fact_player_game_absence SET category = 'coach_decision'")
+    technical = game_features(schedule).set_index("game_id")
+    assert technical.at["2000-4", "missing_impact"] == 0
+    assert technical.at["2000-4", "rotation"] > bench.at["2000-4", "rotation"]
+
+
+def test_prior_ratings_use_paired_possessions_and_freeze_at_playoffs(schedule):
+    schedule.execute("UPDATE fact_team_game SET orb = NULL WHERE game_id = '2000-2' AND is_home")
+    games = game_features(schedule).set_index("game_id")
+    possessions = 85 + 0.44 * 20 - 10 + 12
+    assert games.at["2000-1", "off_rtg"] == 0
+    assert games.at["2000-3", "off_rtg"] == pytest.approx(100 * 10 / possessions)
+    assert games.at["2000-3", "def_rtg"] == pytest.approx(-100 * 10 / possessions)
+    assert games.at["2000-2", "srs"] == pytest.approx(20 / 12)
+    for column in ["off_rtg", "def_rtg", "srs", "recent_margin"]:
+        assert games.at["2000-4", column] == games.at["2000-6", column]
+
+
+def test_recent_margin_excludes_games_outside_window_and_same_day():
+    from src.ml.game_context import schedule_strength
+
+    games = pd.DataFrame({
+        "season": 2016, "season_type": "regular", "game_date": [*range(12), 11],
+        "home_franchise_id": 1, "away_franchise_id": 2,
+        "home_pts": [150] + [105] * 10 + [120, 110], "away_pts": 100,
+    })
+    features = schedule_strength(games)
+    assert features.recent_margin.iloc[-2:].tolist() == [10, 10]
+    assert features.srs.iloc[-2] == features.srs.iloc[-1]
 
 
 def test_falling_home_rate_lowers_next_season_forecast(schedule):
@@ -92,7 +147,8 @@ def test_neutral_venue_with_equal_teams(schedule):
         UPDATE fact_game SET season = 2020, game_date = DATE '2020-07-28' + day(game_date)::INT
         WHERE season = 2001;
         UPDATE fact_team_game SET season = 2020, game_date = DATE '2020-07-28' + day(game_date)::INT
-        WHERE season = 2001
+        WHERE season = 2001;
+        UPDATE fact_player_game SET season = 2020 WHERE season = 2001
     """)
     games = game_features(schedule)
     bubble = games.season.eq(2020)
@@ -154,6 +210,18 @@ def test_prediction_contract(schedule):
         GAME_PREDICTIONS.validate(pd.concat([predictions, predictions]))
 
 
+def test_block_comparison_keeps_v2_independent_of_new_inputs(schedule):
+    games = game_features(schedule)
+    baseline = evaluate(games)
+    variants = block_predictions(baseline)
+    assert variants.index.equals(baseline.scored.index)
+    assert variants.notna().all().all()
+    games["rotation"] = 0.0
+    changed = block_predictions(evaluate(games))
+    pd.testing.assert_series_equal(variants["v2"], changed["v2"])
+    np.testing.assert_allclose(changed["Rotación disponible"], changed["v2"])
+
+
 @pytest.mark.data
 @pytest.mark.slow
 def test_gold_walk_forward_and_report(gold, tmp_path, monkeypatch):
@@ -177,6 +245,11 @@ def test_gold_walk_forward_and_report(gold, tmp_path, monkeypatch):
     assert np.isfinite(result.games[list(FEATURES)].to_numpy(dtype=float)).all()
     assert result.games.loc[result.games.era.lt(3), "absences"].eq(0).all()
     assert result.games.loc[result.games.era.eq(3), "absences"].ne(0).any()
+    assert result.games.loc[result.games.era.lt(3), ["rotation", "missing_impact"]].eq(0).all().all()
+    west = result.games.set_index("game_id")
+    # La baja de Chris Paul en el sexto encuentro se conoce en el séptimo.
+    assert west.at["0041700316", "missing_impact"] == 0
+    assert west.at["0041700317", "missing_impact"] > 0
     assert result.scored[MODELS].apply(lambda col: col.between(0, 1).all()).all()
     bubble = result.games.loc[result.games.neutral]
     assert bubble.season_type.value_counts().to_dict() == {"regular": 88, "play_in": 1, "playoffs": 83}

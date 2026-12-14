@@ -5,8 +5,9 @@ import numpy as np
 import pandas as pd
 from matplotlib.ticker import PercentFormatter
 from sklearn.calibration import calibration_curve
+from sklearn.metrics import brier_score_loss, log_loss
 
-from src.ml.game_model import MODELS, Evaluation
+from src.ml.game_model import MODELS, Evaluation, block_predictions
 
 COLORS = ["#075985", "#c2410c"]
 GAMES = {
@@ -19,6 +20,22 @@ GAMES = {
 
 def metrics_table(result: Evaluation) -> pd.DataFrame:
     return result.metrics().round(5)
+
+
+def block_comparison(result: Evaluation) -> pd.DataFrame:
+    """Cada bloque se añade a v2 de forma independiente, con los mismos cortes anuales."""
+    scored = result.scored
+    predictions = block_predictions(result)
+    rows = []
+    for label, sample in [("Todos", scored), ("Playoffs", scored.loc[scored.season_type.eq("playoffs")])]:
+        for name, prob in predictions.loc[sample.index].items():
+            rows.append({
+                "Muestra": label, "Logística": name, "Partidos": len(sample),
+                "Brier": brier_score_loss(sample.home_win, prob),
+                "Log-loss": log_loss(sample.home_win, prob, labels=[False, True]),
+                "Sesgo local": prob.mean() - sample.home_win.mean(),
+            })
+    return pd.DataFrame(rows).set_index(["Muestra", "Logística"]).round(6)
 
 
 def annual_calibration(result: Evaluation) -> pd.DataFrame:
@@ -71,7 +88,7 @@ def calibration(result: Evaluation) -> None:
 
 def importance(result: Evaluation) -> None:
     values = result.importance.sort_values("Logística")
-    fig, axes = plt.subplots(1, 2, sharey=True, figsize=(9, 5.2), layout="constrained")
+    fig, axes = plt.subplots(1, 2, sharey=True, figsize=(9, 6.5), layout="constrained")
     fig.suptitle(f"Importancia de las variables  /  Modelo para {result.importance_season}", weight="bold")
     labels = ["Logística · |coeficiente estandarizado|", "XGBoost · ganancia relativa"]
     for ax, model, color, label in zip(axes, MODELS, COLORS, labels, strict=True):
