@@ -7,7 +7,9 @@ mismo criterio para todas las épocas.
 - `division_rank` = orden de BBRef dentro de la división, que ya aplica los desempates.
 - `conference_rank` (1971+) = puesto por % de victorias en la temporada regular con los **desempates oficiales de la
   NBA** (reglas actuales, apartado L.2 de nba.com/standings, aplicadas a todas las temporadas; ver `break_tie`).
-  Solo queda un empate compartido (1, 2, 2, 4…) si ningún criterio lo deshace (la NBA lo sortearía).
+  Solo queda un empate compartido (1, 2, 2, 4…) si ningún criterio lo deshace (la NBA lo sortearía). Excepción: el
+  campeón de división es el real (`division_rank` 1 de BBRef), no el que saldría de desempatar la división con las
+  reglas actuales; solo cambia Oeste 2003 (SAS, campeón real, 1.º; DAL lo sería con las reglas actuales).
 - `league_rank` = puesto por % de victorias en la liga, con los empates compartidos: no hay un desempate oficial.
 - **No son la cabeza de serie**: la cabeza de serie dependió de los campeones de división (2005: SEA, 3.º cabeza de
   serie con peor balance que DAL) y, desde 2021, del play-in. Para el cuadro, usar los emparejamientos reales de
@@ -149,11 +151,12 @@ def season_games(teams: pd.DataFrame, games: pd.DataFrame, postseason: set[str])
     alguno de ellos en su conferencia («including teams tied for one of the best records»). No los que tienen mejor
     balance sin haberse clasificado: pasó cuando se clasificaba por división (1971: BOS, DET y PHO)."""
     conference = dict(zip(teams["team_abbr"], teams["conference"], strict=True))
-    pct = dict(zip(teams["team_abbr"], teams["w"] / (teams["w"] + teams["l"]), strict=True))
+    pct = {t: Fraction(int(w), int(w) + int(l)) for t, w, l in zip(teams["team_abbr"], teams["w"], teams["l"], strict=True)}
     eligible = set(postseason)
     for conf in set(conference.values()):
         qualified = {pct[t] for t in postseason if conference.get(t) == conf}
         eligible |= {t for t, c in conference.items() if c == conf and pct[t] in qualified}
+    # campeones de división: los reales (BBRef), sin volver a desempatar la división con las reglas actuales
     s = SeasonGames(conference=conference, division=dict(zip(teams["team_abbr"], teams["division"], strict=True)),
                     division_winners=set(teams.loc[teams["division_rank"] == 1, "team_abbr"]), eligible=eligible)
     for team, opp, win, pts, opp_pts in games[["team_abbr", "opp_team_abbr", "win", "pts", "opp_pts"]].itertuples(index=False):

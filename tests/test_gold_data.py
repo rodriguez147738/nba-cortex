@@ -514,6 +514,38 @@ def test_final_standings_every_season(gold):
     assert rows == [(2005, "DAL", 3), (2005, "SEA", 4), (2021, "GSW", 8), (2021, "MEM", 9)]
 
 
+def test_conference_tiebreaks_in_special_seasons(gold):
+    """Desempates de conferencia en temporadas especiales: el campeón de división real (2003), el play-in de la
+    burbuja (2020) y los equipos con plaza de cada época."""
+    from src.silver.standings import season_games
+
+    # 2003 Medio Oeste: SAS y DAL, 60-22 y 2-2 entre ellos. Con las reglas actuales DAL ganaría la división (18-6 en
+    # ella, por 17-7), pero el campeón de división es el real: SAS, 1.º de la conferencia como en la realidad
+    rows = q(gold, """SELECT team_abbr, division_rank, conference_rank FROM dim_team_season
+                      WHERE season = 2003 AND team_abbr IN ('SAS', 'DAL') ORDER BY 3""")
+    assert rows == [("SAS", 1, 1), ("DAL", 2, 2)]
+    # 2020 Oeste: POR (35-39) 8.º; MEM y PHO (34-39) 9.º y 10.º, por balance y no por el play-in POR-MEM
+    rows = q(gold, """SELECT team_abbr, conference_rank FROM dim_team_season
+                      WHERE season = 2020 AND team_abbr IN ('POR', 'MEM', 'PHO') ORDER BY 2""")
+    assert rows == [("POR", 8), ("MEM", 9), ("PHO", 10)]
+
+    def eligible(season: int) -> tuple[set[str], set[str]]:
+        teams = gold.execute("SELECT * FROM read_parquet(?) WHERE season = ?",
+                             [str(paths.SILVER_DIR / "team_standings.parquet"), season]).df()
+        games = gold.execute("""SELECT season_type, team_abbr, opp_team_abbr, win, pts, opp_pts FROM read_parquet(?)
+                                WHERE season = ?""", [str(paths.SILVER_DIR / "team_games.parquet"), season]).df()
+        postseason = set(games.loc[games["season_type"].isin(["playoffs", "play_in"]), "team_abbr"])
+        return postseason, season_games(teams, games[games["season_type"] == "regular"], postseason).eligible
+
+    # equipos con plaza: los de postemporada y los empatados con alguno de ellos en su conferencia
+    postseason, plaza = eligible(2016)
+    assert len(postseason) == 16 and plaza == postseason
+    postseason, plaza = eligible(2020)  # MEM jugó el play-in; PHO, empatado con MEM, también cuenta
+    assert {"POR", "MEM"} <= postseason and plaza == postseason | {"PHO"}
+    postseason, plaza = eligible(1971)  # se clasificaba por división: BOS (44-38) no; PHO (48-34, como LAL) sí
+    assert plaza == postseason | {"PHO"} and "BOS" not in plaza
+
+
 def test_unrecorded_player_minutes_are_null(gold):
     """8ª revisión: Baylor 1960 (64 puntos), Mikan 1952 y Chamberlain 1969 no tienen minutos registrados."""
     rows = q(gold, """SELECT minutes FROM fact_player_game

@@ -14,7 +14,8 @@ TABLES = {
                         "(hasta 1970 la `division` es el grupo de la liga: Eastern, Western, Central). La temporada en curso hereda "
                         "conferencia y división, no los puestos. Puestos por balance: el de división, en el orden de BBRef; el de "
                         "conferencia, con los desempates oficiales de la NBA (las reglas actuales, aplicadas a todas las "
-                        "temporadas desde 1971); el de liga, con los empates compartidos. No son la "
+                        "temporadas desde 1971, salvo el campeón de división, que es el real); el de liga, con los "
+                        "empates compartidos. No son la "
                         "cabeza de serie. Son puestos finales: no usarlos como variable para predecir esa misma temporada."),
     "dim_player": ("1 fila por jugador NBA/BAA", "player_id", "Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`)."),
     "fact_game": ("1 fila por partido", "game_id", "Regular, playoffs y play-in 1947–2027. Marcador, local/visitante, asistencia y `series_id` (la eliminatoria de cada partido de playoffs)."),

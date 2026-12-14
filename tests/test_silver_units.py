@@ -933,13 +933,13 @@ def test_per_game_columns_divide_by_games():
 
 # --- desempates oficiales de la NBA en la clasificación de conferencia ------------------------------------------------
 
-def _tiebreak_season(teams: list[tuple[str, str, int, int, int]], games: list[tuple[str, str, int, int]],
-                     postseason: set[str] | None = None):
-    """teams: (equipo, división, puesto en la división, w, l), todos en la conferencia East; games: (local, visitante,
-    puntos del local, puntos del visitante) de temporada regular."""
+def _tiebreak_season(teams: list[tuple], games: list[tuple[str, str, int, int]], postseason: set[str] | None = None):
+    """teams: (equipo, división, puesto en la división, w, l[, conferencia]), en la East si no se dice otra; games:
+    (local, visitante, puntos del local, puntos del visitante) de temporada regular."""
     from src.silver.standings import season_games
 
-    df = pd.DataFrame(teams, columns=["team_abbr", "division", "division_rank", "w", "l"]).assign(conference="East")
+    df = pd.DataFrame([t if len(t) == 6 else (*t, "East") for t in teams],
+                      columns=["team_abbr", "division", "division_rank", "w", "l", "conference"])
     rows = []
     for home, away, hp, ap in games:
         rows += [(home, away, hp > ap, hp, ap), (away, home, ap > hp, ap, hp)]
@@ -947,9 +947,10 @@ def _tiebreak_season(teams: list[tuple[str, str, int, int, int]], games: list[tu
     return df, season_games(df, played, postseason or set())
 
 
-def _ranks(df, s) -> dict[str, int]:
+def _ranks(df, s, conference: str = "East") -> dict[str, int]:
     from src.silver.standings import tiebreak_rank
 
+    df = df[df["conference"] == conference]
     return dict(zip(df["team_abbr"], tiebreak_rank(df, s), strict=True))
 
 
@@ -962,6 +963,36 @@ def test_two_team_tie_head_to_head_then_division_winner():
     df, s = _tiebreak_season([("AAA", "Atl", 2, 41, 41), ("BBB", "Cen", 1, 41, 41)],
                              [("AAA", "BBB", 100, 90), ("BBB", "AAA", 95, 90)])
     assert _ranks(df, s) == {"BBB": 1, "AAA": 2}
+
+
+def test_two_team_tie_without_head_to_head_goes_to_the_next_criterion():
+    # AAA y BBB no se enfrentaron: los enfrentamientos directos no separan y se pasa al siguiente criterio. Misma
+    # división y ninguno campeón: decide la división (AAA ganó a CCC; BBB perdió), aunque BBB tenga mejor diferencia
+    teams = [("CCC", "Atl", 1, 50, 32), ("AAA", "Atl", 2, 41, 41), ("BBB", "Atl", 3, 41, 41), ("DDD", "Cen", 1, 30, 52)]
+    games = [("AAA", "CCC", 91, 90), ("CCC", "BBB", 90, 89), ("BBB", "DDD", 130, 90)]
+    df, s = _tiebreak_season(teams, games)
+    assert _ranks(df, s) == {"CCC": 1, "AAA": 2, "BBB": 3, "DDD": 4}
+
+
+def test_two_team_tie_record_against_the_other_conference():
+    # AAA y BBB: 1-1 entre ellos, de divisiones distintas, ninguno campeón y con el mismo balance en la conferencia y
+    # contra sus equipos con plaza. Decide el balance contra los equipos con plaza de la otra conferencia (WWW: AAA le
+    # ganó, BBB perdió), antes que la diferencia de puntos (mejor la de BBB)
+    teams = [("AAA", "Atl", 2, 41, 41), ("BBB", "Cen", 2, 41, 41), ("WWW", "Pac", 1, 50, 32, "West")]
+    games = [("BBB", "AAA", 130, 90), ("AAA", "BBB", 91, 90), ("AAA", "WWW", 91, 90), ("WWW", "BBB", 91, 90)]
+    df, s = _tiebreak_season(teams, games, postseason={"AAA", "BBB", "WWW"})
+    assert _ranks(df, s) == {"AAA": 1, "BBB": 2}
+
+
+def test_three_team_tie_skips_the_other_conference():
+    # con más de dos equipos no se mira el balance contra la otra conferencia (AAA ganó a WWW; BBB y CCC perdieron):
+    # sin más datos, decide la diferencia de puntos (BBB +39, CCC +19, AAA +1)
+    teams = [("AAA", "Atl", 2, 40, 42), ("BBB", "Cen", 2, 40, 42), ("CCC", "Sou", 2, 40, 42),
+             ("WWW", "Pac", 1, 50, 32, "West"), ("XXX", "Pac", 2, 30, 52, "West")]
+    games = [("AAA", "WWW", 91, 90), ("WWW", "BBB", 91, 90), ("BBB", "XXX", 130, 90), ("WWW", "CCC", 91, 90),
+             ("CCC", "XXX", 110, 90)]
+    df, s = _tiebreak_season(teams, games, postseason={"WWW"})
+    assert _ranks(df, s) == {"BBB": 1, "CCC": 2, "AAA": 3}
 
 
 def test_two_team_tie_division_record():
