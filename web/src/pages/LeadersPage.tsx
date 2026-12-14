@@ -84,7 +84,7 @@ export function LeadersPage() {
         {(page) => (
           <>
             <p className="section-note">{minimums(page)} Los traspasados cuentan con toda su temporada.</p>
-            {page.items.length === 0 && q.offset > 0 ? (
+            {page.total > 0 && page.items.length === 0 && q.offset > 0 ? (
               <p className="status empty">
                 La lista tiene {page.total} jugadores: no llega hasta el puesto {q.offset + 1}.{' '}
                 <Link to={queryString({ ...q, offset: 0 })}>Volver al principio</Link>

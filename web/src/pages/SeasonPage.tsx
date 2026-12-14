@@ -96,7 +96,8 @@ function SeasonView({ s }: { s: SeasonDetail }) {
         <p className="section-note">
           {byConference
             ? 'Puestos por porcentaje de victorias. En la conferencia, con los desempates oficiales de la NBA '
-              + '(enfrentamientos directos, campeón de división, balance en la división y en la conferencia…). '
+              + '(enfrentamientos directos, campeón de división, balance en la división y en la conferencia…); el '
+              + 'campeón de división es el de cada temporada. '
             : 'Puestos por porcentaje de victorias. En la división, con los desempates de la época. '}
           En la liga, los empatados comparten puesto. No son las cabezas de serie de los playoffs.
         </p>

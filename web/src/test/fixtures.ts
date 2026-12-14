@@ -92,6 +92,26 @@ export const g7Detail: GameDetail = {
   ],
 }
 
+// partido de 1984 en el que la fuente no trae algunos totales de equipo (como 0028300718), con dos jugadores por
+// equipo (10 puntos cada uno: 4 TC, 1 triple y 1 TL; 1 + 4 rebotes; 2 pérdidas) que sí cuadran con el marcador
+const oldTeam = { game_minutes: 48, pts: 20, fg: 8, fga: 18, fg3: 2, fg3a: null, ft: 2, fta: 4, orb: null, drb: null,
+  trb: 10, ast: 6, stl: 2, blk: 0, tov: null, pf: 4 }
+export const oldGame: GameDetail = {
+  ...g7Detail, game_id: '0028300718', season: 1984, season_type: 'regular', series_id: null, series_game_number: null,
+  game_label: null, attendance: null,
+  teams: [
+    { ...oldTeam, team_abbr: 'CLE', franchise_id: 20, is_home: false, win: false },
+    { ...oldTeam, team_abbr: 'GSW', franchise_id: 10, is_home: true, win: false },
+  ],
+  players: [
+    box({ nba_person_id: 11, player_name: 'Uno Cle', team_abbr: 'CLE', franchise_id: 20 }),
+    box({ nba_person_id: 12, player_name: 'Dos Cle', team_abbr: 'CLE', franchise_id: 20 }),
+    box({ nba_person_id: 13, player_name: 'Uno Gsw', team_abbr: 'GSW', franchise_id: 10 }),
+    box({ nba_person_id: 14, player_name: 'Dos Gsw', team_abbr: 'GSW', franchise_id: 10 }),
+  ],
+  absences: [],
+}
+
 const seasonRow = (s: Partial<PlayerSeason> & Pick<PlayerSeason, 'season' | 'team_abbr'>): PlayerSeason => ({
   season_type: 'regular', is_season_total: true, n_teams: 1, stint: 1, age: 34, pos: 'PF', g: 47, gs: 47,
   mp: 1672, pts: 1366, trb: 314, ast: 235, stl: 33, blk: 64, tov: 157, mp_per_g: 35.6, pts_per_g: 29.1,

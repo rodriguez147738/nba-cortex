@@ -11,31 +11,61 @@ export const BOX_STATS = {
 
 export type BoxStat = keyof typeof BOX_STATS
 
+/** Primera temporada con línea de tres (1979-80). */
+export const THREE_POINT_SINCE = 1980
+
+function sumOf(players: PlayerBox[], key: BoxStat | 'pts'): number | null {
+  let sum = 0
+  for (const p of players) {
+    const value = p[key]
+    if (value === null) return null
+    sum += value
+  }
+  return sum
+}
+
 /**
  * Totales de un equipo completando con la suma de sus jugadores los que no trae la fuente (en muchos partidos
  * antiguos faltan los intentos de triple, los rebotes ofensivos y defensivos o las pérdidas del equipo, pero no los
- * de cada jugador). Solo si todos los jugadores tienen el dato: con un hueco, la suma no sería el total. Devuelve
- * también cuáles se han completado.
+ * de cada jugador). Devuelve también cuáles se han completado. Para no inventar nada:
+ * - solo si los puntos de los jugadores suman el marcador: si no, al box score le falta alguien;
+ * - solo si todos los jugadores tienen el dato: con un hueco, la suma no sería el total;
+ * - sin triples antes de 1979-80, cuando no había línea de tres;
+ * - se descarta lo completado si contradice lo que sí trae la fuente: más anotados que intentados, más triples que
+ *   tiros de campo, tiros que no dan los puntos o rebotes ofensivos y defensivos que no suman el total.
  */
-export function withPlayerTotals(team: TeamBox, players: PlayerBox[]): { team: TeamBox; filled: BoxStat[] } {
+export function withPlayerTotals(team: TeamBox, players: PlayerBox[], season: number): { team: TeamBox; filled: BoxStat[] } {
+  if (players.length === 0 || team.pts === null || sumOf(players, 'pts') !== team.pts) return { team, filled: [] }
   const out: TeamBox = { ...team }
-  const filled: BoxStat[] = []
+  const filled = new Set<BoxStat>()
   for (const key of Object.keys(BOX_STATS) as BoxStat[]) {
-    if (team[key] !== null || players.length === 0) continue
-    let sum = 0
-    for (const p of players) {
-      const value = p[key]
-      if (value === null) {
-        sum = Number.NaN
-        break
-      }
-      sum += value
-    }
-    if (Number.isNaN(sum)) continue
+    if (team[key] !== null || (season < THREE_POINT_SINCE && (key === 'fg3' || key === 'fg3a'))) continue
+    const sum = sumOf(players, key)
+    if (sum === null) continue
     out[key] = sum
-    filled.push(key)
+    filled.add(key)
   }
-  return { team: out, filled }
+  const discard = (...keys: BoxStat[]) => {
+    for (const key of keys) {
+      if (filled.delete(key)) out[key] = null
+    }
+  }
+  // cada regla: las estadísticas que relaciona y si se cumple con sus valores (solo se mira si se conocen todas)
+  const rules: [BoxStat[], (v: number[]) => boolean][] = [
+    [['fg', 'fga'], ([fg, fga]) => fg <= fga],
+    [['fg3', 'fg3a'], ([fg3, fg3a]) => fg3 <= fg3a],
+    [['ft', 'fta'], ([ft, fta]) => ft <= fta],
+    [['fg3', 'fg'], ([fg3, fg]) => fg3 <= fg],
+    season < THREE_POINT_SINCE
+      ? [['fg', 'ft'], ([fg, ft]) => 2 * fg + ft === team.pts]
+      : [['fg', 'fg3', 'ft'], ([fg, fg3, ft]) => 2 * fg + fg3 + ft === team.pts],
+    [['orb', 'drb', 'trb'], ([orb, drb, trb]) => orb + drb === trb],
+  ]
+  for (const [keys, holds] of rules) {
+    const values = keys.map((key) => out[key])
+    if (values.every((v) => v !== null) && !holds(values as number[])) discard(...keys)
+  }
+  return { team: out, filled: [...filled] }
 }
 
 /** Qué partido es: play-in, partido n.º X de una serie o una etiqueta especial de la regular (Copa, Londres…). */

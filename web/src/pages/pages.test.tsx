@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -6,8 +6,8 @@ import type { SeasonDetail } from '../api/types.gen'
 import { today } from '../lib/format'
 import { mockApi, renderAt } from '../test/api'
 import {
-  day20071114, days20071114, durant, g7Detail, gsw2016, playoffs1954, playoffs2016, ptsLeaders2016, search, season1955,
-  season2016, seasons, undrafted, validationError,
+  day20071114, days20071114, durant, g7Detail, gsw2016, oldGame, playoffs1954, playoffs2016, ptsLeaders2016, search,
+  season1955, season2016, seasons, undrafted, validationError,
 } from '../test/fixtures'
 
 const bodyRows = (table: HTMLElement) => within(table).getAllByRole('row').slice(1)
@@ -29,7 +29,8 @@ describe('partido', () => {
     expect(screen.getByText('Inactivo · Lesión o enfermedad')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Partido 7 de la serie' })).toHaveAttribute('href', '/playoffs/2016/2016-R4-CLE-GSW')
     expect(screen.getByText(/19\.596 espectadores/)).toBeInTheDocument()
-    expect(document.title).toBe('CLE 93 - 89 GSW, 19 jun 2016 · NBA Cortex')
+    // el título se pone en un efecto: se espera a que llegue
+    await waitFor(() => expect(document.title).toBe('CLE 93 - 89 GSW, 19 jun 2016 · NBA Cortex'))
   })
 
   it('un partido que no existe', async () => {
@@ -386,13 +387,23 @@ describe('navegación', () => {
 
 describe('partido: totales y accesibilidad', () => {
   it('los totales de equipo que no trae la fuente se suman de los jugadores', async () => {
-    const old = { ...g7Detail, teams: g7Detail.teams.map((t) => ({ ...t, fg3a: null, tov: null })) }
-    mockApi({ '/games/0041500407': old })
-    renderAt('/partido/0041500407')
+    mockApi({ '/games/0028300718': oldGame })
+    renderAt('/partido/0028300718')
     const cle = await screen.findByRole('table', { name: 'Box score · CLE' })
-    // CLE: triples 6 del equipo y 3 + 3 intentados de sus dos jugadores; pérdidas 2 + 2
-    expect(cells(within(cle).getAllByRole('row').at(-1)!)).toEqual(expect.arrayContaining(['Total del equipo', '6-6', '4']))
-    expect(screen.getByText(/se calculan/)).toHaveTextContent('(triples intentados, pérdidas)')
+    // CLE: triples 2 del equipo y 3 + 3 intentados de sus dos jugadores; rebotes 1 + 1 y 4 + 4; pérdidas 2 + 2
+    expect(cells(within(cle).getAllByRole('row').at(-1)!)).toEqual(
+      ['Total del equipo', '', '20', '8-18', '2-6', '2-4', '2', '8', '10', '6', '2', '0', '4', '4', ''])
+    expect(screen.getByText(/se calculan/)).toHaveTextContent(
+      '(triples intentados, rebotes ofensivos, rebotes defensivos, pérdidas): se calculan sumando a los jugadores. '
+      + 'Las pérdidas no incluyen las de equipo.')
+  })
+
+  it('con el box score incompleto, los totales que faltan se quedan en raya', async () => {
+    mockApi({ '/games/0028300718': { ...oldGame, teams: oldGame.teams.map((t) => ({ ...t, pts: 125 })) } })
+    renderAt('/partido/0028300718')
+    const cle = await screen.findByRole('table', { name: 'Box score · CLE' })
+    expect(cells(within(cle).getAllByRole('row').at(-1)!).slice(3, 6)).toEqual(['8-18', '2-—', '2-4'])
+    expect(screen.queryByText(/se calculan/)).toBeNull()
   })
 
   it('titular anunciado y tablas que se desplazan enfocables con el teclado', async () => {
@@ -406,12 +417,13 @@ describe('partido: totales y accesibilidad', () => {
 })
 
 describe('jugador: filas y temporadas', () => {
-  it('las filas de cada equipo de un traspasado llevan la temporada (sin enlace)', async () => {
+  it('las filas de cada equipo de un traspasado llevan la temporada y el equipo (sin enlace)', async () => {
     mockApi({ '/players/duranke01': durant })
     renderAt('/jugador/duranke01')
     await screen.findByRole('heading', { level: 1, name: 'Kevin Durant' })
-    const [, brk] = bodyRows(screen.getByRole('table', { name: 'Temporada regular' }))
-    expect(brk.children[0]).toHaveTextContent('2022-23')
+    const [, brk, pho] = bodyRows(screen.getByRole('table', { name: 'Temporada regular' }))
+    expect(brk.children[0]).toHaveTextContent('2022-23 · BRK')
+    expect(pho.children[0]).toHaveTextContent('2022-23 · PHO')
     expect(within(brk.children[0] as HTMLElement).queryByRole('link')).toBeNull()
   })
 
@@ -455,7 +467,9 @@ describe('temporada: tarjetas de líderes', () => {
     mockApi({ '/seasons/2016': season2016, '/seasons?limit=500': seasons })
     renderAt('/temporada/2016')
     await screen.findByRole('table', { name: 'Conferencia Este' })
-    expect(screen.getByText(/desempates oficiales de la NBA/)).toHaveTextContent('En la liga, los empatados comparten puesto.')
+    const note = screen.getByText(/desempates oficiales de la NBA/)
+    expect(note).toHaveTextContent('el campeón de división es el de cada temporada.')
+    expect(note).toHaveTextContent('En la liga, los empatados comparten puesto.')
   })
 })
 
@@ -490,6 +504,29 @@ describe('listas paginadas', () => {
     renderAt('/buscar?q=smith&desde=50')
     expect(screen.getByRole('combobox', { name: 'Nombre del jugador' })).toHaveValue('smith')
     expect(await screen.findByText('51-100 de 120')).toBeInTheDocument()
+  })
+
+  it('búsqueda: repetir la misma búsqueda no vacía el cuadro', async () => {
+    mockApi({ '/players': { items: search.items, total: 120 } })
+    renderAt('/buscar?q=smith&desde=50')
+    const box = screen.getByRole('combobox', { name: 'Nombre del jugador' })
+    await userEvent.setup().type(box, '{Enter}')
+    expect(await screen.findByText('1-50 de 120')).toBeInTheDocument()
+    expect(box).toHaveValue('smith')
+  })
+
+  it('sin resultados más allá del principio: no se ofrece volver al principio', async () => {
+    mockApi({ '/players': { items: [], total: 0 } })
+    renderAt('/buscar?q=zzzzzz&desde=50')
+    expect(await screen.findByText('Ningún jugador coincide con «zzzzzz».')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Ver desde el primero' })).toBeNull()
+  })
+
+  it('líderes vacíos más allá del principio: nadie llega al mínimo', async () => {
+    mockApi({ '/leaders/2016': { ...ptsLeaders2016, items: [], total: 0 }, '/seasons?limit=500': seasons })
+    renderAt('/lideres/2016?desde=50')
+    expect(await screen.findByText('Nadie llega al mínimo todavía.')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Volver al principio' })).toBeNull()
   })
 
   it('búsqueda con menos de 2 letras: la página explica el mínimo', async () => {

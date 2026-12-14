@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  durant, finals2016, g7, g7Detail, gsw2016, playoffs1954, playoffs2016, regularGame, season1955, season2016, undrafted,
+  durant, finals2016, g7, gsw2016, oldGame, playoffs1954, playoffs2016, regularGame, season1955, season2016, undrafted,
 } from '../test/fixtures'
 import { gameTag, ratio, shots, winnerSide, withPlayerTotals } from './games'
 import { isStat } from './labels'
@@ -13,21 +13,50 @@ import { playoffSummary, standingGroups, teamsWithoutRecord } from './teams'
 import { alnumCount, compareValues, decadeOf } from './text'
 
 describe('totales de equipo', () => {
-  const [cle] = g7Detail.teams
-  const players = g7Detail.players.filter((p) => p.franchise_id === cle.franchise_id)
+  // 1984: el equipo no trae triples intentados, rebotes ofensivos y defensivos ni pérdidas; sus dos jugadores, sí
+  const [cle] = oldGame.teams
+  const players = oldGame.players.filter((p) => p.franchise_id === cle.franchise_id)
 
   it('completa con la suma de los jugadores solo lo que falta', () => {
-    const { team, filled } = withPlayerTotals({ ...cle, orb: null, drb: null }, players)
-    expect(filled).toEqual(['orb', 'drb'])
-    expect([team.orb, team.drb, team.trb]).toEqual([2, 8, cle.trb])  // el total que sí viene no se toca
+    const { team, filled } = withPlayerTotals(cle, players, 1984)
+    expect(filled).toEqual(['fg3a', 'orb', 'drb', 'tov'])
+    expect([team.fg3a, team.orb, team.drb, team.tov]).toEqual([6, 2, 8, 4])
+    expect([team.fg, team.trb]).toEqual([cle.fg, cle.trb])  // lo que sí viene no se toca
   })
 
   it('si a algún jugador le falta el dato, no se inventa', () => {
-    const holes = [players[0], { ...players[1], tov: null }]
-    const { team, filled } = withPlayerTotals({ ...cle, tov: null }, holes)
-    expect(filled).toEqual([])
+    const { team, filled } = withPlayerTotals(cle, [players[0], { ...players[1], tov: null }], 1984)
+    expect(filled).not.toContain('tov')
     expect(team.tov).toBeNull()
-    expect(withPlayerTotals({ ...cle, tov: null }, []).team.tov).toBeNull()
+    expect(withPlayerTotals(cle, [], 1984).filled).toEqual([])
+  })
+
+  it('si los puntos de los jugadores no suman el marcador, falta alguien: no se completa nada', () => {
+    const { team, filled } = withPlayerTotals({ ...cle, pts: 125 }, players, 1984)
+    expect(filled).toEqual([])
+    expect(team.orb).toBeNull()
+    expect(withPlayerTotals({ ...cle, pts: null }, players, 1984).filled).toEqual([])
+  })
+
+  it('antes de 1979-80 no hay triples que completar', () => {
+    const { team, filled } = withPlayerTotals({ ...cle, fg3: null }, players.map((p) => ({ ...p, fg3: 0, fg3a: 0, ft: 2 })), 1964)
+    expect(filled).toEqual(['orb', 'drb', 'tov'])
+    expect([team.fg3, team.fg3a]).toEqual([null, null])
+  })
+
+  it('se descarta lo que contradice a la fuente', () => {
+    // más triples anotados (3, de la fuente) que intentados (1, de los jugadores): no 3-1 ni 300 %
+    const threes = withPlayerTotals({ ...cle, fg3: 3 }, players.map((p, i) => ({ ...p, fg3a: i })), 1984)
+    expect(threes.filled).not.toContain('fg3a')
+    expect(threes.team.fg3a).toBeNull()
+    // rebotes ofensivos y defensivos que no suman el total de la fuente (12)
+    const rebounds = withPlayerTotals({ ...cle, trb: 12 }, players, 1984)
+    expect(rebounds.filled).toEqual(['fg3a', 'tov'])
+    expect([rebounds.team.orb, rebounds.team.drb]).toEqual([null, null])
+    // tiros de campo que no dan los puntos del marcador (2 × 7 + 2 + 2 ≠ 20)
+    const score = withPlayerTotals({ ...cle, fg: null }, [players[0], { ...players[1], fg: 3 }], 1984)
+    expect(score.filled).not.toContain('fg')
+    expect(score.team.fg).toBeNull()
   })
 })
 

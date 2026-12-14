@@ -55,7 +55,13 @@ export function SearchBox({ large = false, initialValue = '' }: { large?: boolea
     if (showList && active >= 0) return choose(items[active])
     // con menos de 2 letras también: la página de búsqueda explica el mínimo
     const q = text.trim()
-    reset()
+    // el de la página conserva lo buscado, que se ve debajo (también al repetir la búsqueda); el de la cabecera se vacía
+    if (large) {
+      setOpen(false)
+      setActive(-1)
+    } else {
+      reset()
+    }
     navigate(to.search(q))
   }
 

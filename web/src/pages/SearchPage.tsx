@@ -42,7 +42,7 @@ export function SearchPage() {
             <>
               <p className="muted">
                 {page.total === 0 ? `Ningún jugador coincide con «${q}».` : `${page.total} ${page.total === 1 ? 'jugador coincide' : 'jugadores coinciden'} con «${q}».`}
-                {page.items.length === 0 && offset > 0 && <> <Link to={pageLink(0)}>Ver desde el primero</Link></>}
+                {page.total > 0 && page.items.length === 0 && offset > 0 && <> <Link to={pageLink(0)}>Ver desde el primero</Link></>}
               </p>
               <ul className="result-list">
                 {page.items.map((p) => (

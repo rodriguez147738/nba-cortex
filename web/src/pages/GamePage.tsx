@@ -126,7 +126,8 @@ function Scoreboard({ g }: { g: GameDetail }) {
 
 function GameView({ g }: { g: GameDetail }) {
   const sides = [g.away, g.home]
-  const completed = g.teams.map((t) => withPlayerTotals(t, g.players.filter((p) => p.franchise_id === t.franchise_id)))
+  const completed = g.teams.map((t) =>
+    withPlayerTotals(t, g.players.filter((p) => p.franchise_id === t.franchise_id), g.season))
   const teams = completed.map((c) => c.team)
   const filled = [...new Set(completed.flatMap((c) => c.filled))]
   return (
@@ -155,7 +156,7 @@ function GameView({ g }: { g: GameDetail }) {
       {filled.length > 0 && (
         <p className="section-note">
           La fuente no trae algunos totales de equipo ({filled.map((k) => BOX_STATS[k]).join(', ')}): se calculan
-          sumando a los jugadores.
+          sumando a los jugadores.{filled.includes('tov') && ' Las pérdidas no incluyen las de equipo.'}
         </p>
       )}
       {g.players.length === 0 && <p className="status empty">No hay estadísticas de jugadores de este partido.</p>}
