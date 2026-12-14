@@ -24,7 +24,7 @@ from src.silver.games import (
 )
 from src.silver.absences import classify
 from src.silver.player_seasons import _per100_rename, mark_season_totals
-from src.silver.schemas import _is_competition_ranking
+from src.silver.schemas import _is_competition_ranking, _rank_follows_win_pct
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
 from src.silver.team_seasons import FILL_FROM_PLAYERS, _possessions, fill_from_player_totals
@@ -528,9 +528,25 @@ def test_names_comparable_between_nba_and_espn():
 
 def test_conference_ranking_allows_ties_only_as_ranking():
     assert _is_competition_ranking([1, 2, 3, 4])
-    assert _is_competition_ranking([1, 2, 2, 4, 5])        # 1997-2001: empates sin deshacer
+    assert _is_competition_ranking([1, 2, 2, 4, 5])        # empate compartido (liga, o sin desempate posible)
     assert not _is_competition_ranking([1, 2, 2, 3])       # tras un empate no puede seguir el 3
     assert not _is_competition_ranking([2, 3, 4])
+
+
+def test_ranks_follow_win_pct():
+    """Los desempates ordenan a los empatados, nunca a un equipo con peor balance por delante; un puesto compartido
+    es un empate a % de victorias."""
+    def standings(pcts, ranks):
+        return pd.DataFrame({"season": 2016, "conference": "East", "win_pct": pcts, "conference_rank": ranks})
+
+    assert _rank_follows_win_pct(standings([0.7, 0.5, 0.5, 0.4], [1, 3, 2, 4]), ["season", "conference"],
+                                 "conference_rank")
+    assert _rank_follows_win_pct(standings([0.7, 0.5, 0.5, 0.4], [1, 2, 2, 4]), ["season", "conference"],
+                                 "conference_rank")
+    assert not _rank_follows_win_pct(standings([0.7, 0.5, 0.6, 0.4], [1, 2, 3, 4]), ["season", "conference"],
+                                     "conference_rank")
+    assert not _rank_follows_win_pct(standings([0.7, 0.5, 0.6, 0.4], [1, 2, 2, 4]), ["season", "conference"],
+                                     "conference_rank")
 
 
 def test_unrecorded_stats_by_era_become_null():
@@ -913,3 +929,110 @@ def test_per_game_columns_divide_by_games():
     assert rows[0] == (25.0, 7.0, 1.2)
     assert rows[1] == (None, None, None)
     assert rows[2] == (10.0, None, None)
+
+
+# --- desempates oficiales de la NBA en la clasificación de conferencia ------------------------------------------------
+
+def _tiebreak_season(teams: list[tuple[str, str, int, int, int]], games: list[tuple[str, str, int, int]],
+                     postseason: set[str] | None = None):
+    """teams: (equipo, división, puesto en la división, w, l), todos en la conferencia East; games: (local, visitante,
+    puntos del local, puntos del visitante) de temporada regular."""
+    from src.silver.standings import season_games
+
+    df = pd.DataFrame(teams, columns=["team_abbr", "division", "division_rank", "w", "l"]).assign(conference="East")
+    rows = []
+    for home, away, hp, ap in games:
+        rows += [(home, away, hp > ap, hp, ap), (away, home, ap > hp, ap, hp)]
+    played = pd.DataFrame(rows, columns=["team_abbr", "opp_team_abbr", "win", "pts", "opp_pts"])
+    return df, season_games(df, played, postseason or set())
+
+
+def _ranks(df, s) -> dict[str, int]:
+    from src.silver.standings import tiebreak_rank
+
+    return dict(zip(df["team_abbr"], tiebreak_rank(df, s), strict=True))
+
+
+def test_two_team_tie_head_to_head_then_division_winner():
+    # AAA y BBB, 41-41: AAA ganó 2 de 3 a BBB
+    df, s = _tiebreak_season([("AAA", "Atl", 2, 41, 41), ("BBB", "Atl", 3, 41, 41), ("CCC", "Atl", 1, 50, 32)],
+                             [("AAA", "BBB", 100, 90), ("BBB", "AAA", 95, 90), ("AAA", "BBB", 101, 99)])
+    assert _ranks(df, s) == {"CCC": 1, "AAA": 2, "BBB": 3}
+    # 1-1 entre ellos: pasa delante el campeón de división, aunque sean de divisiones distintas
+    df, s = _tiebreak_season([("AAA", "Atl", 2, 41, 41), ("BBB", "Cen", 1, 41, 41)],
+                             [("AAA", "BBB", 100, 90), ("BBB", "AAA", 95, 90)])
+    assert _ranks(df, s) == {"BBB": 1, "AAA": 2}
+
+
+def test_two_team_tie_division_record():
+    # misma división, 1-1 entre ellos y ninguno campeón: AAA tiene mejor balance contra la división (gana a CCC)
+    teams = [("CCC", "Atl", 1, 60, 22), ("AAA", "Atl", 2, 41, 41), ("BBB", "Atl", 3, 41, 41)]
+    games = [("AAA", "BBB", 100, 90), ("BBB", "AAA", 95, 90), ("AAA", "CCC", 100, 90), ("CCC", "BBB", 100, 90)]
+    df, s = _tiebreak_season(teams, games)
+    assert _ranks(df, s) == {"CCC": 1, "AAA": 2, "BBB": 3}
+
+
+def test_three_team_tie_division_winner_goes_first():
+    # AAA, BBB y CCC, 45-37. CCC es campeón de división: primero, aunque perdiera sus tres partidos contra AAA. AAA
+    # y BBB siguen con las reglas de dos equipos: enfrentamientos directos (BBB 2-0)
+    teams = [("AAA", "Atl", 2, 45, 37), ("BBB", "Cen", 2, 45, 37), ("CCC", "Cen", 1, 45, 37)]
+    games = [("BBB", "AAA", 100, 90), ("AAA", "BBB", 90, 100)] + [("AAA", "CCC", 100, 90)] * 3
+    df, s = _tiebreak_season(teams, games)
+    assert _ranks(df, s) == {"CCC": 1, "BBB": 2, "AAA": 3}
+
+
+def test_three_team_tie_restarts_after_a_partial_break():
+    # AAA, BBB y CCC, 40-42, ninguno campeón y cada uno de una división. Entre los tres: AAA 3-1 (2-0 a BBB, 1-1 con
+    # CCC), BBB 1-2 y CCC 1-2. AAA, primero; BBB y CCC vuelven a empezar con las reglas de dos equipos: BBB ganó a CCC.
+    # Sin volver a empezar, el siguiente criterio (conferencia) daría CCC, que ganó 2-0 a DDD
+    teams = [("AAA", "Atl", 2, 40, 42), ("BBB", "Cen", 2, 40, 42), ("CCC", "Sou", 2, 40, 42), ("DDD", "Atl", 3, 30, 52)]
+    games = [("AAA", "BBB", 100, 90), ("BBB", "AAA", 90, 100), ("AAA", "CCC", 100, 90), ("CCC", "AAA", 100, 90),
+             ("BBB", "CCC", 100, 90), ("CCC", "DDD", 100, 90), ("DDD", "CCC", 90, 100)]
+    df, s = _tiebreak_season(teams, games)
+    assert _ranks(df, s) == {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4}
+
+
+def test_two_team_tie_conference_record():
+    # 1-1 entre ellos, ninguno campeón y de divisiones distintas: decide la conferencia (AAA ganó a CCC; BBB perdió),
+    # aunque BBB tenga mejor diferencia de puntos
+    teams = [("CCC", "Sou", 1, 50, 32), ("AAA", "Atl", 2, 41, 41), ("BBB", "Cen", 2, 41, 41)]
+    games = [("BBB", "AAA", 130, 90), ("AAA", "BBB", 91, 90), ("AAA", "CCC", 100, 99), ("CCC", "BBB", 100, 99)]
+    df, s = _tiebreak_season(teams, games)
+    assert _ranks(df, s) == {"CCC": 1, "AAA": 2, "BBB": 3}
+
+
+def test_two_team_tie_record_against_postseason_teams():
+    # QQQ fue el último clasificado (35-47). RRR, con su mismo balance, cuenta como equipo con plaza; TTT, con mejor
+    # balance pero sin clasificarse (como en las épocas de clasificación por división), no; SSS tampoco
+    teams = [("PPP", "Sou", 1, 50, 32), ("TTT", "Sou", 2, 45, 37), ("AAA", "Atl", 2, 41, 41), ("BBB", "Cen", 2, 41, 41),
+             ("QQQ", "Sou", 3, 35, 47), ("RRR", "Sou", 4, 35, 47), ("SSS", "Sou", 5, 20, 62)]
+    # AAA y BBB: 1-1 entre ellos y 2-2 en la conferencia. AAA ganó a RRR (con plaza) y perdió con SSS (sin plaza); BBB,
+    # al revés. BBB tiene mejor diferencia de puntos, pero antes decide el balance contra los equipos con plaza
+    games = [("BBB", "AAA", 130, 90), ("AAA", "BBB", 91, 90), ("AAA", "RRR", 91, 90), ("SSS", "AAA", 91, 90),
+             ("RRR", "BBB", 91, 90), ("BBB", "SSS", 91, 90)]
+    df, s = _tiebreak_season(teams, games, postseason={"PPP", "AAA", "BBB", "QQQ"})
+    assert s.eligible == {"PPP", "AAA", "BBB", "QQQ", "RRR"}
+    ranks = _ranks(df, s)
+    assert (ranks["AAA"], ranks["BBB"]) == (3, 4)
+
+
+def test_three_team_tie_head_to_head_among_the_tied():
+    # ninguno campeón de división: entre los tres, AAA 4-1, BBB 3-3, CCC 1-4
+    teams = [("AAA", "Atl", 2, 40, 42), ("BBB", "Cen", 2, 40, 42), ("CCC", "Sou", 2, 40, 42)]
+    games = [("AAA", "BBB", 100, 90), ("AAA", "CCC", 100, 90), ("AAA", "BBB", 100, 90), ("BBB", "AAA", 100, 90),
+             ("BBB", "CCC", 100, 90), ("CCC", "BBB", 100, 90), ("CCC", "AAA", 90, 100), ("BBB", "CCC", 100, 90)]
+    df, s = _tiebreak_season(teams, games)
+    assert _ranks(df, s) == {"AAA": 1, "BBB": 2, "CCC": 3}
+
+
+def test_tie_without_any_criterion_stays_shared():
+    # no se enfrentaron ni jugaron contra nadie: la NBA lo sortearía, aquí comparten puesto (1, 1, 3)
+    df, s = _tiebreak_season([("AAA", "Atl", 2, 1, 0), ("BBB", "Cen", 2, 1, 0), ("CCC", "Sou", 2, 0, 1)], [])
+    assert _ranks(df, s) == {"AAA": 1, "BBB": 1, "CCC": 3}
+
+
+def test_net_points_as_last_criterion():
+    # 1-1 entre ellos, ninguno campeón, distintas divisiones y mismo balance en todo: decide la diferencia de puntos
+    df, s = _tiebreak_season([("AAA", "Atl", 2, 1, 1), ("BBB", "Cen", 2, 1, 1)],
+                             [("AAA", "BBB", 120, 90), ("BBB", "AAA", 95, 90)])
+    assert _ranks(df, s) == {"AAA": 1, "BBB": 2}

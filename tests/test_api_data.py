@@ -104,10 +104,11 @@ def test_season_standings(client):
     assert (standings[0]["team_abbr"], standings[0]["w"], standings[0]["l"]) == ("GSW", 73, 9)
     ranks = [t["league_rank"] for t in standings]
     assert len(ranks) == 30 and ranks[0] == 1 and ranks == sorted(ranks) and ranks[-1] <= 30
-    # por % de victorias, con empates: ATL, BOS, CHO y MIA (48-34) comparten el 7.º de la liga y el 3.º del Este
+    # ATL, BOS, CHO y MIA (48-34) comparten el 7.º de la liga; en el Este, con los desempates oficiales, 3.º a 6.º
     tied = sorted(t["team_abbr"] for t in standings if t["league_rank"] == 7)
     assert tied == ["ATL", "BOS", "CHO", "MIA"]
-    assert {t["conference_rank"] for t in standings if t["team_abbr"] in tied} == {3}
+    assert {t["team_abbr"]: t["conference_rank"] for t in standings if t["team_abbr"] in tied} == \
+        {"MIA": 3, "ATL": 4, "BOS": 5, "CHO": 6}
     # antes de 1971 no había conferencias, solo divisiones
     assert all(t["conference"] is None and t["division"] for t in get(client, "/seasons/1960")["standings"])
     # temporada en curso: sin puestos definitivos, por % de victorias

@@ -1,6 +1,6 @@
 # Cobertura de datos — Gold (`data/gold/nba_cortex.duckdb`)
 
-Generado el 2026-12-13 con `python -m src.quality.coverage_report`. No editar a mano.
+Generado el 2026-12-14 con `python -m src.quality.coverage_report`. No editar a mano.
 
 ## Resumen
 

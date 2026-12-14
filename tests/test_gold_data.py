@@ -489,10 +489,19 @@ def test_final_standings_every_season(gold):
     assert len(both) == len(standings)
     assert ((both["w"] != both["w_ts"]) | (both["l"] != both["l_ts"])).sum() == 0
     # 1985 Atlántico: BOS 1.º; Medio Oeste: UTA 4.º y SAS 5.º con el mismo 41-41 (desempate de BBRef); en la
-    # conferencia comparten el 6.º puesto (por delante LAL, DEN, HOU, DAL y POR)
+    # conferencia, con los desempates oficiales, UTA 6.º y SAS 7.º (por delante LAL, DEN, HOU, DAL y POR)
     rows = q(gold, """SELECT team_abbr, division, division_rank, conference_rank FROM dim_team_season
                       WHERE season = 1985 AND team_abbr IN ('BOS', 'UTA', 'SAS') ORDER BY 1""")
-    assert rows == [("BOS", "Atlantic", 1, 1), ("SAS", "Midwest", 5, 6), ("UTA", "Midwest", 4, 6)]
+    assert rows == [("BOS", "Atlantic", 1, 1), ("SAS", "Midwest", 5, 7), ("UTA", "Midwest", 4, 6)]
+    # 2016 Este: MIA, ATL, BOS y CHO con 48-34. MIA, campeón de división, 3.º; los otros tres, por sus
+    # enfrentamientos: ATL 4.º, BOS 5.º y CHO 6.º (las cabezas de serie reales)
+    rows = q(gold, """SELECT team_abbr, conference_rank FROM dim_team_season
+                      WHERE season = 2016 AND conference = 'East' AND conference_rank BETWEEN 3 AND 6
+                      ORDER BY conference_rank""")
+    assert rows == [("MIA", 3), ("ATL", 4), ("BOS", 5), ("CHO", 6)]
+    # los desempates deshacen todos los empates de conferencia
+    assert q(gold, """SELECT COUNT(*) FROM (SELECT season, conference, conference_rank FROM dim_team_season
+                      WHERE conference_rank IS NOT NULL GROUP BY ALL HAVING COUNT(*) > 1)""")[0][0] == 0
     # 1950: tres grupos (Central, Eastern, Western) y sin conferencias
     assert q(gold, "SELECT COUNT(DISTINCT division) FROM dim_team_season WHERE season = 1950")[0][0] == 3
     # 1996: los Bulls de 72-10 son 1.º de liga
