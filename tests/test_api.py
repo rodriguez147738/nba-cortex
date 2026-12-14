@@ -110,6 +110,10 @@ DATA = {
         {"player_id": "sabonar01", "player_name": "Arvydas Sabonis", "from_season": 1996, "to_season": 2003},
         {"player_id": "oldpick01", "player_name": "Old Pick", "from_season": 1950, "to_season": 1952,
          "draft_year": 1949, "draft_round": 1, "draft_number": -1},
+        {"player_id": "noyear01", "player_name": "No Year", "from_season": 1960, "to_season": 1962,
+         "draft_year": -1, "draft_round": 2, "draft_number": 15},
+        {"player_id": "latepick01", "player_name": "Late Pick", "from_season": 1950, "to_season": 1955,
+         "draft_year": -1, "draft_round": -1, "draft_number": -1},
     ],
     "dim_team_season": [
         {"season": 2016, "team_abbr": "GSW", "team_name": "Golden State Warriors", "franchise_id": GSW,
@@ -181,6 +185,9 @@ DATA = {
         {"season": 1986, "round": 1, "overall_pick": 24, "team_abbr": "POR", "player_id": "sabonar01"},
         # distinta de la de la NBA a propósito: manda la oficial
         {"season": 2009, "round": 1, "overall_pick": 99, "team_abbr": "GSW", "player_id": "curryst01"},
+        {"season": 1959, "round": 1, "overall_pick": 3, "team_abbr": "BOS", "player_id": "noyear01"},
+        # elegido cuando ya jugaba: no es la elección con la que llegó a la liga
+        {"season": 1952, "round": 1, "overall_pick": 5, "team_abbr": "NYK", "player_id": "latepick01"},
     ],
 }
 
@@ -323,7 +330,8 @@ def test_player_search_ignores_accents_and_case_and_escapes_wildcards(client):
     assert get(client, "/players", q="ax\\")["total"] == 0   # ni la barra de escape
     assert get(client, "/players", q="  Kevin Durant  ")["items"][0]["player_id"] == "duranke01"
     get(client, "/players?q=a", 422)
-    for blank in ("   ", "  a ", "'.", "!!", "%%", "__", "a%"):  # al menos 2 letras o números
+    # al menos 2 letras o números, en lo escrito y en la clave («æ.» y «ß.» dan «ae» y «ss», pero son una letra)
+    for blank in ("   ", "  a ", "'.", "!!", "%%", "__", "a%", "æ.", "ß."):
         assert "al menos 2" in errors(client, "/players", q=blank)[0]["msg"]
 
 
@@ -361,6 +369,8 @@ def test_player_detail_with_traded_seasons_and_awards(client):
     ("higgske01", (1978, 3, 57)),     # -1 en la NBA, elegido según BBRef
     ("sabonar01", (1986, 1, 24)),     # elegido dos veces: la última antes de llegar a la liga
     ("oldpick01", (1949, 1, None)),   # ronda conocida, número no
+    ("noyear01", (None, 2, 15)),      # ronda oficial sin año: manda la NBA, aunque BBRef tenga otra
+    ("latepick01", (None, None, None)),  # solo una elección posterior a su debut
 ])
 def test_draft_never_returns_sentinels(client, player_id, draft):
     body = get(client, f"/players/{player_id}")
