@@ -9,7 +9,8 @@ export type AwardCode = AwardWinner['award']
  * generado, un premio nuevo en la API no compila hasta tener aquí su cabecera.
  */
 export const AWARD_SHORT: Record<AwardCode, string> = {
-  mvp: 'MVP', dpoy: 'Defensor', roy: 'Novato', smoy: 'Sexto hombre', mip: 'Más mejorado', clutch_poy: 'Clutch',
+  mvp: 'MVP', finals_mvp: 'MVP Finales', dpoy: 'Defensor', roy: 'Novato', smoy: 'Sexto hombre', mip: 'Más mejorado',
+  clutch_poy: 'Clutch',
 }
 
 /** Los premios en el orden de la API dentro de cada temporada (el de AWARD_SHORT). */

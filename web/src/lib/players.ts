@@ -23,11 +23,13 @@ export interface Honour {
 }
 
 /**
- * Palmarés: premios ganados, All-Star y quintetos ideales, cada uno con sus temporadas. Cada quinteto va con su
- * número (primer y segundo quinteto defensivo, por separado) y en orden: el de la NBA antes que el defensivo, el
- * primero antes que el segundo.
+ * Palmarés: premios ganados, MVP de las Finales, All-Star y quintetos ideales, cada uno con sus temporadas. Cada
+ * quinteto va con su número (primer y segundo quinteto defensivo, por separado) y en orden: el de la NBA antes que el
+ * defensivo, el primero antes que el segundo.
  */
-export function honours(p: Pick<PlayerDetail, 'awards' | 'all_star_seasons' | 'all_league'>): Honour[] {
+export function honours(
+  p: Pick<PlayerDetail, 'awards' | 'finals_mvp_seasons' | 'all_star_seasons' | 'all_league'>,
+): Honour[] {
   const group = <T>(items: T[], key: (x: T) => string, season: (x: T) => number) => {
     const out = new Map<string, number[]>()
     for (const x of items) out.set(key(x), [...(out.get(key(x)) ?? []), season(x)])
@@ -41,6 +43,7 @@ export function honours(p: Pick<PlayerDetail, 'awards' | 'all_star_seasons' | 'a
   const picks = group(sorted, (s) => selectionLabel(s.selection_type, s.team_number), (s) => s.season)
   return [
     ...[...won].map(([award, seasons]) => ({ label: awardLabel(award), seasons })),
+    ...(p.finals_mvp_seasons.length > 0 ? [{ label: awardLabel('finals_mvp'), seasons: p.finals_mvp_seasons }] : []),
     ...(p.all_star_seasons.length > 0 ? [{ label: 'All-Star', seasons: p.all_star_seasons }] : []),
     ...[...picks].map(([label, seasons]) => ({ label, seasons })),
   ]
