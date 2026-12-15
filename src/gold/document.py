@@ -54,6 +54,9 @@ TABLES = {
     "fact_team_season": ("1 fila por equipo, temporada y tipo", "season, season_type, team_abbr", "Balance, SRS, ratings, ritmo, cuatro factores y totales propios y del rival."),
     "fact_playoff_series": ("1 fila por serie", "series_id", "Ronda (por profundidad del cuadro), ganador, perdedor, resultado y fechas."),
     "fact_award_vote": ("1 fila por votado, premio y temporada", "season, award, player_id", "MVP, ROY, DPOY, SMOY, MIP y Clutch, con cuota de voto y ganador."),
+    "fact_finals_mvp": ("1 fila por temporada (1969+)", "season",
+                        ("MVP de las Finales (BBRef; no se publica su votación). `team_abbr`: el equipo con el que jugó "
+                         "la final, el campeón salvo Jerry West en 1969 (LAL la perdió).")),
     "fact_all_league": ("1 fila por jugador seleccionado", "season, selection_type, team_number, player_id", "All-NBA, All-Defense y All-Rookie (1º, 2º y 3º quinteto)."),
     "fact_all_star": ("1 fila por selección All-Star", "season, player_id", ""),
     "fact_draft_pick": ("1 fila por elección del draft",

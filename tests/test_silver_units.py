@@ -30,6 +30,7 @@ from src.silver.games import (
     validate_starters,
 )
 from src.silver.absences import classify
+from src.silver.awards import build_finals_mvp, season_from_label
 from src.silver.player_seasons import _per100_rename, mark_season_totals
 from src.silver.schemas import TEAM_GAMES, _is_competition_ranking, _rank_follows_win_pct, validate
 from src.silver.players import match_players
@@ -1077,6 +1078,46 @@ def test_awards_summary_reports_cache_miss_and_rejections(monkeypatch, tmp_path,
     (tmp_path / "awards" / "end_of_season_teams_2026.csv").unlink()
     scrape_bbref.scrape_awards([2026], force=True)
     assert "quintetos no se escribe (no había CSV previo)" in capsys.readouterr().out
+
+
+def _finals_mvp_row(label: str, player_id: str, name: str, team: str) -> str:
+    return (f'<tr><th data-stat="season">{label}</th><td data-stat="lg_id">NBA</td>'
+            f'<td data-stat="player" data-append-csv="{player_id}">{name}</td>'
+            f'<td data-stat="team_id"><a href="/teams/{team}/2000.html">{team}</a></td></tr>')
+
+
+def test_finals_mvp_from_bronze_to_silver(monkeypatch, tmp_path, capsys):
+    """BBRef da la temporada como '1968-69': Bronze la guarda tal cual y Silver la pasa al año de cierre."""
+    rows = [_finals_mvp_row("1999-00", "onealsh01", "Shaquille O'Neal", "LAL"),
+            _finals_mvp_row("1968-69", "westje01", "Jerry West", "LAL")]
+    page = '<table id="finals_mvp_NBA"><tbody>{}</tbody></table>'
+    monkeypatch.setattr(scrape_bbref, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(paths, "BBREF", tmp_path)
+    with pytest.raises(FileNotFoundError, match="--only finals_mvp"):
+        build_finals_mvp(None)
+    monkeypatch.setattr(scrape_bbref, "fetch", lambda *_a, **_k: page.format("".join(rows)))
+    scrape_bbref.scrape_finals_mvp()
+    assert "OK finals_mvp: 2 temporadas" in capsys.readouterr().out
+    assert pd.read_csv(tmp_path / "awards" / "finals_mvp.csv")["season"].tolist() == ["1999-00", "1968-69"]
+    assert build_finals_mvp(None).to_dict("records") == [
+        {"season": 1969, "player_id": "westje01", "player_name": "Jerry West", "team_abbr": "LAL"},
+        {"season": 2000, "player_id": "onealsh01", "player_name": "Shaquille O'Neal", "team_abbr": "LAL"}]
+    # una página con menos temporadas no pisa el CSV (Bronze no pierde filas)
+    monkeypatch.setattr(scrape_bbref, "fetch", lambda *_a, **_k: page.format(rows[0]))
+    scrape_bbref.scrape_finals_mvp()
+    assert "se conserva el existente" in capsys.readouterr().out
+    assert len(pd.read_csv(tmp_path / "awards" / "finals_mvp.csv")) == 2
+
+
+@pytest.mark.parametrize(("label", "season"), [("1968-69", 1969), ("1999-00", 2000), ("2025-26", 2026)])
+def test_season_from_label(label, season):
+    assert season_from_label(pd.Series([label])).tolist() == [season]
+
+
+@pytest.mark.parametrize("label", ["1999-01", "1999", "99-00", "1999-2000", None])
+def test_season_from_label_rejects_other_forms(label):
+    with pytest.raises(ValueError, match="formato inesperado"):
+        season_from_label(pd.Series([label], dtype="object"))
 
 
 def test_game_minutes_regulation_overtime_and_fallback():

@@ -107,6 +107,7 @@ Inventario completo y verificado de todos los archivos descargados en el proyect
 | `playoffs_advanced/` | **1947 – 2026** | PER, TS%, USG%, WS, BPM y VORP de playoffs | No existía antes de 1997 (nba_api) |
 | `playoffs_per_poss/` | **1974 – 2026** | Por 100 posesiones + ORtg/DRtg individuales en playoffs | No existía |
 | `awards/` | **2026** | Votaciones de premios y quintetos All-NBA/Defense/Rookie | Sumitro llega solo hasta 2025 |
+| `awards/finals_mvp.csv` | **1969 – 2026** | MVP de las Finales (temporada como «1968-69», jugador y equipo) | Ninguna otra fuente lo trae |
 | `salaries/` | **2023 – 2026** | Salario por jugador y equipo | El dataset de salarios acaba en 2022 |
 
 > ⚠️ Las tablas de `playoffs_historical_1947_2026/` y `playoffs_nba_api/playoffs_series_*`/`nba_champions_*` son **obsoletas**.

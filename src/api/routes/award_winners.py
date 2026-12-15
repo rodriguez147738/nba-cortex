@@ -1,4 +1,4 @@
-"""Ganadores reales de los premios individuales (votación de cada temporada, Basketball-Reference).
+"""Ganadores reales de los premios individuales (votación de cada temporada y MVP de las Finales, Basketball-Reference).
 
 No es `/awards/{award}/{season}` (F2/F3, T-20/T-21): esa ruta será el ranking del modelo con su reparto de pesos.
 """
@@ -17,14 +17,23 @@ router = APIRouter(tags=["premios"])
 # lista cerrada (FastAPI rechaza el resto con 422) y, en este orden, el de cada temporada en la respuesta
 AWARDS = list(get_args(AwardCode))
 
+# Los votados que ganaron y el MVP de las Finales, sin votación (no se publica) y con el equipo con el que jugó la
+# final. Solo constantes en el SQL.
+WINNERS = """
+    SELECT season, award, player_id, player_name, award_share, first_place_votes, NULL::VARCHAR[] AS finals_team
+    FROM fact_award_vote WHERE winner
+    UNION ALL
+    SELECT season, 'finals_mvp', player_id, player_name, NULL, NULL, [team_abbr] FROM fact_finals_mvp"""
+
 
 @router.get("/award-winners", response_model=Page[AwardWinner])
 def award_winners(page: PageParams, db: Db,
                   award: Annotated[AwardCode | None, Query(description="Solo este premio")] = None,
                   season: Annotated[int | None, Query(ge=1947, le=2100, description="Solo esta temporada")] = None):
-    """Ganadores de MVP, mejor defensor, mejor novato, sexto hombre, más mejorado y Clutch, de la temporada más
-    reciente a la más antigua y, dentro de cada una, en ese orden. Con empate (mejor novato de 2000), los dos.
-    Traspasados: `teams[]` con sus equipos reales de esa temporada regular, en orden (Mutombo 2001: ATL y PHI)."""
+    """Ganadores de MVP, MVP de las Finales, mejor defensor, mejor novato, sexto hombre, más mejorado y Clutch, de la
+    temporada más reciente a la más antigua y, dentro de cada una, en ese orden. Con empate (mejor novato de 2000), los
+    dos. Traspasados: `teams[]` con sus equipos reales de esa temporada regular, en orden (Mutombo 2001: ATL y PHI).
+    MVP de las Finales: `teams[]` es el equipo con el que jugó la final (Jerry West 1969: LAL, que la perdió)."""
     filters, params = "", []
     if award is not None:
         filters, params = filters + " AND award = ?", [*params, award]
@@ -36,12 +45,12 @@ def award_winners(page: PageParams, db: Db,
                    COALESCE(list(team_abbr ORDER BY stint) FILTER (WHERE NOT is_season_total),
                             list(team_abbr) FILTER (WHERE is_season_total)) AS teams
             FROM fact_player_season WHERE season_type = 'regular' GROUP BY season, player_id
-        )
-        SELECT w.season, w.award, w.player_id, w.player_name, COALESCE(t.teams, []) AS teams, w.award_share,
-               w.first_place_votes
-        FROM fact_award_vote w LEFT JOIN teams t USING (season, player_id)
-        WHERE w.winner{filters}
+        ), w AS ({WINNERS})
+        SELECT w.season, w.award, w.player_id, w.player_name, COALESCE(w.finals_team, t.teams, []) AS teams,
+               w.award_share, w.first_place_votes
+        FROM w LEFT JOIN teams t USING (season, player_id)
+        WHERE TRUE{filters}
         ORDER BY w.season DESC, list_position(?, w.award), w.player_name, w.player_id
         LIMIT ? OFFSET ?""", [*params, AWARDS, page.limit, page.offset])
-    total = scalar(db, f"SELECT COUNT(*) FROM fact_award_vote WHERE winner{filters}", params)
+    total = scalar(db, f"SELECT COUNT(*) FROM ({WINNERS}) WHERE TRUE{filters}", params)
     return {"items": items, "total": total}

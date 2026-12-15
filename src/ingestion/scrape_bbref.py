@@ -6,14 +6,16 @@ Descarga lo que ninguna otra fuente Bronze cubre completo:
                          incompletos antes de 1955 e IDs NBA, no de BBRef).
   2. playoffs_advanced/  Métricas avanzadas de Playoffs (PER, TS%, USG%, WS, BPM, VORP...).
   3. playoffs_per_poss/  Estadísticas por 100 posesiones + ORtg/DRtg individuales de Playoffs (1974-2026).
-  4. awards/             Votaciones de premios y quintetos de 2026 (Sumitro llega solo hasta 2025).
+  4. awards/             Votaciones de premios y quintetos de 2026 (Sumitro llega solo hasta 2025) y MVP de las
+                         Finales 1969-2026 (finals_mvp.csv; no lo trae ninguna otra fuente).
   5. salaries/           Salarios por jugador y equipo 2023-2026 (el dataset de salarios acaba en 2022).
   6. standings/          Clasificación final de temporada regular 1947-2026: conferencia, división, orden y balance
                          (nba_api solo la tiene desde 1997).
 
 Respeta el límite de BBRef (20 peticiones/min): 1 petición cada 4 s y caché de HTML en _html_cache/
 (gzip), así que relanzar el script no vuelve a descargar nada.
-Uso:  python -m src.ingestion.scrape_bbref [--only playoffs|awards|salaries|standings] [--from 1947] [--to 2026] [--force]
+Uso:  python -m src.ingestion.scrape_bbref [--only playoffs|awards|finals_mvp|salaries|standings] [--from 1947]
+      [--to 2026] [--force]
 --force regenera los CSV existentes SOLO desde la caché (sin red) y nunca sustituye un CSV por uno con menos
 filas, columnas o equipos: Bronze es la verdad histórica y una página incompleta no debe pisarla.
 """
@@ -339,6 +341,21 @@ def scrape_awards(seasons: list[int], force: bool = False) -> None:
         print(f"  {status} awards {season}: votos {results['votos']}, quintetos {results['quintetos']}")
 
 
+def scrape_finals_mvp(force: bool = False) -> None:
+    """MVP de las Finales de la NBA desde 1969: una sola página con todos (ni Sumitro ni las páginas de premios de
+    cada temporada lo traen). Se guarda como lo da BBRef: `season` es la etiqueta '1968-69' y Silver la pasa al año
+    de cierre. Es una lista que crece cada año, así que se reescribe siempre (safe_write no deja perder filas)."""
+    out = OUT_DIR / "awards"
+    out.mkdir(parents=True, exist_ok=True)
+    html = fetch("/awards/finals_mvp.html", cache_only=force)
+    if html is None:
+        print("  -- finals_mvp: sin página")
+        return
+    df = parse_table(html, "finals_mvp_NBA")
+    if safe_write(df, out / "finals_mvp.csv", group_col="lg_id", key_cols=("season",), unique_keys=("season",)):
+        print(f"  OK finals_mvp: {len(df)} temporadas")
+
+
 def scrape_salaries(seasons: list[int], force: bool = False) -> None:
     abbrev = pd.read_csv(PROJECT_ROOT / "data" / "bronze" / "kaggle_sumitro_stats" / "Team Abbrev.csv")
     out = OUT_DIR / "salaries"
@@ -426,7 +443,7 @@ def scrape_standings(first: int, last: int, force: bool = False) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
-    parser.add_argument("--only", choices=["playoffs", "awards", "salaries", "standings"])
+    parser.add_argument("--only", choices=["playoffs", "awards", "finals_mvp", "salaries", "standings"])
     parser.add_argument("--from", dest="first", type=int, default=1947)
     parser.add_argument("--to", dest="last", type=int, default=2026)
     parser.add_argument("--force", action="store_true",
@@ -434,6 +451,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.only in (None, "awards"):
         scrape_awards([2026], force=args.force)
+    if args.only in (None, "finals_mvp"):
+        scrape_finals_mvp(force=args.force)
     if args.only in (None, "salaries"):
         scrape_salaries([2023, 2024, 2025, 2026], force=args.force)
     if args.only in (None, "playoffs"):

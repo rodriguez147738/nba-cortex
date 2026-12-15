@@ -212,8 +212,8 @@ class Selection(BaseModel):
 
 
 # premios con ganador real en /award-winners (lista cerrada: la web los nombra todos); en este orden dentro de cada
-# temporada
-AwardCode = Literal["mvp", "dpoy", "roy", "smoy", "mip", "clutch_poy"]
+# temporada. finals_mvp = MVP de las Finales (desde 1969)
+AwardCode = Literal["mvp", "finals_mvp", "dpoy", "roy", "smoy", "mip", "clutch_poy"]
 
 
 class AwardWinner(BaseModel):
@@ -221,8 +221,11 @@ class AwardWinner(BaseModel):
     award: AwardCode
     player_id: str
     player_name: str
-    teams: list[str]  # sus equipos de esa temporada regular en orden (traspasados: todos, nunca TOT)
-    award_share: float | None  # puntos obtenidos / máximos (0-1); null si no consta la votación
+    # sus equipos de esa temporada regular en orden (traspasados: todos, nunca TOT); en el MVP de las Finales, el
+    # equipo con el que jugó la final
+    teams: list[str]
+    # puntos obtenidos / máximos (0-1); null si no consta la votación (nunca en el MVP de las Finales: no se publica)
+    award_share: float | None
     first_place_votes: float | None
 
 
@@ -269,6 +272,7 @@ class PlayerDetail(BaseModel):
     awards: list[AwardVote]
     all_league: list[Selection]
     all_star_seasons: list[int]
+    finals_mvp_seasons: list[int]  # temporadas en las que fue MVP de las Finales (desde 1969)
 
 
 # --- equipos --------------------------------------------------------------------------------------------------------

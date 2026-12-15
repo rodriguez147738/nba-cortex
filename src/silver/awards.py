@@ -64,6 +64,32 @@ def build_award_votes(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     return df.sort_values(["season", "award", "points_won"], ascending=[True, True, False]).reset_index(drop=True)
 
 
+def season_from_label(labels: pd.Series) -> pd.Series:
+    """'1968-69' -> 1969 (año de cierre; '1999-00' -> 2000). Falla con cualquier otra forma."""
+    parts = labels.str.extract(r"^(\d{4})-(\d{2})$").astype("float64")
+    season = parts[0] + 1
+    bad = parts.isna().any(axis=1) | (season % 100 != parts[1])
+    if bad.any():
+        raise ValueError(f"Temporadas con un formato inesperado: {labels[bad].tolist()[:3]}")
+    return season.astype("int64")
+
+
+def build_finals_mvp(_con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """MVP de las Finales (BBRef, desde 1969): una fila por temporada. `team_abbr` es el equipo con el que jugó la
+    final: el campeón, salvo Jerry West en 1969 (sus Lakers la perdieron con Boston). Lee el CSV de Bronze
+    directamente: no necesita la conexión, que reciben todas las funciones de Silver."""
+    file = paths.BBREF / "awards" / "finals_mvp.csv"
+    if not file.exists():
+        raise FileNotFoundError(f"Falta {file}: python -m src.ingestion.scrape_bbref --only finals_mvp")
+    bb = pd.read_csv(file, dtype=str)
+    bb = bb[bb["lg_id"] == "NBA"]
+    df = pd.DataFrame({
+        "season": season_from_label(bb["season"]), "player_id": bb["player_id"], "player_name": bb["player"],
+        "team_abbr": bb["team_abbr_link"].fillna(bb["team_id"]),
+    })
+    return df.sort_values("season").reset_index(drop=True)
+
+
 def build_all_league_teams(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     sumi = con.execute(
         f"""

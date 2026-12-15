@@ -64,6 +64,7 @@ SILVER_TABLES: list[SilverTable] = [
     SilverTable("champions", lambda c: playoffs.build_champions(c.execute("SELECT * FROM silver_playoff_series").df()),
                 schemas.CHAMPIONS, "silver_champions"),
     SilverTable("award_votes", awards.build_award_votes, schemas.AWARD_VOTES, "silver_award_votes"),
+    SilverTable("finals_mvp", awards.build_finals_mvp, schemas.FINALS_MVP, "silver_finals_mvp"),
     SilverTable("all_league_teams", awards.build_all_league_teams, schemas.ALL_LEAGUE_TEAMS, "silver_all_league_teams"),
     SilverTable("all_star_selections", awards.build_all_star, None, "silver_all_star_selections"),
     SilverTable("draft_picks", awards.build_draft_picks, None, "silver_draft_picks"),
