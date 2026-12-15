@@ -791,7 +791,8 @@ main.container {
   padding: 6px 12px;
 }
 
-.date-picker input {
+.date-picker input,
+.date-picker select {
   font: inherit;
   padding: 6px 10px;
   border: 1px solid var(--line);

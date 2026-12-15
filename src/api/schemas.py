@@ -244,6 +244,7 @@ class Draft(BaseModel):
     season: int  # año del draft (junio): el de cierre de la temporada que acaba de terminar
     previous: int | None  # draft anterior y siguiente con datos
     next: int | None
+    years: list[int]  # todos los drafts con datos, del más reciente al primero (para elegir uno sin pasar de uno en uno)
     picks: list[DraftPick]  # por ronda y número de elección; las no numeradas, al final de su ronda
 
 

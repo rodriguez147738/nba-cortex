@@ -30,7 +30,7 @@ por defecto `http://127.0.0.1:8000`).
 | `/equipo/:teamAbbr/:season` | Balance, puesto, rendimiento, series de playoffs y plantilla |
 | `/playoffs/:season` y `/playoffs/:season/:seriesId` | Cuadro de playoffs y partidos de una serie |
 | `/lideres/:season` (`/lideres` = última temporada terminada) | Líderes por estadística, promedio o total y fase |
-| `/draft/:season` (`/draft` = el último) | Elecciones del draft de ese año, con el equipo de la temporada siguiente |
+| `/draft/:season` (`/draft` = el último) | Elecciones del draft de ese año, con el equipo de la temporada siguiente; paso al anterior y al siguiente y selector de año |
 | `/premios?ver=` | Campeones y premios: todo por temporada, solo los campeones (`campeones`) o un premio (`mvp`, `dpoy`, `roy`, `smoy`, `mip`, `clutch_poy`) |
 | `/buscar?q=` | Búsqueda de jugadores |
 

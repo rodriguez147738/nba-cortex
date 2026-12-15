@@ -119,6 +119,7 @@ def test_every_draft_links_its_teams(client):
                 assert franchise[(p["team_season"], p["team_abbr"])] == franchise[(season, p["team_abbr"])], p
         season = body["next"]
     assert seen == list(range(1947, seen[-1] + 1)) == sorted(expected) and seen[-1] >= 2026
+    assert body["years"] == seen[::-1]  # el selector de año ofrece todos, del más reciente al primero
     assert unlinked <= {(2026, "CHA")}
     # elegido dos veces en el mismo draft (BBRef): salen las dos elecciones
     voight = [(p["round"], p["overall_pick"], p["team_abbr"]) for p in get(client, "/draft/1969")["picks"]

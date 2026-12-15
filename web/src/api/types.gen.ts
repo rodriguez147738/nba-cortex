@@ -39,6 +39,7 @@ export interface Draft {
   season: number;
   previous: number | null;
   next: number | null;
+  years: number[];
   picks: DraftPick[];
 }
 

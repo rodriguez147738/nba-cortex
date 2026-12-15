@@ -238,7 +238,7 @@ export const search: Page<PlayerSearchItem> = {
 // una elección sin número de un equipo sin temporada en Gold (como 'CHA' en el draft de 2026) y, al final del draft,
 // una sin ronda (como las 17 de 1949)
 export const draft2003: Draft = {
-  season: 2003, previous: 2002, next: null,
+  season: 2003, previous: 2002, next: null, years: [2003, 2002, 1980],
   picks: [
     { round: 1, overall_pick: 1, team_abbr: 'CLE', team_season: 2004, player_id: 'jamesle01',
       player_name: 'LeBron James', college: null },

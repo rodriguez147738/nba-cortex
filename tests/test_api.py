@@ -484,6 +484,8 @@ def test_player_detail_with_traded_seasons_and_awards(client):
 def test_draft_by_round_with_links_only_where_they_exist(client):
     body = get(client, "/draft/2016")
     assert (body["season"], body["previous"], body["next"]) == (2016, 2015, None)
+    # todos los drafts con datos, del más reciente al primero, para elegir uno (con huecos: el anterior a 2015 es 2009)
+    assert body["years"] == [2016, 2015, 2009, 1986, 1985, 1978, 1959, 1952]
     # por ronda y número; la no numerada, al final de su ronda, y la que no tiene ronda, al final del draft (aunque su
     # nombre vaya antes). Sin ficha (nunca jugaron): sin player_id. El equipo enlaza a la temporada siguiente al draft
     # o, si no existe, a la del draft (GSW y CLE 2016); SEA, a ninguna

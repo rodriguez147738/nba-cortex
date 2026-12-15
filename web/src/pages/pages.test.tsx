@@ -74,6 +74,9 @@ describe('jugador', () => {
     expect(rows[1]).toHaveClass('sub-row')
     expect(screen.getByText('2007 · 1.ª ronda · n.º 2')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Palmarés' })).getByText('MVP')).toBeInTheDocument()
+    // el quinteto, con su número en el nombre (no «mejor quinteto» con un 1.º aparte)
+    expect(bodyRows(screen.getByRole('table', { name: 'Quintetos ideales' })).map(cells))
+      .toEqual([['2013-14', 'Primer quinteto de la NBA']])
   })
 
   it('cambia a playoffs', async () => {
@@ -576,6 +579,21 @@ describe('draft', () => {
     expect(within(pager).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]))
       .toEqual([['← 2002', '/draft/2002']])
     expect(screen.getByRole('link', { name: 'temporada 2002-03' })).toHaveAttribute('href', '/temporada/2003')
+  })
+
+  it('se elige cualquier año en el selector, sin pasar de uno en uno', async () => {
+    mockApi({ '/draft/2003': draft2003, '/draft/1980': { ...draft2003, season: 1980, previous: null, next: 2002 } })
+    renderAt('/draft/2003')
+    const year = await screen.findByRole('combobox', { name: 'Ir al draft de otro año' })
+    expect(year).toHaveValue('2003')
+    expect(within(year).getAllByRole('option').map((o) => o.textContent)).toEqual(['2003', '2002', '1980'])
+    const user = userEvent.setup()
+    await user.selectOptions(year, '1980')
+    // elegir no basta: navega al pulsar «Ir» (con el teclado se recorre la lista sin cargar cada año)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Draft de 2003')
+    await user.click(screen.getByRole('button', { name: 'Ir' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Draft de 1980' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ir al draft de otro año' })).toHaveValue('1980')
   })
 
   it('/draft lleva al de la última temporada terminada', async () => {

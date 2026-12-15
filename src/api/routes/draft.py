@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path
 
-from src.api.db import rows, scalar
+from src.api.db import rows
 from src.api.routes import NOT_FOUND, Db
 from src.api.schemas import Draft
 
@@ -30,6 +30,7 @@ def draft(season: Annotated[int, Path(ge=1947, le=2100, description="Año del dr
         ORDER BY d.round NULLS LAST, d.overall_pick NULLS LAST, d.player_name, d.player_id""", [season])
     if not picks:
         raise HTTPException(404, f"No hay draft de {season}")
-    previous = scalar(db, "SELECT MAX(season) FROM fact_draft_pick WHERE season < ?", [season])
-    following = scalar(db, "SELECT MIN(season) FROM fact_draft_pick WHERE season > ?", [season])
-    return {"season": season, "previous": previous, "next": following, "picks": picks}
+    years = [r["season"] for r in rows(db, "SELECT DISTINCT season FROM fact_draft_pick ORDER BY season DESC")]
+    previous = max((y for y in years if y < season), default=None)
+    following = min((y for y in years if y > season), default=None)
+    return {"season": season, "previous": previous, "next": following, "years": years, "picks": picks}

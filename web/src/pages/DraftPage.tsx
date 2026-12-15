@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 
 import { ApiError, endpoints } from '../api/client'
 import type { Draft, DraftPick } from '../api/types.gen'
@@ -31,10 +31,34 @@ const columns: Column<DraftPick>[] = [
   { key: 'college', label: 'Universidad', title: 'Universidad o procedencia', value: (p) => p.college },
 ]
 
+/**
+ * Salto a cualquier draft, como el selector de día: navega al enviar (botón «Ir» o Enter), no al cambiar la opción,
+ * para poder recorrer la lista con el teclado sin cargar cada año por el camino.
+ */
+function YearPicker({ draft }: { draft: Draft }) {
+  const navigate = useNavigate()
+  return (
+    <form className="date-picker" onSubmit={(e) => {
+      e.preventDefault()
+      const year = Number(new FormData(e.currentTarget).get('year'))
+      if (draft.years.includes(year) && year !== draft.season) navigate(to.draft(year))
+    }}>
+      <label>
+        <span className="visually-hidden">Ir al draft de otro año</span>
+        <select name="year" defaultValue={draft.season}>
+          {draft.years.map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+      </label>
+      <button type="submit" className="button secondary">Ir</button>
+    </form>
+  )
+}
+
 function DraftPager({ draft }: { draft: Draft }) {
   return (
     <nav className="pager" aria-label="Otros drafts">
       {draft.previous !== null ? <Link to={to.draft(draft.previous)} rel="prev">← {draft.previous}</Link> : <span />}
+      <YearPicker draft={draft} />
       {draft.next !== null ? <Link to={to.draft(draft.next)} rel="next">{draft.next} →</Link> : <span />}
     </nav>
   )

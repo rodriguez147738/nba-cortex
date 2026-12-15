@@ -86,7 +86,19 @@ test('draft de 2003: por orden, con su equipo de la temporada siguiente', async 
   await expect(rows.nth(1).getByRole('link', { name: 'CLE' })).toHaveAttribute('href', '/equipo/CLE/2004')
   await page.getByRole('link', { name: '2004 →' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Draft de 2004')
+  // cualquier año desde el selector, sin pasar de uno en uno
+  await page.getByRole('combobox', { name: 'Ir al draft de otro año' }).selectOption('1980')
+  await page.getByRole('button', { name: 'Ir' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Draft de 1980')
   expect(errors).toEqual([])
+})
+
+test('palmarés: Alvin Robertson, segundo quinteto de la NBA en 1986 (no el primero)', async ({ page }) => {
+  await page.goto('/jugador/roberal01')
+  const palmares = page.getByRole('region', { name: 'Palmarés' })
+  await expect(palmares.getByRole('listitem').filter({ hasText: 'Segundo quinteto de la NBA' })).toContainText('1985-86')
+  await expect(palmares).not.toContainText('Primer quinteto de la NBA')
+  await expect(palmares.getByRole('listitem').filter({ hasText: 'Primer quinteto defensivo' })).toContainText('2×')
 })
 
 test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', async ({ page }) => {
