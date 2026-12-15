@@ -28,7 +28,8 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-11 | Modelo de probabilidad de victoria por partido (LogReg/XGBoost + Brier por época, validación temporal) | F1 | Codex | Claude | pendiente |
 | T-12 | Simulador Montecarlo de playoffs partido a partido (10.000 simulaciones vectorizadas, formato de serie por época) | F1 | Codex | Claude | pendiente |
 | T-13 | API FastAPI de solo lectura: partidos, día, jugador, equipo, playoffs (`docs/contratos_api.md`) | F4 | Claude | Codex | hecha (PR #6) |
-| T-14 | Web (React + Vite + TypeScript) sobre la API: día, partido, jugador, equipo-temporada, cuadro de playoffs | F4 | Claude | Codex | en revisión (Codex + Antigravity) |
+| T-14 | Web (React + Vite + TypeScript) sobre la API: día, partido, jugador, equipo-temporada, cuadro de playoffs | F4 | Claude | Codex | hecha (PR #7) |
+| T-36 | Draft de cada año y campeones y premios (MVP, mejor defensor, novato, sexto hombre, más mejorado, Clutch): API (`/draft/{season}`, `/award-winners`) y web | F4 | Claude | Codex | en revisión (Codex + Antigravity) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |

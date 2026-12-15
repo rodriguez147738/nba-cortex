@@ -1,7 +1,7 @@
 // Respuestas de la API para los tests, tipadas con el contrato (types.gen.ts): si la API cambia, no compilan.
 import type {
-  GameDays, GameDetail, GameSummary, LeadersPage, Page, PlayerBox, PlayerDetail, PlayerSearchItem, PlayerSeason,
-  PlayoffBracket, Season, SeasonDetail, Series, SeriesGame, Standing, TeamBox, TeamSeasonDetail,
+  AwardWinner, Draft, GameDays, GameDetail, GameSummary, LeadersPage, Page, PlayerBox, PlayerDetail, PlayerSearchItem,
+  PlayerSeason, PlayoffBracket, Season, SeasonDetail, Series, SeriesGame, Standing, TeamBox, TeamSeasonDetail,
 } from '../api/types.gen'
 
 export const seasons: Page<Season> = {
@@ -231,6 +231,61 @@ export const search: Page<PlayerSearchItem> = {
       hall_of_fame: false },
     { player_id: 'curryde01', player_name: 'Dell Curry', position: 'G', from_season: 1987, to_season: 2002,
       hall_of_fame: false },
+  ],
+}
+
+// el n.º 1 y el 2 con su equipo de la temporada siguiente; uno que nunca jugó (sin ficha); al final de su ronda,
+// una elección sin número de un equipo sin temporada en Gold (como 'CHA' en el draft de 2026) y, al final del draft,
+// una sin ronda (como las 17 de 1949)
+export const draft2003: Draft = {
+  season: 2003, previous: 2002, next: null, years: [2003, 2002, 1980],
+  picks: [
+    { round: 1, overall_pick: 1, team_abbr: 'CLE', team_season: 2004, player_id: 'jamesle01',
+      player_name: 'LeBron James', college: null },
+    { round: 1, overall_pick: 2, team_abbr: 'DET', team_season: 2004, player_id: 'milicda01',
+      player_name: 'Darko Miličić', college: null },
+    { round: 2, overall_pick: 34, team_abbr: 'LAC', team_season: 2004, player_id: null,
+      player_name: 'Elegido sin ficha', college: 'Duke' },
+    { round: 2, overall_pick: null, team_abbr: 'XXX', team_season: null, player_id: null,
+      player_name: 'Elegido sin número', college: null },
+    { round: null, overall_pick: null, team_abbr: 'BOS', team_season: 2004, player_id: 'sinronda01',
+      player_name: 'Elegido sin ronda', college: null },
+  ],
+}
+
+export const season2000: Season = {
+  season: 2000, league: 'NBA', era: 3, era_name: 'E3', season_complete: true, n_teams: 29, champion_abbr: 'LAL',
+  runner_up_abbr: 'IND', finals_result: '4-2',
+}
+
+/** El listado de temporadas con 1999-00 (la del empate en mejor novato), en el orden de la API. */
+export const seasonsWith2000: Page<Season> = {
+  total: 4, items: [seasons.items[0], seasons.items[1], season2000, seasons.items[2]],
+}
+
+const winner = (w: Partial<AwardWinner> & Pick<AwardWinner, 'season' | 'award' | 'player_id' | 'player_name'>):
+  AwardWinner => ({ teams: [], award_share: null, first_place_votes: null, ...w })
+
+// de la más reciente a la más antigua y, en cada temporada, en el orden de los premios (como la API); mejor novato de
+// 2000 empatado; Mutombo traspasado en 2001 y Magic Johnson en 1989, con votos repartidos (42,5): no están en el
+// listado de temporadas, así que no salen en «todos»
+export const awardWinners: Page<AwardWinner> = {
+  total: 8,
+  items: [
+    winner({ season: 2016, award: 'mvp', player_id: 'curryst01', player_name: 'Stephen Curry', teams: ['GSW'],
+      award_share: 1, first_place_votes: 131 }),
+    winner({ season: 2016, award: 'roy', player_id: 'townska01', player_name: 'Karl-Anthony Towns', teams: ['MIN'],
+      award_share: 1, first_place_votes: 130 }),
+    winner({ season: 2001, award: 'dpoy', player_id: 'mutomdi01', player_name: 'Dikembe Mutombo',
+      teams: ['ATL', 'PHI'], award_share: 0.39, first_place_votes: 48 }),
+    winner({ season: 2000, award: 'roy', player_id: 'brandel01', player_name: 'Elton Brand', teams: ['CHI'],
+      award_share: 0.479, first_place_votes: 58 }),
+    winner({ season: 2000, award: 'roy', player_id: 'francst01', player_name: 'Steve Francis', teams: ['HOU'],
+      award_share: 0.479, first_place_votes: 58 }),
+    winner({ season: 1989, award: 'mvp', player_id: 'johnsma02', player_name: 'Magic Johnson', teams: ['LAL'],
+      award_share: 0.782, first_place_votes: 42.5 }),
+    winner({ season: 1955, award: 'roy', player_id: 'pettibo01', player_name: 'Bob Pettit', teams: ['MLH'] }),
+    winner({ season: 1950, award: 'roy', player_id: 'grozaal01', player_name: 'Alex Groza', teams: ['INO'] }),
   ],
 }
 

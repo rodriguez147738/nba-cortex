@@ -56,6 +56,8 @@ function QuickLinks({ seasons }: { seasons: Season[] }) {
         {current && item(to.season(current.season), 'Temporada en curso', seasonLabel(current.season))}
         {item('/dia', 'Último día con partidos', 'Calendario')}
         {latest && item(to.leaders(latest.season), 'Líderes de la última temporada', seasonLabel(latest.season))}
+        {latest && item(to.draft(latest.season), 'Último draft', String(latest.season))}
+        {item(to.awards(), 'MVP, mejor defensor, mejor novato…', 'Campeones y premios')}
       </ul>
     </aside>
   )

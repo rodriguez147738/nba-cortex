@@ -19,11 +19,21 @@ export function LatestDayRedirect() {
   return <Navigate replace to={to.day(target)} />
 }
 
-/** /lideres → la última temporada terminada. */
-export function LatestLeadersRedirect() {
+/** La última temporada terminada (o, si no hay ninguna, la primera del listado). */
+function LatestCompleteSeason({ href }: { href: (season: number) => string }) {
   const state = useApi<Page<Season>>(endpoints.seasons())
   if (state.status === 'error') return <ErrorView error={state.error} />
   if (state.status !== 'success') return <Loading />
   const season = state.data.items.find((s) => s.season_complete) ?? state.data.items[0]
-  return season ? <Navigate replace to={to.leaders(season.season)} /> : <Navigate replace to={to.home()} />
+  return season ? <Navigate replace to={href(season.season)} /> : <Navigate replace to={to.home()} />
+}
+
+/** /lideres → la última temporada terminada. */
+export function LatestLeadersRedirect() {
+  return <LatestCompleteSeason href={(season) => to.leaders(season)} />
+}
+
+/** /draft → el último draft: el del verano en que acabó la última temporada terminada. */
+export function LatestDraftRedirect() {
+  return <LatestCompleteSeason href={to.draft} />
 }

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useParams } from 'react-router'
+import { useState, type ReactNode } from 'react'
+import { Link, useParams } from 'react-router'
 
 import { ApiError, endpoints } from '../api/client'
 import type { AwardVote, PlayerDetail, PlayerSeason, Selection } from '../api/types.gen'
@@ -8,10 +8,10 @@ import { Async, ErrorView } from '../components/Async'
 import { SeasonLink, TeamLink } from '../components/links'
 import { StatTable, type Column } from '../components/StatTable'
 import { Segmented } from '../components/Tabs'
-import { day, height, int, num, pct, seasonLabel, weight } from '../lib/format'
+import { day, height, int, num, pct, seasonLabel, votes, weight } from '../lib/format'
 import { awardLabel, selectionLabel } from '../lib/labels'
 import { draftText, honours, isTradedPart, isTradedTotal } from '../lib/players'
-import { isPlayerId } from '../lib/routes'
+import { isPlayerId, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
 const seasonColumns: Column<PlayerSeason>[] = [
@@ -51,7 +51,7 @@ const awardColumns: Column<AwardVote>[] = [
   { key: 'share', label: '% votos', title: 'Porcentaje de los puntos de voto posibles', numeric: true,
     value: (a) => a.award_share, render: (a) => pct(a.award_share) },
   { key: 'first', label: '1.os votos', title: 'Votos al primer puesto', numeric: true,
-    value: (a) => a.first_place_votes, render: (a) => int(a.first_place_votes) },
+    value: (a) => a.first_place_votes, render: (a) => votes(a.first_place_votes) },
   { key: 'winner', label: 'Ganador', value: (a) => (a.winner ? 1 : 0),
     render: (a) => (a.winner ? <span className="badge ok">Ganador</span> : '') },
 ]
@@ -59,9 +59,8 @@ const awardColumns: Column<AwardVote>[] = [
 function Selections({ selections }: { selections: Selection[] }) {
   const columns: Column<Selection>[] = [
     { key: 'season', label: 'Temporada', value: (s) => s.season, render: (s) => <SeasonLink season={s.season} /> },
-    { key: 'type', label: 'Selección', value: (s) => selectionLabel(s.selection_type) },
-    { key: 'team', label: 'Quinteto', numeric: true, value: (s) => s.team_number,
-      render: (s) => (s.team_number ? `${s.team_number}.º` : '—') },
+    // el número va en el nombre: «Segundo quinteto de la NBA», no «Mejor quinteto» con un 2.º aparte
+    { key: 'type', label: 'Quinteto', value: (s) => selectionLabel(s.selection_type, s.team_number) },
   ]
   return <StatTable caption="Quintetos ideales" columns={columns} rows={selections} sortable={false}
     rowKey={(s) => `${s.season}-${s.selection_type}-${s.team_number}`} />
@@ -74,14 +73,15 @@ function PlayerView({ p }: { p: PlayerDetail }) {
   const [type, setType] = useState<'regular' | 'playoffs'>(hasRegular ? 'regular' : 'playoffs')
   const rows = p.seasons.filter((s) => s.season_type === type)
   const palmares = honours(p)
-  const facts: [string, string][] = [
+  const facts: [string, ReactNode][] = [
     ['Posición', p.position ?? '—'],
     ['Nacimiento', p.birth_date ? day(p.birth_date) : '—'],
     ['País', p.country ?? '—'],
     ['Altura', height(p.height_in)],
     ['Peso', weight(p.weight_lb)],
     ['Universidad', p.colleges ?? '—'],
-    ['Draft', draftText(p)],
+    // con año, a la página de ese draft
+    ['Draft', p.draft_year !== null ? <Link to={to.draft(p.draft_year)}>{draftText(p)}</Link> : draftText(p)],
   ]
   const career = p.from_season && p.to_season
     ? `${seasonLabel(p.from_season)} a ${seasonLabel(p.to_season)}` : null

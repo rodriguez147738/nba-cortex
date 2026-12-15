@@ -4,9 +4,13 @@ import { Link } from 'react-router'
 import { seasonLabel } from '../lib/format'
 import { to } from '../lib/routes'
 
-/** Jugador: enlace a su ficha si la tiene (los novatos de la temporada en curso pueden no tenerla). */
-export function PlayerLink({ id, name }: { id: string | null | undefined; name: string }) {
-  return id ? <Link to={to.player(id)}>{name}</Link> : <span title="Sin ficha todavía">{name}</span>
+/**
+ * Jugador: enlace a su ficha si la tiene (los novatos de la temporada en curso pueden no tenerla; los drafteados que
+ * nunca jugaron, tampoco). `missing`: por qué no la tiene.
+ */
+export function PlayerLink({ id, name, missing = 'Sin ficha todavía' }: { id: string | null | undefined; name: string;
+  missing?: string }) {
+  return id ? <Link to={to.player(id)}>{name}</Link> : <span title={missing}>{name}</span>
 }
 
 /** Equipo en una temporada. "TOT" (temporada completa de un traspasado) no es un equipo: nunca se enlaza. */

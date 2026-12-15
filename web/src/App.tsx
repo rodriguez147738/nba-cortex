@@ -1,14 +1,16 @@
 import { BrowserRouter, Route, Routes } from 'react-router'
 
 import { Layout } from './components/Layout'
+import { AwardsPage } from './pages/AwardsPage'
 import { DayPage } from './pages/DayPage'
+import { DraftPage } from './pages/DraftPage'
 import { GamePage } from './pages/GamePage'
 import { HomePage } from './pages/HomePage'
 import { LeadersPage } from './pages/LeadersPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { PlayerPage } from './pages/PlayerPage'
 import { PlayoffsPage } from './pages/PlayoffsPage'
-import { LatestDayRedirect, LatestLeadersRedirect } from './pages/Redirects'
+import { LatestDayRedirect, LatestDraftRedirect, LatestLeadersRedirect } from './pages/Redirects'
 import { SearchPage } from './pages/SearchPage'
 import { SeasonPage } from './pages/SeasonPage'
 import { SeriesPage } from './pages/SeriesPage'
@@ -30,6 +32,9 @@ export function AppRoutes() {
         <Route path="playoffs/:season/:seriesId" element={<SeriesPage />} />
         <Route path="lideres" element={<LatestLeadersRedirect />} />
         <Route path="lideres/:season" element={<LeadersPage />} />
+        <Route path="draft" element={<LatestDraftRedirect />} />
+        <Route path="draft/:season" element={<DraftPage />} />
+        <Route path="premios" element={<AwardsPage />} />
         <Route path="buscar" element={<SearchPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

@@ -61,13 +61,28 @@ const AWARDS: Record<string, string> = {
 }
 export const awardLabel = (code: string) => lookup(AWARDS, code)
 
+// Quintetos ideales, en este orden. Cada uno tiene su número (All-NBA: 1.º, 2.º y 3.º): «mejor quinteto» sería solo el
+// primero, así que el número va siempre en el nombre
 const SELECTIONS: Record<string, string> = {
-  'All-NBA': 'Mejor quinteto de la NBA',
-  'All-BAA': 'Mejor quinteto de la BAA',
-  'All-Defense': 'Mejor quinteto defensivo',
-  'All-Rookie': 'Mejor quinteto de novatos',
+  'All-NBA': 'quinteto de la NBA',
+  'All-BAA': 'quinteto de la BAA',
+  'All-Defense': 'quinteto defensivo',
+  'All-Rookie': 'quinteto de novatos',
 }
-export const selectionLabel = (code: string) => lookup(SELECTIONS, code)
+export const SELECTION_CODES = Object.keys(SELECTIONS)
+const NTH_TEAM = ['Primer', 'Segundo', 'Tercer']
+
+/**
+ * "Segundo quinteto de la NBA" (Alvin Robertson, 1986). Un quinteto o un número que no se conoce, tal cual con su
+ * número: "All-Europe (4.º)".
+ */
+export function selectionLabel(code: string, team: number | null): string {
+  const name = SELECTIONS[code]
+  const nth = team !== null ? NTH_TEAM[team - 1] : undefined
+  if (name && nth) return `${nth} ${name}`
+  const base = name ? name.charAt(0).toUpperCase() + name.slice(1) : code
+  return team !== null ? `${base} (${team}.º)` : base
+}
 
 const ABSENCE_STATUS: Record<string, string> = {
   dnp: 'No jugó',

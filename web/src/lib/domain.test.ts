@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  durant, finals2016, g7, g7Detail, gsw2016, oldGame, playoffs1954, playoffs2016, regularGame, season1955, season2016,
-  undrafted,
+  awardWinners, durant, finals2016, g7, g7Detail, gsw2016, oldGame, playoffs1954, playoffs2016, regularGame, season1955,
+  season2016, undrafted,
 } from '../test/fixtures'
+import { readAwardsView, winnersBySeason } from './awards'
 import { filledStats, gameTag, ratio, shots, winnerSide } from './games'
-import { isStat } from './labels'
+import { isStat, selectionLabel } from './labels'
 import { leadersQueryString, leaderValue, readLeadersQuery } from './leaders'
 import { draftText, honours, isTradedPart, isTradedTotal } from './players'
 import { bracketOrder, rounds, seriesRows } from './playoffs'
@@ -76,9 +77,36 @@ describe('jugadores', () => {
     expect(honours(durant)).toEqual([
       { label: 'MVP', seasons: [2014] },
       { label: 'All-Star', seasons: [2010, 2011] },
-      { label: 'Mejor quinteto de la NBA', seasons: [2014] },
+      { label: 'Primer quinteto de la NBA', seasons: [2014] },
     ])
     expect(honours(undrafted)).toEqual([])
+  })
+
+  it('palmarés: cada quinteto con su número, por separado y en orden (Alvin Robertson)', () => {
+    const robertson = {
+      awards: [], all_star_seasons: [],
+      // en el orden de la API: por temporada
+      all_league: [
+        { season: 1986, selection_type: 'All-Defense', team_number: 2 },
+        { season: 1986, selection_type: 'All-NBA', team_number: 2 },
+        { season: 1987, selection_type: 'All-Defense', team_number: 1 },
+        { season: 1988, selection_type: 'All-Defense', team_number: 2 },
+      ],
+    }
+    expect(honours(robertson)).toEqual([
+      { label: 'Segundo quinteto de la NBA', seasons: [1986] },
+      { label: 'Primer quinteto defensivo', seasons: [1987] },
+      { label: 'Segundo quinteto defensivo', seasons: [1986, 1988] },
+    ])
+  })
+
+  it('quintetos: el número en el nombre; uno desconocido, tal cual', () => {
+    expect(selectionLabel('All-NBA', 3)).toBe('Tercer quinteto de la NBA')
+    expect(selectionLabel('All-BAA', 1)).toBe('Primer quinteto de la BAA')
+    expect(selectionLabel('All-Rookie', 2)).toBe('Segundo quinteto de novatos')
+    expect(selectionLabel('All-NBA', null)).toBe('Quinteto de la NBA')
+    expect(selectionLabel('All-NBA', 4)).toBe('Quinteto de la NBA (4.º)')
+    expect(selectionLabel('All-Europe', 1)).toBe('All-Europe (1.º)')
   })
 })
 
@@ -199,5 +227,24 @@ describe('utilidades', () => {
     for (const bad of [undefined, '1946', 'abcd', '20160', '2101']) expect(parseSeason(bad)).toBeNull()
     expect(to.search("o'neal")).toBe("/buscar?q=o%27neal")
     expect(to.player("o'neal01")).toBe("/jugador/o'neal01")
+    expect(to.draft(2003)).toBe('/draft/2003')
+    expect(to.awards()).toBe('/premios')
+    expect(to.awards('mvp')).toBe('/premios?ver=mvp')
+  })
+})
+
+describe('premios', () => {
+  it('la lista de la dirección: campeones, un premio o, si no, todo', () => {
+    expect(readAwardsView('campeones')).toBe('campeones')
+    expect(readAwardsView('clutch_poy')).toBe('clutch_poy')
+    for (const other of [null, '', 'todos', 'finals_mvp', 'MVP', 'toString']) expect(readAwardsView(other)).toBe('todos')
+  })
+
+  it('ganadores por temporada y premio, con los dos del empate', () => {
+    const bySeason = winnersBySeason(awardWinners.items)
+    expect([...bySeason.keys()]).toEqual([2016, 2001, 2000, 1989, 1955, 1950])
+    expect([...(bySeason.get(2016)?.keys() ?? [])]).toEqual(['mvp', 'roy'])
+    expect(bySeason.get(2000)?.get('roy')?.map((w) => w.player_name)).toEqual(['Elton Brand', 'Steve Francis'])
+    expect(winnersBySeason([]).size).toBe(0)
   })
 })

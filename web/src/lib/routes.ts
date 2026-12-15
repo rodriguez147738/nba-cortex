@@ -12,6 +12,10 @@ export const to = {
   series: (season: number, seriesId: string) => `/playoffs/${season}/${id(seriesId)}`,
   leaders: (season: number, query = '') => `/lideres/${season}${query}`,
   search: (q: string) => `/buscar?${new URLSearchParams({ q })}`,
+  /** El draft de ese año (el de junio de 2003 es el draft de 2003, al acabar la temporada 2002-03). */
+  draft: (year: number) => `/draft/${year}`,
+  /** Campeones y premios: todos por temporada o una sola lista (`campeones`, `mvp`, `dpoy`…). */
+  awards: (view?: string) => (view ? `/premios?${new URLSearchParams({ ver: view })}` : '/premios'),
 }
 
 /** Año de cierre de una temporada desde la URL; null si no es un año válido. */

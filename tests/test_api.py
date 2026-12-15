@@ -178,8 +178,22 @@ DATA = {
          "winner_abbr": "CLE", "loser_abbr": "GSW", "winner_wins": 4, "loser_wins": 3, "series_result": "4-3",
          "start_date": dt.datetime(2016, 6, 2), "end_date": dt.datetime(2016, 6, 19)},
     ],
-    "fact_award_vote": [{"season": 2016, "award": "mvp", "player_id": "curryst01", "award_share": 1.0,
-                         "first_place_votes": 131, "winner": True}],
+    "fact_award_vote": [
+        {"season": 2016, "award": "mvp", "player_id": "curryst01", "player_name": "Stephen Curry", "award_share": 1.0,
+         "first_place_votes": 131, "winner": True},
+        # votado sin ganar: no sale en /award-winners
+        {"season": 2016, "award": "mvp", "player_id": "duranke01", "player_name": "Kevin Durant", "award_share": 0.3,
+         "first_place_votes": 0, "winner": False},
+        # traspasado (TOT, PHO y BRK)
+        {"season": 2016, "award": "dpoy", "player_id": "duranke01", "player_name": "Kevin Durant", "award_share": 0.5,
+         "first_place_votes": 40, "winner": True},
+        # empate: dos ganadores (como el mejor novato de 2000); sin temporada en Gold, sin equipos
+        {"season": 2016, "award": "roy", "player_id": "onealsh01", "player_name": "Shaquille O'Neal",
+         "award_share": 0.4, "first_place_votes": 20, "winner": True},
+        {"season": 2016, "award": "roy", "player_id": "smithax01", "player_name": "Axb Smith", "award_share": 0.4,
+         "first_place_votes": 20, "winner": True},
+        {"season": 1960, "award": "roy", "player_id": "noyear01", "player_name": "No Year", "winner": True},
+    ],
     "fact_all_league": [{"season": 2016, "selection_type": "All-NBA", "player_id": "curryst01", "team_number": 1}],
     "fact_all_star": [{"season": 2016, "player_id": "curryst01"}],
     "fact_draft_pick": [
@@ -191,6 +205,21 @@ DATA = {
         {"season": 1959, "round": 1, "overall_pick": 3, "team_abbr": "BOS", "player_id": "noyear01"},
         # elegido cuando ya jugaba: no es la elección con la que llegó a la liga
         {"season": 1952, "round": 1, "overall_pick": 5, "team_abbr": "NYK", "player_id": "latepick01"},
+        # /draft: GSW tiene página en 2016, la temporada siguiente al draft de 2015
+        {"season": 2015, "round": 1, "overall_pick": 1, "team_abbr": "GSW", "player_id": "doncilu01",
+         "player_name": "Luka Dončić"},
+        # draft de 2016: sin ficha en dim_player (nunca jugaron), una no numerada y un equipo sin página
+        {"season": 2016, "round": 2, "overall_pick": None, "team_abbr": "SEA", "player_id": "unnumbe01",
+         "player_name": "Un Numbered"},
+        {"season": 2016, "round": 2, "overall_pick": 31, "team_abbr": "SEA", "player_id": "secondr01",
+         "player_name": "Second Rounder"},
+        # sin ronda en BBRef (las 17 de 1949): al final del draft, detrás de todas las rondas
+        {"season": 2016, "round": None, "overall_pick": None, "team_abbr": "SEA", "player_id": "noround01",
+         "player_name": "A No Round"},
+        {"season": 2016, "round": 1, "overall_pick": 2, "team_abbr": "CLE", "player_id": "nobodyp01",
+         "player_name": "Nobody Played", "college": "Duke"},
+        {"season": 2016, "round": 1, "overall_pick": 1, "team_abbr": "GSW", "player_id": "jamesle01",
+         "player_name": "LeBron James"},
     ],
 }
 
@@ -450,6 +479,50 @@ def test_player_detail_with_traded_seasons_and_awards(client):
     assert durant[0]["n_teams"] == 2
     assert get(client, "/players/nadie99", 404) == {"detail": "No existe el jugador nadie99"}
     get(client, "/players/DROP TABLE", 422)
+
+
+def test_draft_by_round_with_links_only_where_they_exist(client):
+    body = get(client, "/draft/2016")
+    assert (body["season"], body["previous"], body["next"]) == (2016, 2015, None)
+    # todos los drafts con datos, del más reciente al primero, para elegir uno (con huecos: el anterior a 2015 es 2009)
+    assert body["years"] == [2016, 2015, 2009, 1986, 1985, 1978, 1959, 1952]
+    # por ronda y número; la no numerada, al final de su ronda, y la que no tiene ronda, al final del draft (aunque su
+    # nombre vaya antes). Sin ficha (nunca jugaron): sin player_id. El equipo enlaza a la temporada siguiente al draft
+    # o, si no existe, a la del draft (GSW y CLE 2016); SEA, a ninguna
+    assert [(p["round"], p["overall_pick"], p["team_abbr"], p["team_season"], p["player_id"], p["player_name"])
+            for p in body["picks"]] == [
+        (1, 1, "GSW", 2016, None, "LeBron James"),
+        (1, 2, "CLE", 2016, None, "Nobody Played"),
+        (2, 31, "SEA", None, None, "Second Rounder"),
+        (2, None, "SEA", None, None, "Un Numbered"),
+        (None, None, "SEA", None, None, "A No Round")]
+    assert body["picks"][1]["college"] == "Duke"
+    first = get(client, "/draft/2015")
+    assert (first["previous"], first["next"]) == (2009, 2016)
+    assert first["picks"] == [{"round": 1, "overall_pick": 1, "team_abbr": "GSW", "team_season": 2016,
+                               "player_id": "doncilu01", "player_name": "Luka Dončić", "college": None}]
+    assert get(client, "/draft/2000", 404) == {"detail": "No hay draft de 2000"}
+    get(client, "/draft/1900", 422)
+
+
+def test_award_winners_newest_first_with_ties_and_traded_teams(client):
+    body = get(client, "/award-winners")
+    assert body["total"] == 5
+    assert [(w["season"], w["award"], w["player_id"], w["teams"]) for w in body["items"]] == [
+        (2016, "mvp", "curryst01", ["GSW"]),
+        (2016, "dpoy", "duranke01", ["PHO", "BRK"]),  # traspasado: sus equipos en orden, nunca TOT
+        (2016, "roy", "smithax01", []),               # empate: los dos; sin temporada en Gold, sin equipos
+        (2016, "roy", "onealsh01", []),
+        (1960, "roy", "noyear01", [])]
+    assert (body["items"][0]["award_share"], body["items"][0]["first_place_votes"]) == (1.0, 131.0)
+    assert body["items"][-1]["award_share"] is None  # votación que no consta
+    roy = get(client, "/award-winners", award="roy", season=2016)
+    assert [w["player_id"] for w in roy["items"]] == ["smithax01", "onealsh01"] and roy["total"] == 2
+    assert get(client, "/award-winners", award="mvp", season=1960) == {"items": [], "total": 0}
+    page = get(client, "/award-winners", limit=2, offset=1)
+    assert [w["award"] for w in page["items"]] == ["dpoy", "roy"] and page["total"] == 5
+    errors(client, "/award-winners", award="finals_mvp")
+    errors(client, "/award-winners", season=1900)
 
 
 @pytest.mark.parametrize(("player_id", "draft"), [
