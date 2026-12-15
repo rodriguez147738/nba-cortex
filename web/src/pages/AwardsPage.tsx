@@ -33,6 +33,18 @@ interface SeasonRow {
   awards: Map<AwardCode, AwardWinner[]> | undefined
 }
 
+/** El MVP de las Finales; si no era del campeón (Jerry West, 1968-69, de los Lakers subcampeones), con su equipo. */
+function FinalsMvp({ row }: { row: SeasonRow }) {
+  const winners = row.awards?.get('finals_mvp')
+  const team = winners?.flatMap((w) => w.teams).find((t) => t !== row.season.champion_abbr)
+  return (
+    <>
+      <Winners winners={winners} />
+      {team && <span className="muted"> ({team}{team === row.season.runner_up_abbr && ', subcampeón'})</span>}
+    </>
+  )
+}
+
 const championColumn: Column<SeasonRow> = { key: 'champion', label: 'Campeón', value: (r) => r.season.champion_abbr,
   render: (r) => <TeamLink abbr={r.season.champion_abbr} season={r.season.season} /> }
 
@@ -42,7 +54,7 @@ const allColumns: Column<SeasonRow>[] = [
   ...AWARD_CODES.map((code): Column<SeasonRow> => ({
     key: code, label: AWARD_SHORT[code], title: awardLabel(code),
     value: (r) => r.awards?.get(code)?.map((w) => w.player_name).join(' y '),
-    render: (r) => <Winners winners={r.awards?.get(code)} />,
+    render: (r) => (code === 'finals_mvp' ? <FinalsMvp row={r} /> : <Winners winners={r.awards?.get(code)} />),
   })),
 ]
 
@@ -53,7 +65,7 @@ function AllBySeason({ seasons, winners }: { seasons: Season[]; winners: AwardWi
     <>
       <p className="section-note">
         Cada temporada terminada, de la más reciente a la primera, con cada premio desde su primera edición; con
-        empate, van los dos ganadores.
+        empate, van los dos ganadores. El MVP de las Finales lleva entre paréntesis su equipo si no era el campeón.
         {hasUnofficialRoy(winners) && ` ${ROY_NOTE}`}
       </p>
       <div className="awards-by-season">
@@ -79,7 +91,7 @@ const finalsColumns: Column<SeasonRow>[] = [
       </Link>
     ) },
   { key: 'finals_mvp', label: awardLabel('finals_mvp'), value: (r) => r.awards?.get('finals_mvp')?.[0]?.player_name,
-    render: (r) => <Winners winners={r.awards?.get('finals_mvp')} /> },
+    render: (r) => <FinalsMvp row={r} /> },
 ]
 
 function Champions({ seasons, winners }: { seasons: Season[]; winners: AwardWinner[] }) {
@@ -89,7 +101,7 @@ function Champions({ seasons, winners }: { seasons: Season[]; winners: AwardWinn
     <>
       <p className="section-note">
         {rows.length} temporadas terminadas. El resultado de la final lleva al cuadro de playoffs de ese año. El MVP
-        de las Finales se entrega desde 1968-69.
+        de las Finales se entrega desde 1968-69; entre paréntesis, su equipo si no era el campeón.
       </p>
       <StatTable caption="Campeones de cada temporada" hideCaption columns={finalsColumns} rows={rows}
         rowKey={(r) => String(r.season.season)} />

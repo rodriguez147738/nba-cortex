@@ -13,7 +13,8 @@ Descarga lo que ninguna otra fuente Bronze cubre completo:
                          (nba_api solo la tiene desde 1997).
 
 Respeta el límite de BBRef (20 peticiones/min): 1 petición cada 4 s y caché de HTML en _html_cache/
-(gzip), así que relanzar el script no vuelve a descargar nada.
+(gzip), así que relanzar el script no vuelve a descargar nada, salvo la página del MVP de las Finales: crece cada año
+y se pide otra vez (una petición). Su caché solo se sustituye cuando el CSV nuevo pasa safe_write.
 Uso:  python -m src.ingestion.scrape_bbref [--only playoffs|awards|finals_mvp|salaries|standings] [--from 1947]
       [--to 2026] [--force]
 --force regenera los CSV existentes SOLO desde la caché (sin red) y nunca sustituye un CSV por uno con menos
@@ -43,14 +44,28 @@ DELAY_S = 4.0
 _last_request = 0.0
 
 
+def _cache_file(path: str) -> Path:
+    return CACHE_DIR / (path.strip("/").replace("/", "__") + ".gz")
+
+
+def save_cache(path: str, html: str) -> None:
+    """Guarda en la caché una página descargada con refresh, una vez validada por quien la pidió."""
+    cache = _cache_file(path)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cache.with_name(cache.name + ".tmp")
+    tmp.write_bytes(gzip.compress(html.encode("utf-8")))
+    os.replace(tmp, cache)
+
+
 def fetch(path: str, cache_only: bool = False, refresh: bool = False) -> str | None:
     """Descarga una página de BBRef con caché en disco y límite de ritmo. Devuelve None si es 404
     o, con cache_only, si la página no está en caché (entonces no se hace ninguna petición).
-    refresh la vuelve a descargar aunque esté en caché (páginas que crecen cada año, como la del MVP de las Finales);
-    con cache_only no se tiene en cuenta: nunca hay petición.
+    refresh la vuelve a descargar aunque esté en caché (páginas que crecen cada año, como la del MVP de las Finales) y
+    NO la guarda: una respuesta 200 incompleta no debe pisar una caché buena. Quien llama la guarda con save_cache
+    cuando la ha validado. Con cache_only, refresh no se tiene en cuenta: nunca hay petición.
     El motivo concreto (404 o sin caché) lo imprime esta función; quien llama solo dice que no hay página."""
     global _last_request
-    cache = CACHE_DIR / (path.strip("/").replace("/", "__") + ".gz")
+    cache = _cache_file(path)
     if cache.exists() and (cache_only or not refresh):
         return gzip.decompress(cache.read_bytes()).decode("utf-8")
     if cache_only:
@@ -71,8 +86,9 @@ def fetch(path: str, cache_only: bool = False, refresh: bool = False) -> str | N
             time.sleep(pause)
             continue
         resp.raise_for_status()
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_bytes(gzip.compress(resp.content))
+        if not refresh:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_bytes(gzip.compress(resp.content))
         # BBRef sirve UTF-8 pero no siempre lo declara en la cabecera: resp.text lo leería como Latin-1 (mojibake)
         return resp.content.decode("utf-8")
     raise RuntimeError(f"No se pudo descargar {path}")
@@ -347,16 +363,23 @@ def scrape_finals_mvp(force: bool = False) -> None:
     """MVP de las Finales de la NBA desde 1969: una sola página con todos (ni Sumitro ni las páginas de premios de
     cada temporada lo traen). Se guarda como lo da BBRef: `season` es la etiqueta '1968-69' y Silver la pasa al año
     de cierre. Es una lista que crece cada año: sin --force se vuelve a descargar aunque esté en caché (una sola
-    petición); con --force se regenera desde la caché, sin red. safe_write no deja perder filas."""
+    petición); con --force se regenera desde la caché, sin red. safe_write no deja perder filas, y la caché solo se
+    sustituye por la página nueva si safe_write la acepta: una respuesta incompleta no deja --force sin la buena."""
+    page = "/awards/finals_mvp.html"
     out = OUT_DIR / "awards"
     out.mkdir(parents=True, exist_ok=True)
-    html = fetch("/awards/finals_mvp.html", cache_only=force, refresh=not force)
+    html = fetch(page, cache_only=force, refresh=not force)
     if html is None:
         print("  -- finals_mvp: sin página")
         return
     df = parse_table(html, "finals_mvp_NBA")
-    if safe_write(df, out / "finals_mvp.csv", group_col="lg_id", key_cols=("season",), unique_keys=("season",)):
-        print(f"  OK finals_mvp: {len(df)} temporadas")
+    if not safe_write(df, out / "finals_mvp.csv", group_col="lg_id", key_cols=("season",), unique_keys=("season",)):
+        if not force:
+            print("  !! finals_mvp: la página descargada no se guarda en la caché (se conserva la anterior)")
+        return
+    if not force:
+        save_cache(page, html)
+    print(f"  OK finals_mvp: {len(df)} temporadas")
 
 
 def scrape_salaries(seasons: list[int], force: bool = False) -> None:

@@ -714,6 +714,21 @@ describe('campeones y premios', () => {
     expect(screen.getByText(/temporadas terminadas/)).toHaveTextContent('El MVP de las Finales se entrega desde 1968-69')
   })
 
+  it('MVP de las Finales del subcampeón (como Jerry West en 1968-69): con su equipo, en campeones y en todo', async () => {
+    // sintético: en 1954-55 aún no se entregaba; FTW es el subcampeón de esa temporada en los datos de prueba
+    const runnerUp = { ...awardWinners.items[1], season: 1955, player_id: 'subcamp01', player_name: 'Del Subcampeón',
+      teams: ['FTW'] }
+    mockApi({ '/seasons?limit=500': seasonsWith2000, [WINNERS]: { ...awardWinners, items: [...awardWinners.items, runnerUp] } })
+    renderAt('/premios?ver=campeones')
+    const champions = await screen.findByRole('table', { name: 'Campeones de cada temporada' })
+    // el del campeón, sin nada más
+    expect(bodyRows(champions).map((r) => cells(r).at(-1))).toEqual(['LeBron James', '—', 'Del Subcampeón (FTW, subcampeón)'])
+    expect(screen.getByText(/temporadas terminadas/)).toHaveTextContent('entre paréntesis, su equipo si no era el campeón')
+    renderAt('/premios')
+    const all = await screen.findByRole('table', { name: 'Campeón y premios de cada temporada' })
+    expect(bodyRows(all).map((r) => cells(r)[3])).toEqual(['LeBron James', '—', 'Del Subcampeón (FTW, subcampeón)'])
+  })
+
   it('MVP de las Finales: el equipo de la final y sin columnas de votación', async () => {
     mockApi({ [WINNERS]: awardWinners })
     renderAt('/premios?ver=finals_mvp')

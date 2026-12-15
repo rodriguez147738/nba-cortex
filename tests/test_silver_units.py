@@ -1106,6 +1106,7 @@ def test_finals_mvp_from_bronze_to_silver(monkeypatch, tmp_path, capsys):
     # West, del subcampeón: el único que la perdió
     con = _champions((1969, "BOS", "LAL"), (2000, "LAL", "IND"))
     monkeypatch.setattr(scrape_bbref, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path / "_html_cache")
     monkeypatch.setattr(paths, "BBREF", tmp_path)
     with pytest.raises(FileNotFoundError, match="--only finals_mvp"):
         build_finals_mvp(con)
@@ -1132,26 +1133,69 @@ def test_finals_mvp_from_bronze_to_silver(monkeypatch, tmp_path, capsys):
     assert len(pd.read_csv(tmp_path / "awards" / "finals_mvp.csv")) == 2
 
 
-def test_fetch_refresh_downloads_again_unless_cache_only(monkeypatch, tmp_path):
-    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path)
-    monkeypatch.setattr(scrape_bbref, "DELAY_S", 0)
-    cache = tmp_path / "awards__finals_mvp.html.gz"
-    cache.write_bytes(gzip.compress(b"vieja"))
-
+def _serve(monkeypatch, html: str | None) -> list[str]:
+    """requests.get simulado: responde 200 con `html` (None = sin red: la petición falla el test)."""
     class Response:
-        status_code, content = 200, b"nueva"
+        status_code, content = 200, (html or "").encode()
 
         def raise_for_status(self):
             pass
 
-    requests_made = []
-    monkeypatch.setattr(scrape_bbref.requests, "get", lambda url, **_k: requests_made.append(url) or Response())
+    requests_made: list[str] = []
+
+    def get(url, **_k):
+        assert html is not None, f"petición HTTP sin red: {url}"
+        requests_made.append(url)
+        return Response()
+
+    monkeypatch.setattr(scrape_bbref, "DELAY_S", 0)
+    monkeypatch.setattr(scrape_bbref.requests, "get", get)
+    return requests_made
+
+
+def test_fetch_refresh_downloads_again_without_touching_the_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path)
+    cache = tmp_path / "awards__finals_mvp.html.gz"
+    cache.write_bytes(gzip.compress(b"vieja"))
+    requests_made = _serve(monkeypatch, "nueva")
     assert scrape_bbref.fetch("/awards/finals_mvp.html") == "vieja"                      # en caché: sin petición
     assert scrape_bbref.fetch("/awards/finals_mvp.html", cache_only=True, refresh=True) == "vieja"
     assert requests_made == []
     assert scrape_bbref.fetch("/awards/finals_mvp.html", refresh=True) == "nueva"
     assert requests_made == [scrape_bbref.BASE + "/awards/finals_mvp.html"]
-    assert gzip.decompress(cache.read_bytes()).decode() == "nueva"                       # y la caché se actualiza
+    # la descarga no se guarda: la guarda quien la pidió cuando la ha validado
+    assert gzip.decompress(cache.read_bytes()) == b"vieja"
+    scrape_bbref.save_cache("/awards/finals_mvp.html", "validada")
+    assert gzip.decompress(cache.read_bytes()) == b"validada"
+
+
+def test_finals_mvp_incomplete_download_keeps_csv_and_cache(monkeypatch, tmp_path, capsys):
+    """2ª revisión (Codex y Antigravity): una respuesta 200 sin la tabla no pisa ni el CSV ni la caché buena, y
+    --force puede regenerar después sin red. Una página válida sí actualiza los dos."""
+    monkeypatch.setattr(scrape_bbref, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path / "_html_cache")
+    page = '<table id="finals_mvp_NBA"><tbody>{}</tbody></table>'
+    good = page.format(_finals_mvp_row("1968-69", "westje01", "Jerry West", "LAL"))
+    csv, cache = tmp_path / "awards" / "finals_mvp.csv", tmp_path / "_html_cache" / "awards__finals_mvp.html.gz"
+    _serve(monkeypatch, good)
+    scrape_bbref.scrape_finals_mvp()
+    assert len(pd.read_csv(csv)) == 1 and gzip.decompress(cache.read_bytes()).decode() == good
+
+    _serve(monkeypatch, "<html>Mantenimiento</html>")
+    scrape_bbref.scrape_finals_mvp()
+    assert "no se guarda en la caché" in capsys.readouterr().out
+    assert gzip.decompress(cache.read_bytes()).decode() == good and len(pd.read_csv(csv)) == 1
+
+    _serve(monkeypatch, None)                                   # --force: solo la caché, sin red
+    csv.unlink()
+    scrape_bbref.scrape_finals_mvp(force=True)
+    assert pd.read_csv(csv)["player_id"].tolist() == ["westje01"]
+
+    newer = page.format(_finals_mvp_row("1969-70", "reedwi01", "Willis Reed", "NYK")
+                        + _finals_mvp_row("1968-69", "westje01", "Jerry West", "LAL"))
+    _serve(monkeypatch, newer)
+    scrape_bbref.scrape_finals_mvp()
+    assert len(pd.read_csv(csv)) == 2 and gzip.decompress(cache.read_bytes()).decode() == newer
 
 
 def test_finals_mvp_contract_one_per_season_without_gaps():

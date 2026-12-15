@@ -84,6 +84,7 @@ export const endpoints = {
   playoffs: (season: number) => `/playoffs/${season}`,
   leaders: (season: number, query: LeadersQuery) => apiPath(`/leaders/${season}`, { ...query }),
   draft: (season: number) => `/draft/${season}`,
-  // todos de una vez (unos 290, seis más por temporada): los comparten la página de premios y la de cada temporada
+  // todos de una vez (345 al acabar 2025-26, siete más por temporada): los comparten la página de premios y la de
+  // cada temporada
   awardWinners: () => apiPath('/award-winners', { limit: 500 }),
 }

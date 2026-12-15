@@ -126,7 +126,10 @@ test('MVP de las Finales: en los campeones, en su lista y en el palmarés de LeB
   const champions = page.getByRole('table', { name: 'Campeones de cada temporada' })
   const season2016 = champions.getByRole('row').filter({ has: page.getByRole('link', { name: '2015-16' }) })
   await expect(season2016).toContainText('LeBron James')
-  // el único MVP de las Finales de un equipo que perdió la final
+  await expect(season2016).not.toContainText('subcampeón')
+  // el único MVP de las Finales de un equipo que perdió la final: con su equipo
+  await expect(champions.getByRole('row').filter({ has: page.getByRole('link', { name: '1968-69' }) }))
+    .toContainText('Jerry West (LAL, subcampeón)')
   await page.goto('/premios?ver=finals_mvp')
   const west = page.getByRole('table', { name: 'Ganadores: MVP de las Finales' }).getByRole('row')
     .filter({ has: page.getByRole('link', { name: '1968-69' }) })
