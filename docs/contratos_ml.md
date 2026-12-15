@@ -21,6 +21,11 @@ Una variable solo vale si se conocía **antes** de lo que se predice:
   móviles), nunca la temporada completa ni los puestos finales (`conference_rank`, `league_rank`, `w`, `l`).
 - **Partidos de playoffs**: la temporada regular completa sí vale (acabó antes), más los partidos de playoffs ya
   jugados de esa temporada.
+- **Totales de equipo reconstruidos**. En `team_strength(as_of=...)` y en todo pronóstico de la misma temporada
+  (incluidos play-in y playoffs), se tratan como nulas las celdas de `fact_team_game` marcadas en
+  `filled_from_players` para `fga`, `fg3a`, `fta`, `orb`, `drb`, `trb`, `ast`, `stl`, `blk` y `pf`.
+  Su validación depende del cierre de temporada. Los anotados recuperados (`fg`, `fg3`, `ft`) se validan
+  en el propio partido y se conservan. Se filtra antes de calcular posesiones, medias y diferencias.
 - **Prohibido como variable**: `series_id` (contiene al ganador: `2018-R3-GSW-HOU`), `fact_playoff_series`
   (resultado, `games`, fechas de fin) y cualquier columna del propio partido (marcador, `home_win`).
 - **Ausencias**: Gold no guarda cuándo se comunicó cada baja, así que la ausencia de un partido **nunca** es
@@ -52,6 +57,56 @@ cada equipo ponderada por partidos jugados con él (Durant 2023: BRK y PHO).
 `game_id, season, season_type, home_franchise_id, away_franchise_id, p_home_win, model_version`
 — una fila por partido; validación temporal (cada temporada se predice con un modelo entrenado en las anteriores) y
 variables solo anteriores al partido (ver «Sin información del futuro»).
+
+**`game-logit-v4`** guarda la probabilidad logística de victoria local. Solo los partidos de 1947
+llevan `neutral-sin-historia` con 0,5 de relleno. Se excluyen de la evaluación y no deben mostrarse
+como pronósticos. XGBoost solo se ajusta como referencia en el informe comparativo.
+
+#### Nueve diferencias local menos visitante
+
+Los cortes excluyen el día completo del partido. El modelo de partido prescinde de los totales de
+tiro, rebotes y demás estadísticas de equipo reconstruidas. `team_strength(as_of=...)` conserva
+sus ratings y el filtro de procedencia de Gold para F2 y F3.
+
+- **`srs`** ajusta el margen de la regular por los rivales y añade diez partidos de margen cero
+  ante un rival medio. El SRS de `team_strength` conserva su definición original.
+- **`balance`** suma las victorias menos la mitad de los partidos de regular y divide por
+  el número de partidos más diez. **`prior`** multiplica el margen medio de la regular anterior
+  completa por 10 y divide por el mismo denominador. Vale cero sin fila previa para ese
+  `franchise_id`. Esto incluye a NOH en 2003 porque CHH de 2002 tiene otro identificador.
+- **`po_margin`** divide el margen acumulado de playoffs por los partidos de esa fase más diez.
+  **`recent_margin`** promedia el margen de los últimos diez partidos de liga o los disponibles
+  si hay menos. Vale cero en play-in y playoffs.
+- **`rest`** cuenta días libres desde el partido anterior, con máximo de tres y tres al inicio.
+  **`back_to_back`** indica si el equipo jugó ayer.
+- **`absences`** cuenta las bajas conocidas en el partido anterior según las cuatro categorías
+  del contrato. **`rotation`** suma los ocho mayores valores disponibles de esa lista, que incluye
+  a quienes jugaron y a los ausentes registrados. Descanso, decisión técnica, motivo desconocido
+  y `other` cuentan como disponibles. Ambas variables se usan desde E3. Sin lista comparable
+  se anula la diferencia de rotación. Un traspaso, lesión o regreso puede tardar un encuentro
+  en aparecer en la lista.
+
+El valor del jugador sigue su `nba_person_id` aunque cambie de equipo. Para cada partido de regular
+se calcula **EFF = PTS + TRB + AST + STL + BLK − (FGA − FG) − (FTA − FT) − TOV**.
+El valor es **(suma de EFF de la regular actual + 10 × EFF media de la regular anterior) /
+(partidos con EFF de la regular actual + 10)**. Solo se usa la campaña inmediatamente anterior
+si está completa. Si falta o el jugador no tiene datos, su media vale cero. Los partidos de
+play-in y playoffs pueden actualizar la lista, pero su producción queda fuera de ambas sumas.
+
+#### Ventaja local y validación temporal
+
+La fuerza simétrica es la semidiferencia entre los logits de ambos sentidos del cruce.
+La probabilidad es `sigmoid(fuerza + logit(home_rate) + δ_fase)`.
+
+- `home_rate` cuenta partidos de regular previos al día del encuentro con peso 1 y los de la última
+  regular completa con peso 0,25. Se añade una victoria y una derrota de partida. El peso 0,25
+  se eligió examinando 2021–2026, por lo que ese período es una comprobación retrospectiva.
+- Antes de predecir cada temporada se ajusta un intercepto por máxima verosimilitud para regular
+  y otro para playoffs. Se usan los logits **sin corregir y fuera de muestra** de esa fase en las
+  últimas 20 temporadas completas anteriores. Sin observaciones de ambas clases el ajuste es cero.
+  El play-in usa el ajuste de regular y no interviene en la estimación de ninguno de los dos.
+- La burbuja (temporada 2020 desde el 30 de julio de 2020) se excluye de la tasa y del ajuste
+  de los interceptos. En esos partidos se fija `home_rate = 0,5` y `δ = 0`.
 
 ### `data/ml/playoff_sim/odds.parquet` (F1, F6)
 `season, scenario_id, mode, from_game_id, team_abbr, p_round1, p_round2, p_conf_finals, p_finals, p_champion, n_sims, model_version`

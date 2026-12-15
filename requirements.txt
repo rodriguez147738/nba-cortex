@@ -18,3 +18,9 @@ html5lib>=1.1
 fastapi>=0.115
 pydantic>=2.6  # genéricos con la sintaxis de Python 3.12 (Page[T])
 uvicorn>=0.30
+
+# Modelo de partido
+scikit-learn>=1.5
+scipy>=1.11
+threadpoolctl>=3.1
+xgboost>=2.1
