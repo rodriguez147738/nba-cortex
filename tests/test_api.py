@@ -53,6 +53,7 @@ SCHEMA = {
                            "series_result VARCHAR, start_date TIMESTAMP, end_date TIMESTAMP",
     "fact_award_vote": "season BIGINT, award VARCHAR, player_id VARCHAR, player_name VARCHAR, first_place_votes DOUBLE, "
                        "award_share DOUBLE, winner BOOLEAN",
+    "fact_finals_mvp": "season BIGINT, player_id VARCHAR, player_name VARCHAR, team_abbr VARCHAR",
     "fact_all_league": "season BIGINT, selection_type VARCHAR, player_id VARCHAR, player_name VARCHAR, team_number BIGINT",
     "fact_all_star": "season BIGINT, player_id VARCHAR, player_name VARCHAR",
     "fact_draft_pick": "season BIGINT, round BIGINT, overall_pick BIGINT, team_abbr VARCHAR, player_id VARCHAR, "
@@ -194,6 +195,12 @@ DATA = {
          "first_place_votes": 20, "winner": True},
         {"season": 1960, "award": "roy", "player_id": "noyear01", "player_name": "No Year", "winner": True},
     ],
+    # el equipo es el de la final: LeBron no tiene temporada regular en Gold (sin él, saldría sin equipos)
+    "fact_finals_mvp": [
+        {"season": 2016, "player_id": "jamesle01", "player_name": "LeBron James", "team_abbr": "CLE"},
+        {"season": 2017, "player_id": "duranke01", "player_name": "Kevin Durant", "team_abbr": "GSW"},
+        {"season": 2018, "player_id": "duranke01", "player_name": "Kevin Durant", "team_abbr": "GSW"},
+    ],
     "fact_all_league": [{"season": 2016, "selection_type": "All-NBA", "player_id": "curryst01", "team_number": 1}],
     "fact_all_star": [{"season": 2016, "player_id": "curryst01"}],
     "fact_draft_pick": [
@@ -224,17 +231,21 @@ DATA = {
 }
 
 
-@pytest.fixture(scope="module")
-def gold_path(tmp_path_factory):
-    path = tmp_path_factory.mktemp("gold") / "gold.duckdb"
+def make_gold(path, data):
+    """Gold sintético con las tablas de SCHEMA y las filas de `data`."""
     con = duckdb.connect(str(path))
     for table, columns in SCHEMA.items():
         con.execute(f"CREATE TABLE {table} ({columns})")
         names = [c.split()[0] for c in columns.split(", ")]
-        for row in DATA.get(table, []):
+        for row in data.get(table, []):
             con.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(names))})", [row.get(n) for n in names])
     con.close()
     return path
+
+
+@pytest.fixture(scope="module")
+def gold_path(tmp_path_factory):
+    return make_gold(tmp_path_factory.mktemp("gold") / "gold.duckdb", DATA)
 
 
 @pytest.fixture(scope="module")
@@ -470,6 +481,8 @@ def test_player_detail_with_traded_seasons_and_awards(client):
     assert body["birth_date"] == "1988-03-14" and body["all_star_seasons"] == [2016]
     assert body["awards"] == [{"season": 2016, "award": "mvp", "award_share": 1.0, "first_place_votes": 131.0,
                                "winner": True}]
+    assert body["finals_mvp_seasons"] == []
+    assert get(client, "/players/duranke01")["finals_mvp_seasons"] == [2017, 2018]
     regular = next(s for s in body["seasons"] if s["season_type"] == "regular")
     assert regular["pts_per_g"] == pytest.approx(2375 / 79)
     durant = get(client, "/players/duranke01")["seasons"]
@@ -507,22 +520,45 @@ def test_draft_by_round_with_links_only_where_they_exist(client):
 
 def test_award_winners_newest_first_with_ties_and_traded_teams(client):
     body = get(client, "/award-winners")
-    assert body["total"] == 5
+    assert body["total"] == 8
     assert [(w["season"], w["award"], w["player_id"], w["teams"]) for w in body["items"]] == [
+        (2018, "finals_mvp", "duranke01", ["GSW"]),
+        (2017, "finals_mvp", "duranke01", ["GSW"]),
         (2016, "mvp", "curryst01", ["GSW"]),
+        (2016, "finals_mvp", "jamesle01", ["CLE"]),   # el MVP de las Finales, después del MVP
         (2016, "dpoy", "duranke01", ["PHO", "BRK"]),  # traspasado: sus equipos en orden, nunca TOT
         (2016, "roy", "smithax01", []),               # empate: los dos; sin temporada en Gold, sin equipos
         (2016, "roy", "onealsh01", []),
         (1960, "roy", "noyear01", [])]
-    assert (body["items"][0]["award_share"], body["items"][0]["first_place_votes"]) == (1.0, 131.0)
+    mvp = body["items"][2]
+    assert (mvp["award_share"], mvp["first_place_votes"]) == (1.0, 131.0)
     assert body["items"][-1]["award_share"] is None  # votación que no consta
+    finals = get(client, "/award-winners", award="finals_mvp")
+    assert finals["total"] == 3 and [w["season"] for w in finals["items"]] == [2018, 2017, 2016]
+    # sin votación publicada
+    assert {(w["award_share"], w["first_place_votes"]) for w in finals["items"]} == {(None, None)}
+    assert get(client, "/award-winners", award="finals_mvp", season=1960) == {"items": [], "total": 0}
     roy = get(client, "/award-winners", award="roy", season=2016)
     assert [w["player_id"] for w in roy["items"]] == ["smithax01", "onealsh01"] and roy["total"] == 2
     assert get(client, "/award-winners", award="mvp", season=1960) == {"items": [], "total": 0}
+    season = get(client, "/award-winners", season=2016)
+    assert [w["award"] for w in season["items"]] == ["mvp", "finals_mvp", "dpoy", "roy", "roy"] and season["total"] == 5
     page = get(client, "/award-winners", limit=2, offset=1)
-    assert [w["award"] for w in page["items"]] == ["dpoy", "roy"] and page["total"] == 5
-    errors(client, "/award-winners", award="finals_mvp")
+    assert [(w["season"], w["award"]) for w in page["items"]] == [(2017, "finals_mvp"), (2016, "mvp")]
+    assert page["total"] == 8
+    errors(client, "/award-winners", award="nba mvp")
     errors(client, "/award-winners", season=1900)
+
+
+def test_finals_mvp_team_is_the_finals_one_not_the_regular_season_ones(tmp_path):
+    """Sintético: un MVP de las Finales con temporada regular en otros equipos (Durant 2016, traspasado entre PHO y
+    BRK) lleva solo el equipo con el que jugó la final."""
+    data = {**DATA, "fact_finals_mvp": [
+        {"season": 2016, "player_id": "duranke01", "player_name": "Kevin Durant", "team_abbr": "GSW"}]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        winners = get(c, "/award-winners", season=2016)["items"]
+    teams = {w["award"]: w["teams"] for w in winners if w["player_id"] == "duranke01"}
+    assert teams == {"finals_mvp": ["GSW"], "dpoy": ["PHO", "BRK"]}
 
 
 @pytest.mark.parametrize(("player_id", "draft"), [

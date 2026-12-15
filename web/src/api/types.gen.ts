@@ -27,7 +27,7 @@ export interface AwardVote {
 
 export interface AwardWinner {
   season: number;
-  award: "mvp" | "dpoy" | "roy" | "smoy" | "mip" | "clutch_poy";
+  award: "mvp" | "finals_mvp" | "dpoy" | "roy" | "smoy" | "mip" | "clutch_poy";
   player_id: string;
   player_name: string;
   teams: string[];
@@ -158,6 +158,7 @@ export interface PlayerDetail {
   awards: AwardVote[];
   all_league: Selection[];
   all_star_seasons: number[];
+  finals_mvp_seasons: number[];
 }
 
 export interface PlayerSearchItem {

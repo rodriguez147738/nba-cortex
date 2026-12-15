@@ -3,7 +3,8 @@
 - Dimensiones: dim_season, dim_franchise, dim_team_season, dim_player.
 - Hechos: fact_game, fact_team_game, fact_player_game, fact_player_game_absence,
   fact_player_season(+_shooting, +_pbp), fact_team_season,
-  fact_playoff_series, fact_award_vote, fact_all_league, fact_all_star, fact_draft_pick, fact_salary, fact_payroll.
+  fact_playoff_series, fact_award_vote, fact_finals_mvp, fact_all_league, fact_all_star, fact_draft_pick, fact_salary,
+  fact_payroll.
 - OBT listas para ML y la web: obt_player_season (una fila por jugador y temporada regular) y
   obt_team_season (una fila por equipo y temporada con su resultado en playoffs).
 - Exportaciones JSON pequeñas para el frontend en data/gold/exports/.
@@ -28,6 +29,7 @@ FACTS_FROM_SILVER = {
     "fact_team_season": "team_seasons",
     "fact_playoff_series": "playoff_series",
     "fact_award_vote": "award_votes",
+    "fact_finals_mvp": "finals_mvp",
     "fact_all_league": "all_league_teams",
     "fact_all_star": "all_star_selections",
     "fact_draft_pick": "draft_picks",

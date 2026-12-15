@@ -1197,7 +1197,8 @@ main.container {
   padding: 7px 10px;
 }
 
-/* todos los premios por temporada: ocho columnas de nombres; los largos pasan a dos líneas para que quepan */
+/* todos los premios por temporada: siete columnas de premios, desde la tercera; los nombres largos pasan a dos líneas
+   para que quepan */
 .awards-by-season .stat-table td:nth-child(n + 3) {
   white-space: normal;
   min-width: 7.5em;

@@ -352,6 +352,19 @@ AWARD_VOTES = DataFrameSchema(
     unique=["season", "award", "player_id"],
 )
 
+FINALS_MVP_SINCE = 1969
+FINALS_MVP = DataFrameSchema(
+    {
+        "season": Column(int, Check.in_range(FINALS_MVP_SINCE, LAST_COMPLETE_SEASON), unique=True),
+        "player_id": Column(str),
+        "player_name": Column(str),
+        "team_abbr": Column(str),
+    },
+    checks=Check(lambda d: len(d) == LAST_COMPLETE_SEASON - FINALS_MVP_SINCE + 1,
+                 error="falta algún MVP de las Finales: python -m src.ingestion.scrape_bbref --only finals_mvp "
+                       "(sin --force: vuelve a descargar la página)"),
+)
+
 ALL_LEAGUE_TEAMS = DataFrameSchema(
     {
         "season": SEASON,

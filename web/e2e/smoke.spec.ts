@@ -120,6 +120,29 @@ test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', a
   expect(errors).toEqual([])
 })
 
+test('MVP de las Finales: en los campeones, en su lista y en el palmarés de LeBron', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/premios?ver=campeones')
+  const champions = page.getByRole('table', { name: 'Campeones de cada temporada' })
+  const season2016 = champions.getByRole('row').filter({ has: page.getByRole('link', { name: '2015-16' }) })
+  await expect(season2016).toContainText('LeBron James')
+  await expect(season2016).not.toContainText('subcampeón')
+  // el único MVP de las Finales de un equipo que perdió la final: con su equipo
+  await expect(champions.getByRole('row').filter({ has: page.getByRole('link', { name: '1968-69' }) }))
+    .toContainText('Jerry West (LAL, subcampeón)')
+  await page.goto('/premios?ver=finals_mvp')
+  const west = page.getByRole('table', { name: 'Ganadores: MVP de las Finales' }).getByRole('row')
+    .filter({ has: page.getByRole('link', { name: '1968-69' }) })
+  await expect(west).toContainText('Jerry West')
+  await expect(west.getByRole('link', { name: 'LAL' })).toHaveAttribute('href', '/equipo/LAL/1969')
+  await page.goto('/jugador/jamesle01')
+  const finals = page.getByRole('region', { name: 'Palmarés' }).getByRole('listitem')
+    .filter({ hasText: 'MVP de las Finales' })
+  await expect(finals).toContainText('4×')
+  await expect(finals).toContainText('2011-12, 2012-13, 2015-16, 2019-20')
+  expect(errors).toEqual([])
+})
+
 test('líderes y búsqueda', async ({ page }) => {
   await page.goto('/lideres/2016')
   await expect(page.getByRole('table').getByRole('row').nth(1)).toContainText('Stephen Curry')

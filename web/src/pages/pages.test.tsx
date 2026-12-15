@@ -73,7 +73,10 @@ describe('jugador', () => {
     expect(within(rows[1]).getByRole('link', { name: 'BRK' })).toHaveAttribute('href', '/equipo/BRK/2023')
     expect(rows[1]).toHaveClass('sub-row')
     expect(screen.getByText('2007 · 1.ª ronda · n.º 2')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Palmarés' })).getByText('MVP')).toBeInTheDocument()
+    const palmares = screen.getByRole('region', { name: 'Palmarés' })
+    expect(within(palmares).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '1×MVP2013-14', '2×MVP de las Finales2016-17, 2017-18', '2×All-Star2009-10, 2010-11',
+      '1×Primer quinteto de la NBA2013-14'])
     // el quinteto, con su número en el nombre (no «mejor quinteto» con un 1.º aparte)
     expect(bodyRows(screen.getByRole('table', { name: 'Quintetos ideales' })).map(cells))
       .toEqual([['2013-14', 'Primer quinteto de la NBA']])
@@ -629,12 +632,13 @@ describe('campeones y premios', () => {
     const table = await screen.findByRole('table', { name: 'Campeón y premios de cada temporada' })
     // sin la temporada en curso; las columnas de premios sin ningún ganador no se ven
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent))
-      .toEqual(['Temporada', 'Campeón', 'MVP', 'Novato'])
+      .toEqual(['Temporada', 'Campeón', 'MVP', 'MVP Finales', 'Novato'])
     expect(bodyRows(table).map(cells)).toEqual([
-      ['2015-16', 'CLE', 'Stephen Curry', 'Karl-Anthony Towns'],
-      ['1999-00', 'LAL', '—', 'Elton Brand y Steve Francis'],
-      ['1954-55', 'SYR', '—', 'Bob Pettit'],
+      ['2015-16', 'CLE', 'Stephen Curry', 'LeBron James', 'Karl-Anthony Towns'],
+      ['1999-00', 'LAL', '—', '—', 'Elton Brand y Steve Francis'],
+      ['1954-55', 'SYR', '—', '—', 'Bob Pettit'],
     ])
+    expect(within(table).getByTitle('MVP de las Finales')).toHaveTextContent('MVP Finales')
     expect(within(table).getByRole('link', { name: 'Elton Brand' })).toHaveAttribute('href', '/jugador/brandel01')
     expect(within(table).getByRole('link', { name: 'LAL' })).toHaveAttribute('href', '/equipo/LAL/2000')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Campeones y premios')
@@ -692,18 +696,51 @@ describe('campeones y premios', () => {
     ])
   })
 
-  it('campeones: la final de cada temporada terminada lleva a su cuadro', async () => {
-    const fetchMock = mockApi({ '/seasons?limit=500': seasons })
+  it('campeones: la final de cada temporada terminada lleva a su cuadro, con el MVP de las Finales', async () => {
+    mockApi({ '/seasons?limit=500': seasons, [WINNERS]: awardWinners })
     renderAt('/premios?ver=campeones')
     const table = await screen.findByRole('table', { name: 'Campeones de cada temporada' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent))
+      .toEqual(['Temporada', 'Liga', 'Campeón', 'Subcampeón', 'Final', 'MVP de las Finales'])
+    // 1955: aún no se entregaba
     expect(bodyRows(table).map(cells)).toEqual([
-      ['2015-16', 'NBA', 'CLE', 'GSW', '4-3'],
-      ['1954-55', 'NBA', 'SYR', 'FTW', '4-3'],
+      ['2015-16', 'NBA', 'CLE', 'GSW', '4-3', 'LeBron James'],
+      ['1954-55', 'NBA', 'SYR', 'FTW', '4-3', '—'],
     ])
     // el enlace dice adónde lleva, no solo «4-3»
     expect(within(table).getByRole('link', { name: 'Cuadro de playoffs 2015-16: final 4-3' }))
       .toHaveAttribute('href', '/playoffs/2016')
-    expect(fetchMock.mock.calls.map(([url]) => String(url)).some((u) => u.includes('/award-winners'))).toBe(false)
+    expect(within(table).getByRole('link', { name: 'LeBron James' })).toHaveAttribute('href', '/jugador/jamesle01')
+    expect(screen.getByText(/temporadas terminadas/)).toHaveTextContent('El MVP de las Finales se entrega desde 1968-69')
+  })
+
+  it('MVP de las Finales del subcampeón (como Jerry West en 1968-69): con su equipo, en campeones y en todo', async () => {
+    // sintético: en 1954-55 aún no se entregaba; FTW es el subcampeón de esa temporada en los datos de prueba
+    const runnerUp = { ...awardWinners.items[1], season: 1955, player_id: 'subcamp01', player_name: 'Del Subcampeón',
+      teams: ['FTW'] }
+    mockApi({ '/seasons?limit=500': seasonsWith2000, [WINNERS]: { ...awardWinners, items: [...awardWinners.items, runnerUp] } })
+    renderAt('/premios?ver=campeones')
+    const champions = await screen.findByRole('table', { name: 'Campeones de cada temporada' })
+    // el del campeón, sin nada más
+    expect(bodyRows(champions).map((r) => cells(r).at(-1))).toEqual(['LeBron James', '—', 'Del Subcampeón (FTW, subcampeón)'])
+    expect(screen.getByText(/temporadas terminadas/)).toHaveTextContent('entre paréntesis, su equipo si no era el campeón')
+    renderAt('/premios')
+    const all = await screen.findByRole('table', { name: 'Campeón y premios de cada temporada' })
+    expect(bodyRows(all).map((r) => cells(r)[3])).toEqual(['LeBron James', '—', 'Del Subcampeón (FTW, subcampeón)'])
+  })
+
+  it('MVP de las Finales: el equipo de la final y sin columnas de votación', async () => {
+    mockApi({ [WINNERS]: awardWinners })
+    renderAt('/premios?ver=finals_mvp')
+    const table = await screen.findByRole('table', { name: 'Ganadores: MVP de las Finales' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Temporada', 'Jugador', 'Equipo'])
+    expect(within(table).getByTitle('El equipo con el que jugó la final')).toHaveTextContent('Equipo')
+    expect(bodyRows(table).map(cells)).toEqual([['2015-16', 'LeBron James', 'CLE']])
+    const note = screen.getByText(/Basketball-Reference no recoge su votación/)
+    expect(note).toHaveTextContent('Desde la temporada 2015-16.')
+    expect(note).toHaveTextContent('Jerry West')
+    expect(note).not.toHaveTextContent('Cuota de voto')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('MVP de las Finales')
   })
 
   it('una lista que no existe es la de todo', async () => {
@@ -721,9 +758,10 @@ describe('campeones y premios', () => {
     renderAt('/temporada/2016')
     const awards = await screen.findByRole('region', { name: 'Premios' })
     // lista de definiciones: cada premio y su ganador
-    expect(within(awards).getAllByRole('term').map((dt) => dt.textContent)).toEqual(['MVP', 'Mejor novato'])
+    expect(within(awards).getAllByRole('term').map((dt) => dt.textContent))
+      .toEqual(['MVP', 'MVP de las Finales', 'Mejor novato'])
     expect(within(awards).getAllByRole('definition').map((dd) => dd.textContent))
-      .toEqual(['Stephen Curry · GSW', 'Karl-Anthony Towns · MIN'])
+      .toEqual(['Stephen Curry · GSW', 'LeBron James · CLE', 'Karl-Anthony Towns · MIN'])
     expect(within(awards).getByRole('link', { name: 'Todos los campeones y premios' })).toHaveAttribute('href', '/premios')
     expect(screen.getByRole('link', { name: 'Draft de 2016' })).toHaveAttribute('href', '/draft/2016')
     renderAt('/temporada/2027')

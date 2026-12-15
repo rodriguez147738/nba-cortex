@@ -142,11 +142,12 @@ export const durant: PlayerDetail = {
   ],
   all_league: [{ season: 2014, selection_type: 'All-NBA', team_number: 1 }],
   all_star_seasons: [2010, 2011],
+  finals_mvp_seasons: [2017, 2018],
 }
 
 export const undrafted: PlayerDetail = {
   ...durant, player_id: 'mccontj01', player_name: 'T.J. McConnell', draft_year: null, draft_round: null,
-  draft_number: null, seasons: [], awards: [], all_league: [], all_star_seasons: [],
+  draft_number: null, seasons: [], awards: [], all_league: [], all_star_seasons: [], finals_mvp_seasons: [],
 }
 
 const sgame = (n: number, date: string, home: string, hp: number, away: string, ap: number): SeriesGame => ({
@@ -266,14 +267,15 @@ export const seasonsWith2000: Page<Season> = {
 const winner = (w: Partial<AwardWinner> & Pick<AwardWinner, 'season' | 'award' | 'player_id' | 'player_name'>):
   AwardWinner => ({ teams: [], award_share: null, first_place_votes: null, ...w })
 
-// de la más reciente a la más antigua y, en cada temporada, en el orden de los premios (como la API); mejor novato de
-// 2000 empatado; Mutombo traspasado en 2001 y Magic Johnson en 1989, con votos repartidos (42,5): no están en el
-// listado de temporadas, así que no salen en «todos»
+// de la más reciente a la más antigua y, en cada temporada, en el orden de los premios (como la API); el MVP de las
+// Finales, sin votación y con el equipo de la final; mejor novato de 2000 empatado; Mutombo traspasado en 2001 y Magic
+// Johnson en 1989, con votos repartidos (42,5): no están en el listado de temporadas, así que no salen en «todos»
 export const awardWinners: Page<AwardWinner> = {
-  total: 8,
+  total: 9,
   items: [
     winner({ season: 2016, award: 'mvp', player_id: 'curryst01', player_name: 'Stephen Curry', teams: ['GSW'],
       award_share: 1, first_place_votes: 131 }),
+    winner({ season: 2016, award: 'finals_mvp', player_id: 'jamesle01', player_name: 'LeBron James', teams: ['CLE'] }),
     winner({ season: 2016, award: 'roy', player_id: 'townska01', player_name: 'Karl-Anthony Towns', teams: ['MIN'],
       award_share: 1, first_place_votes: 130 }),
     winner({ season: 2001, award: 'dpoy', player_id: 'mutomdi01', player_name: 'Dikembe Mutombo',

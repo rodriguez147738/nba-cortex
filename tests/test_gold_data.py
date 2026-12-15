@@ -885,6 +885,23 @@ def test_latest_season_awards_present(gold):
     assert n == 15
 
 
+def test_finals_mvp_one_per_season_from_the_finals(gold):
+    """Un MVP de las Finales por temporada desde 1969, con ficha, del equipo campeón; solo Jerry West (1969) es del
+    que perdió la final."""
+    rows = q(gold, """
+        SELECT f.season, f.player_id, f.team_abbr, d.champion_abbr, d.runner_up_abbr, p.player_id IS NOT NULL
+        FROM fact_finals_mvp f JOIN dim_season d USING (season) LEFT JOIN dim_player p USING (player_id)
+        ORDER BY f.season""")
+    assert [r[0] for r in rows] == list(range(1969, paths.LAST_COMPLETE_SEASON + 1))
+    assert all(r[5] for r in rows)
+    assert [r[:3] for r in rows if r[2] != r[3]] == [(1969, "westje01", "LAL")]
+    assert rows[0][4] == "LAL"
+    by_player = dict(q(gold, "SELECT player_id, list(season ORDER BY season) FROM fact_finals_mvp GROUP BY 1"))
+    assert by_player["jordami01"] == [1991, 1992, 1993, 1996, 1997, 1998]
+    assert by_player["leonaka01"] == [2014, 2019]   # con SAS y con TOR
+    assert len(by_player["jamesle01"]) == 4
+
+
 def test_salaries_cover_1991_to_last_season(gold):
     seasons = {r[0] for r in q(gold, "SELECT DISTINCT season FROM fact_salary")}
     assert set(range(1991, paths.LAST_COMPLETE_SEASON + 1)) <= seasons

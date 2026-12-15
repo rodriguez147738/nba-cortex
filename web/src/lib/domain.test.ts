@@ -4,9 +4,9 @@ import {
   awardWinners, durant, finals2016, g7, g7Detail, gsw2016, oldGame, playoffs1954, playoffs2016, regularGame, season1955,
   season2016, undrafted,
 } from '../test/fixtures'
-import { readAwardsView, winnersBySeason } from './awards'
+import { AWARD_CODES, AWARD_SHORT, readAwardsView, winnersBySeason } from './awards'
 import { filledStats, gameTag, ratio, shots, winnerSide } from './games'
-import { isStat, selectionLabel } from './labels'
+import { awardLabel, isStat, selectionLabel } from './labels'
 import { leadersQueryString, leaderValue, readLeadersQuery } from './leaders'
 import { draftText, honours, isTradedPart, isTradedTotal } from './players'
 import { bracketOrder, rounds, seriesRows } from './playoffs'
@@ -73,18 +73,33 @@ describe('jugadores', () => {
     expect([isTradedTotal(playoffs), isTradedPart(playoffs)]).toEqual([false, false])
   })
 
-  it('palmarés: solo premios ganados, All-Star y quintetos', () => {
+  it('palmarés: solo premios ganados, MVP de las Finales, All-Star y quintetos', () => {
     expect(honours(durant)).toEqual([
       { label: 'MVP', seasons: [2014] },
+      { label: 'MVP de las Finales', seasons: [2017, 2018] },
       { label: 'All-Star', seasons: [2010, 2011] },
       { label: 'Primer quinteto de la NBA', seasons: [2014] },
     ])
     expect(honours(undrafted)).toEqual([])
   })
 
+  it('palmarés: los premios en el orden de /premios, no por la temporada en que se ganó el primero (LeBron)', () => {
+    const lebron = {
+      // en el orden de la API: por temporada (el mejor novato, el primero)
+      awards: [
+        { season: 2004, award: 'roy', award_share: 0.8, first_place_votes: 78, winner: true },
+        { season: 2009, award: 'mvp', award_share: 0.969, first_place_votes: 109, winner: true },
+        { season: 2010, award: 'mvp', award_share: 0.98, first_place_votes: 116, winner: true },
+      ],
+      finals_mvp_seasons: [2012, 2013], all_star_seasons: [], all_league: [],
+    }
+    expect(honours(lebron).map((h) => h.label)).toEqual(['MVP', 'MVP de las Finales', 'Mejor novato'])
+    expect(honours(lebron)[0].seasons).toEqual([2009, 2010])
+  })
+
   it('palmarés: cada quinteto con su número, por separado y en orden (Alvin Robertson)', () => {
     const robertson = {
-      awards: [], all_star_seasons: [],
+      awards: [], all_star_seasons: [], finals_mvp_seasons: [],
       // en el orden de la API: por temporada
       all_league: [
         { season: 1986, selection_type: 'All-Defense', team_number: 2 },
@@ -237,13 +252,20 @@ describe('premios', () => {
   it('la lista de la dirección: campeones, un premio o, si no, todo', () => {
     expect(readAwardsView('campeones')).toBe('campeones')
     expect(readAwardsView('clutch_poy')).toBe('clutch_poy')
-    for (const other of [null, '', 'todos', 'finals_mvp', 'MVP', 'toString']) expect(readAwardsView(other)).toBe('todos')
+    expect(readAwardsView('finals_mvp')).toBe('finals_mvp')
+    for (const other of [null, '', 'todos', 'finals', 'MVP', 'toString']) expect(readAwardsView(other)).toBe('todos')
+  })
+
+  it('el MVP de las Finales va detrás del MVP, en la lista y en las cabeceras cortas', () => {
+    expect(AWARD_CODES.slice(0, 3)).toEqual(['mvp', 'finals_mvp', 'dpoy'])
+    expect(AWARD_SHORT.finals_mvp).toBe('MVP Finales')
+    expect(awardLabel('finals_mvp')).toBe('MVP de las Finales')
   })
 
   it('ganadores por temporada y premio, con los dos del empate', () => {
     const bySeason = winnersBySeason(awardWinners.items)
     expect([...bySeason.keys()]).toEqual([2016, 2001, 2000, 1989, 1955, 1950])
-    expect([...(bySeason.get(2016)?.keys() ?? [])]).toEqual(['mvp', 'roy'])
+    expect([...(bySeason.get(2016)?.keys() ?? [])]).toEqual(['mvp', 'finals_mvp', 'roy'])
     expect(bySeason.get(2000)?.get('roy')?.map((w) => w.player_name)).toEqual(['Elton Brand', 'Steve Francis'])
     expect(winnersBySeason([]).size).toBe(0)
   })

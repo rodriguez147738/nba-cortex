@@ -137,9 +137,21 @@ def test_award_winners(client):
     first = {}
     for w in winners:
         first[w["award"]] = min(first.get(w["award"], w["season"]), w["season"])
-    assert first == {"mvp": 1956, "dpoy": 1983, "roy": 1948, "smoy": 1983, "mip": 1986, "clutch_poy": 2023}
+    assert first == {"mvp": 1956, "finals_mvp": 1969, "dpoy": 1983, "roy": 1948, "smoy": 1983, "mip": 1986,
+                     "clutch_poy": 2023}
     curry = next(w for w in winners if (w["season"], w["award"]) == (2016, "mvp"))
     assert (curry["player_id"], curry["award_share"], curry["first_place_votes"]) == ("curryst01", 1.0, 131.0)
+    # MVP de las Finales: uno por temporada, sin votación, con el equipo de la final (West 1969: LAL, que la perdió;
+    # Kawhi, con SAS y con TOR). En cada temporada va detrás del MVP
+    finals = get(client, "/award-winners?award=finals_mvp&limit=500")
+    assert finals["total"] == paths.LAST_COMPLETE_SEASON - 1969 + 1
+    assert all(w["award_share"] is None and w["first_place_votes"] is None for w in finals["items"])
+    teams = {(w["season"], w["player_id"]): w["teams"] for w in finals["items"]}
+    assert teams[(1969, "westje01")] == ["LAL"]
+    assert (teams[(2014, "leonaka01")], teams[(2019, "leonaka01")]) == (["SAS"], ["TOR"])
+    assert [w["award"] for w in get(client, "/award-winners?season=2016")["items"][:2]] == ["mvp", "finals_mvp"]
+    assert get(client, "/players/jordami01")["finals_mvp_seasons"] == [1991, 1992, 1993, 1996, 1997, 1998]
+    assert get(client, "/players/curryst01")["finals_mvp_seasons"] == [2022]
     # empate en el mejor novato de 2000 y un traspasado (Mutombo, mejor defensor de 2001 con ATL y PHI)
     roy = get(client, "/award-winners?award=roy&season=2000")["items"]
     assert {w["player_id"] for w in roy} == {"brandel01", "francst01"}

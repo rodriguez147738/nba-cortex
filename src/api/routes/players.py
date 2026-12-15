@@ -94,4 +94,7 @@ def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
                              ORDER BY season, selection_type, team_number""", [player_id])
     all_star = [r["season"] for r in rows(
         db, "SELECT DISTINCT season FROM fact_all_star WHERE player_id = ? ORDER BY 1", [player_id])]
-    return {**bio, "seasons": seasons, "awards": awards, "all_league": all_league, "all_star_seasons": all_star}
+    finals_mvp = [r["season"] for r in rows(
+        db, "SELECT season FROM fact_finals_mvp WHERE player_id = ? ORDER BY 1", [player_id])]
+    return {**bio, "seasons": seasons, "awards": awards, "all_league": all_league, "all_star_seasons": all_star,
+            "finals_mvp_seasons": finals_mvp}

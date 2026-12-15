@@ -1,10 +1,12 @@
 """Tests unitarios de las transformaciones Silver con datos sintéticos (no necesitan data/)."""
 from __future__ import annotations
 
+import gzip
 from pathlib import Path
 
 import duckdb
 import pandas as pd
+import pandera.pandas as pa
 import pytest
 
 from src.common import paths
@@ -30,8 +32,11 @@ from src.silver.games import (
     validate_starters,
 )
 from src.silver.absences import classify
+from src.silver.awards import build_finals_mvp, season_from_label
 from src.silver.player_seasons import _per100_rename, mark_season_totals
-from src.silver.schemas import TEAM_GAMES, _is_competition_ranking, _rank_follows_win_pct, validate
+from src.silver.schemas import (
+    FINALS_MVP, FINALS_MVP_SINCE, TEAM_GAMES, _is_competition_ranking, _rank_follows_win_pct, validate,
+)
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
 from src.silver.team_seasons import FILL_FROM_PLAYERS, _possessions, build_playoffs, fill_from_player_totals
@@ -1077,6 +1082,143 @@ def test_awards_summary_reports_cache_miss_and_rejections(monkeypatch, tmp_path,
     (tmp_path / "awards" / "end_of_season_teams_2026.csv").unlink()
     scrape_bbref.scrape_awards([2026], force=True)
     assert "quintetos no se escribe (no había CSV previo)" in capsys.readouterr().out
+
+
+def _finals_mvp_row(label: str, player_id: str, name: str, team: str) -> str:
+    return (f'<tr><th data-stat="season">{label}</th><td data-stat="lg_id">NBA</td>'
+            f'<td data-stat="player" data-append-csv="{player_id}">{name}</td>'
+            f'<td data-stat="team_id"><a href="/teams/{team}/2000.html">{team}</a></td></tr>')
+
+
+def _champions(*rows: tuple[int, str, str]) -> duckdb.DuckDBPyConnection:
+    """Conexión con silver_champions (temporada, campeón, subcampeón), como la que recibe Silver."""
+    con = duckdb.connect()
+    con.execute("CREATE TABLE silver_champions (season BIGINT, champion_abbr VARCHAR, runner_up_abbr VARCHAR)")
+    con.executemany("INSERT INTO silver_champions VALUES (?, ?, ?)", list(rows))
+    return con
+
+
+def test_finals_mvp_from_bronze_to_silver(monkeypatch, tmp_path, capsys):
+    """BBRef da la temporada como '1968-69': Bronze la guarda tal cual y Silver la pasa al año de cierre."""
+    rows = [_finals_mvp_row("1999-00", "onealsh01", "Shaquille O'Neal", "LAL"),
+            _finals_mvp_row("1968-69", "westje01", "Jerry West", "LAL")]
+    page = '<table id="finals_mvp_NBA"><tbody>{}</tbody></table>'
+    # West, del subcampeón: el único que la perdió
+    con = _champions((1969, "BOS", "LAL"), (2000, "LAL", "IND"))
+    monkeypatch.setattr(scrape_bbref, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path / "_html_cache")
+    monkeypatch.setattr(paths, "BBREF", tmp_path)
+    with pytest.raises(FileNotFoundError, match="--only finals_mvp"):
+        build_finals_mvp(con)
+    calls = []
+    monkeypatch.setattr(scrape_bbref, "fetch", lambda *a, **k: calls.append(k) or page.format("".join(rows)))
+    scrape_bbref.scrape_finals_mvp()
+    # la lista crece cada año: sin --force se vuelve a descargar; con --force, solo desde la caché
+    scrape_bbref.scrape_finals_mvp(force=True)
+    assert calls == [{"cache_only": False, "refresh": True}, {"cache_only": True, "refresh": False}]
+    assert "OK finals_mvp: 2 temporadas" in capsys.readouterr().out
+    assert pd.read_csv(tmp_path / "awards" / "finals_mvp.csv")["season"].tolist() == ["1999-00", "1968-69"]
+    assert build_finals_mvp(con).to_dict("records") == [
+        {"season": 1969, "player_id": "westje01", "player_name": "Jerry West", "team_abbr": "LAL"},
+        {"season": 2000, "player_id": "onealsh01", "player_name": "Shaquille O'Neal", "team_abbr": "LAL"}]
+    # un equipo que no jugó esa final (o una temporada sin final) para el build
+    with pytest.raises(ValueError, match="2000 onealsh01 \\(LAL\\)"):
+        build_finals_mvp(_champions((1969, "BOS", "LAL"), (2000, "SAS", "NYK")))
+    with pytest.raises(ValueError, match="1969 westje01"):
+        build_finals_mvp(_champions((2000, "LAL", "IND")))
+    # una página con menos temporadas no pisa el CSV (Bronze no pierde filas)
+    monkeypatch.setattr(scrape_bbref, "fetch", lambda *_a, **_k: page.format(rows[0]))
+    scrape_bbref.scrape_finals_mvp()
+    assert "se conserva el existente" in capsys.readouterr().out
+    assert len(pd.read_csv(tmp_path / "awards" / "finals_mvp.csv")) == 2
+
+
+def _serve(monkeypatch, html: str | None) -> list[str]:
+    """requests.get simulado: responde 200 con `html` (None = sin red: la petición falla el test)."""
+    class Response:
+        status_code, content = 200, (html or "").encode()
+
+        def raise_for_status(self):
+            pass
+
+    requests_made: list[str] = []
+
+    def get(url, **_k):
+        assert html is not None, f"petición HTTP sin red: {url}"
+        requests_made.append(url)
+        return Response()
+
+    monkeypatch.setattr(scrape_bbref, "DELAY_S", 0)
+    monkeypatch.setattr(scrape_bbref.requests, "get", get)
+    return requests_made
+
+
+def test_fetch_refresh_downloads_again_without_touching_the_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path)
+    cache = tmp_path / "awards__finals_mvp.html.gz"
+    cache.write_bytes(gzip.compress(b"vieja"))
+    requests_made = _serve(monkeypatch, "nueva")
+    assert scrape_bbref.fetch("/awards/finals_mvp.html") == "vieja"                      # en caché: sin petición
+    assert scrape_bbref.fetch("/awards/finals_mvp.html", cache_only=True, refresh=True) == "vieja"
+    assert requests_made == []
+    assert scrape_bbref.fetch("/awards/finals_mvp.html", refresh=True) == "nueva"
+    assert requests_made == [scrape_bbref.BASE + "/awards/finals_mvp.html"]
+    # la descarga no se guarda: la guarda quien la pidió cuando la ha validado
+    assert gzip.decompress(cache.read_bytes()) == b"vieja"
+    scrape_bbref.save_cache("/awards/finals_mvp.html", "validada")
+    assert gzip.decompress(cache.read_bytes()) == b"validada"
+
+
+def test_finals_mvp_incomplete_download_keeps_csv_and_cache(monkeypatch, tmp_path, capsys):
+    """2ª revisión (Codex y Antigravity): una respuesta 200 sin la tabla no pisa ni el CSV ni la caché buena, y
+    --force puede regenerar después sin red. Una página válida sí actualiza los dos."""
+    monkeypatch.setattr(scrape_bbref, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path / "_html_cache")
+    page = '<table id="finals_mvp_NBA"><tbody>{}</tbody></table>'
+    good = page.format(_finals_mvp_row("1968-69", "westje01", "Jerry West", "LAL"))
+    csv, cache = tmp_path / "awards" / "finals_mvp.csv", tmp_path / "_html_cache" / "awards__finals_mvp.html.gz"
+    _serve(monkeypatch, good)
+    scrape_bbref.scrape_finals_mvp()
+    assert len(pd.read_csv(csv)) == 1 and gzip.decompress(cache.read_bytes()).decode() == good
+
+    _serve(monkeypatch, "<html>Mantenimiento</html>")
+    scrape_bbref.scrape_finals_mvp()
+    assert "no se guarda en la caché" in capsys.readouterr().out
+    assert gzip.decompress(cache.read_bytes()).decode() == good and len(pd.read_csv(csv)) == 1
+
+    _serve(monkeypatch, None)                                   # --force: solo la caché, sin red
+    csv.unlink()
+    scrape_bbref.scrape_finals_mvp(force=True)
+    assert pd.read_csv(csv)["player_id"].tolist() == ["westje01"]
+
+    newer = page.format(_finals_mvp_row("1969-70", "reedwi01", "Willis Reed", "NYK")
+                        + _finals_mvp_row("1968-69", "westje01", "Jerry West", "LAL"))
+    _serve(monkeypatch, newer)
+    scrape_bbref.scrape_finals_mvp()
+    assert len(pd.read_csv(csv)) == 2 and gzip.decompress(cache.read_bytes()).decode() == newer
+
+
+def test_finals_mvp_contract_one_per_season_without_gaps():
+    seasons = list(range(FINALS_MVP_SINCE, paths.LAST_COMPLETE_SEASON + 1))
+    full = pd.DataFrame({"season": seasons, "player_id": "x01", "player_name": "X", "team_abbr": "BOS"})
+    FINALS_MVP.validate(full)
+    with pytest.raises(pa.errors.SchemaError, match="falta algún MVP de las Finales"):
+        FINALS_MVP.validate(full.iloc[1:])                                           # un hueco
+    with pytest.raises(pa.errors.SchemaError):
+        FINALS_MVP.validate(full.assign(season=[*seasons[:-1], seasons[-2]]))        # una temporada repetida
+    with pytest.raises(pa.errors.SchemaError):
+        FINALS_MVP.validate(full.assign(season=[1968, *seasons[1:]]))               # antes del premio
+
+
+@pytest.mark.parametrize(("label", "season"), [("1968-69", 1969), ("1999-00", 2000), ("2025-26", 2026)])
+def test_season_from_label(label, season):
+    assert season_from_label(pd.Series([label])).tolist() == [season]
+
+
+@pytest.mark.parametrize("label", ["1999-01", "1999", "99-00", "1999-2000", None])
+def test_season_from_label_rejects_other_forms(label):
+    with pytest.raises(ValueError, match="formato inesperado"):
+        season_from_label(pd.Series([label], dtype="object"))
 
 
 def test_game_minutes_regulation_overtime_and_fallback():
