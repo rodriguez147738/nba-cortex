@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  ageOn, clock, day, DASH, height, int, isIsoDay, longDay, num, ordinal, pct, record, seasonLabel, signed, today, weight,
+  ageOn, clock, day, DASH, height, int, isIsoDay, longDay, num, ordinal, pct, record, seasonLabel, signed, today, votes,
+  weight,
 } from './format'
 
 describe('números', () => {
   it('un dato que no existe es una raya, nunca un cero', () => {
-    for (const f of [num, int, pct, signed, clock, ordinal, height, weight]) expect(f(null)).toBe(DASH)
+    for (const f of [num, int, pct, signed, clock, ordinal, height, weight, votes]) expect(f(null)).toBe(DASH)
     expect(num(Number.NaN)).toBe(DASH)
     expect(record(null, 9)).toBe(DASH)
   })
@@ -21,6 +22,13 @@ describe('números', () => {
     expect(signed(0)).toBe('0,0')
     expect(record(73, 9)).toBe('73-9')
     expect(ordinal(1)).toBe('1.º')
+  })
+
+  it('votos: enteros sin decimales y los repartidos con el suyo, sin redondear', () => {
+    expect(votes(131)).toBe('131')
+    expect(votes(0)).toBe('0')
+    expect(votes(42.5)).toBe('42,5')  // Magic Johnson, MVP de 1989
+    expect(votes(12.8)).toBe('12,8')  // Bob McAdoo, mejor novato de 1973
   })
 
   it('minutos de partido como reloj', () => {

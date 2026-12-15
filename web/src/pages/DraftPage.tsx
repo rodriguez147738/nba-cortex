@@ -6,21 +6,28 @@ import { useApi } from '../api/useApi'
 import { Async, ErrorView } from '../components/Async'
 import { PlayerLink, TeamLink } from '../components/links'
 import { StatTable, type Column } from '../components/StatTable'
-import { seasonLabel } from '../lib/format'
+import { DASH, seasonLabel } from '../lib/format'
 import { parseSeason, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
-const NEVER_PLAYED = 'No ha jugado en la NBA ni en la BAA'
+// sin ficha no quiere decir que no haya jugado: los novatos de la temporada en curso pueden no tenerla todavía
+const NO_PAGE = 'Sin ficha: no ha jugado en la NBA ni en la BAA o, si es novato, aún no la tiene'
 
 const columns: Column<DraftPick>[] = [
-  { key: 'pick', label: 'N.º', title: 'Número de elección', numeric: true, value: (p) => p.overall_pick },
+  // el número va con el nombre (como en los líderes): la primera columna queda fija al desplazar la tabla y es la
+  // cabecera de la fila para los lectores de pantalla, así que identifica siempre al jugador (también sin número)
+  { key: 'player', label: 'Jugador', title: 'Número de elección y jugador (ordena por número)', value: (p) => p.overall_pick,
+    render: (p) => (
+      <>
+        <span className="leader-rank">{p.overall_pick !== null ? `${p.overall_pick}.` : DASH}</span>{' '}
+        <PlayerLink id={p.player_id} name={p.player_name} missing={NO_PAGE} />
+      </>
+    ) },
   { key: 'round', label: 'Ronda', numeric: true, value: (p) => p.round },
-  { key: 'player', label: 'Jugador', value: (p) => p.player_name,
-    render: (p) => <PlayerLink id={p.player_id} name={p.player_name} missing={NEVER_PLAYED} /> },
-  // el equipo, en la temporada en que debutaban sus elegidos (la siguiente al draft)
+  // el equipo, en la temporada en que debutaban sus elegidos (la siguiente al draft) o en la del draft
   { key: 'team', label: 'Equipo', value: (p) => p.team_abbr,
     render: (p) => (p.team_season !== null ? <TeamLink abbr={p.team_abbr} season={p.team_season} />
-      : <span title="Sin ficha de ese equipo">{p.team_abbr}</span>) },
+      : <span title="Equipo que no está en los datos con esa abreviatura">{p.team_abbr}</span>) },
   { key: 'college', label: 'Universidad', title: 'Universidad o procedencia', value: (p) => p.college },
 ]
 
@@ -36,7 +43,8 @@ function DraftPager({ draft }: { draft: Draft }) {
 function DraftView({ draft }: { draft: Draft }) {
   const unnumbered = draft.picks.some((p) => p.round !== null && p.overall_pick === null)
   const noRound = draft.picks.some((p) => p.round === null)
-  const neverPlayed = draft.picks.filter((p) => p.player_id === null).length
+  const noPage = draft.picks.filter((p) => p.player_id === null).length
+  const unlinkedTeam = draft.picks.some((p) => p.team_season === null)
   return (
     <>
       <header className="page-header">
@@ -47,12 +55,18 @@ function DraftView({ draft }: { draft: Draft }) {
         <DraftPager draft={draft} />
       </header>
       <p className="section-note">
-        {draft.picks.length} elecciones, por orden. Cada equipo lleva a su temporada siguiente, la del debut de sus
-        elegidos.
-        {neverPlayed === 1 && ' Va sin enlace el único que no ha jugado en la NBA (ni en la BAA).'}
-        {neverPlayed > 1 && ` Van sin enlace los ${neverPlayed} que no han jugado en la NBA (ni en la BAA).`}
+        {draft.picks.length} elecciones, por orden, con los números de Basketball-Reference: en algún draft antiguo, la
+        ficha del jugador da el oficial de la NBA, que puede no coincidir.
         {unnumbered && ' Basketball-Reference no numera algunas elecciones de este draft: van al final de su ronda.'}
         {noRound && ' Las que no tienen ronda en Basketball-Reference van al final del draft.'}
+      </p>
+      <p className="section-note">
+        Cada equipo lleva a su temporada siguiente, la del debut de sus elegidos, o a la del draft si ya no existía.
+        {unlinkedTeam && ' Sin enlace, el que no está en los datos con esa abreviatura.'}
+        {noPage === 1 && ' Va sin enlace el único jugador sin ficha (no ha jugado en la NBA ni en la BAA o, si es '
+          + 'novato, aún no la tiene).'}
+        {noPage > 1 && ` Van sin enlace los ${noPage} jugadores sin ficha (no han jugado en la NBA ni en la BAA o, si `
+          + 'son novatos, aún no la tienen).'}
       </p>
       <StatTable caption={`Elecciones del draft de ${draft.season}`} hideCaption columns={columns} rows={draft.picks}
         rowKey={(p) => `${p.round}-${p.overall_pick}-${p.team_abbr}-${p.player_name}`} />

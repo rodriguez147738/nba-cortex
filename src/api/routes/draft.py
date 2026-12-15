@@ -15,8 +15,8 @@ router = APIRouter(tags=["draft"])
 @router.get("/draft/{season}", response_model=Draft, responses=NOT_FOUND)
 def draft(season: Annotated[int, Path(ge=1947, le=2100, description="Año del draft (2003)")], db: Db):
     """Elecciones del draft por ronda y número: las no numeradas, al final de su ronda; las sin ronda (1949), al final
-    del draft. El jugador lleva `player_id` solo si llegó a jugar en la NBA/BAA (si no, no tiene ficha que enlazar) y
-    el equipo, la temporada de su página (`team_season`)."""
+    del draft. El jugador lleva `player_id` solo si tiene ficha (no la tienen los que no jugaron en la NBA/BAA ni los
+    novatos que aún no la tienen) y el equipo, la temporada de su página (`team_season`)."""
     picks = rows(db, """
         SELECT d.round, d.overall_pick, d.team_abbr,
                CASE WHEN nxt.team_abbr IS NOT NULL THEN d.season + 1

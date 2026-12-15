@@ -234,7 +234,8 @@ class DraftPick(BaseModel):
     # temporada de la página del equipo: la siguiente al draft (la abreviatura de BBRef es la del equipo que recibe al
     # jugador) o, si no existe, la del draft; null si el equipo no está en ninguna de las dos
     team_season: int | None
-    player_id: str | None  # null si nunca jugó en la NBA/BAA (no tiene ficha)
+    # null si no tiene ficha: no jugó en la NBA/BAA o es un novato que aún no la tiene (Bilodeau, draft de 2026)
+    player_id: str | None
     player_name: str
     college: str | None
 

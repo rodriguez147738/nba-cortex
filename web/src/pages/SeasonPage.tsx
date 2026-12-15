@@ -73,24 +73,25 @@ function SeasonAwards({ season }: { season: number }) {
   return (
     <section aria-labelledby="premios">
       <h2 id="premios">Premios</h2>
+      {/* lista de definiciones: el premio (dt) y su ganador, o los dos si empataron (dd) */}
       {won ? (
-        <ul className="season-awards">
+        <dl className="season-awards">
           {AWARD_CODES.filter((code) => won.has(code)).map((code) => (
-            <li key={code} className="card">
-              <span className="muted">{awardLabel(code)}</span>
+            <div key={code} className="card">
+              <dt>{awardLabel(code)}</dt>
               {won.get(code)?.map((w) => (
-                <span key={w.player_id}>
+                <dd key={w.player_id}>
                   <strong><PlayerLink id={w.player_id} name={w.player_name} /></strong>
                   {w.teams.length > 0 && (
                     <span className="muted"> · {w.teams.map((t, i) => (
                       <Fragment key={t}>{i > 0 && ', '}<TeamLink abbr={t} season={season} /></Fragment>))}
                     </span>
                   )}
-                </span>
+                </dd>
               ))}
-            </li>
+            </div>
           ))}
-        </ul>
+        </dl>
       ) : <p className="muted" role="status">No se han podido cargar los premios.</p>}
       {won?.has('roy') && season < ROY_OFFICIAL_SINCE && <p className="section-note">{ROY_NOTE}</p>}
       <p><Link className="more" to={to.awards()}>Todos los campeones y premios</Link></p>

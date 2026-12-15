@@ -215,7 +215,7 @@ describe('premios', () => {
 
   it('ganadores por temporada y premio, con los dos del empate', () => {
     const bySeason = winnersBySeason(awardWinners.items)
-    expect([...bySeason.keys()]).toEqual([2016, 2001, 2000, 1955, 1950])
+    expect([...bySeason.keys()]).toEqual([2016, 2001, 2000, 1989, 1955, 1950])
     expect([...(bySeason.get(2016)?.keys() ?? [])]).toEqual(['mvp', 'roy'])
     expect(bySeason.get(2000)?.get('roy')?.map((w) => w.player_name)).toEqual(['Elton Brand', 'Steve Francis'])
     expect(winnersBySeason([]).size).toBe(0)

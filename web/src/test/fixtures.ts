@@ -267,9 +267,10 @@ const winner = (w: Partial<AwardWinner> & Pick<AwardWinner, 'season' | 'award' |
   AwardWinner => ({ teams: [], award_share: null, first_place_votes: null, ...w })
 
 // de la más reciente a la más antigua y, en cada temporada, en el orden de los premios (como la API); mejor novato de
-// 2000 empatado; Mutombo traspasado en 2001 (no está en el listado de temporadas: no sale en «todos»)
+// 2000 empatado; Mutombo traspasado en 2001 y Magic Johnson en 1989, con votos repartidos (42,5): no están en el
+// listado de temporadas, así que no salen en «todos»
 export const awardWinners: Page<AwardWinner> = {
-  total: 7,
+  total: 8,
   items: [
     winner({ season: 2016, award: 'mvp', player_id: 'curryst01', player_name: 'Stephen Curry', teams: ['GSW'],
       award_share: 1, first_place_votes: 131 }),
@@ -281,6 +282,8 @@ export const awardWinners: Page<AwardWinner> = {
       award_share: 0.479, first_place_votes: 58 }),
     winner({ season: 2000, award: 'roy', player_id: 'francst01', player_name: 'Steve Francis', teams: ['HOU'],
       award_share: 0.479, first_place_votes: 58 }),
+    winner({ season: 1989, award: 'mvp', player_id: 'johnsma02', player_name: 'Magic Johnson', teams: ['LAL'],
+      award_share: 0.782, first_place_votes: 42.5 }),
     winner({ season: 1955, award: 'roy', player_id: 'pettibo01', player_name: 'Bob Pettit', teams: ['MLH'] }),
     winner({ season: 1950, award: 'roy', player_id: 'grozaal01', player_name: 'Alex Groza', teams: ['INO'] }),
   ],

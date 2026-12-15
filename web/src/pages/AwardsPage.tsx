@@ -11,7 +11,7 @@ import {
   AWARD_CODES, AWARD_SHORT, readAwardsView, ROY_NOTE, ROY_OFFICIAL_SINCE, winnersBySeason, type AwardCode,
   type AwardsView,
 } from '../lib/awards'
-import { int, pct, seasonLabel } from '../lib/format'
+import { DASH, pct, seasonLabel, votes } from '../lib/format'
 import { awardLabel } from '../lib/labels'
 import { to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
@@ -22,7 +22,7 @@ const hasUnofficialRoy = (winners: AwardWinner[]) =>
 
 /** Los ganadores de un premio en una temporada; con empate, los dos. */
 function Winners({ winners }: { winners: AwardWinner[] | undefined }) {
-  if (!winners?.length) return <>—</>
+  if (!winners?.length) return <>{DASH}</>
   return winners.map((w, i) => (
     <Fragment key={w.player_id}>{i > 0 && ' y '}<PlayerLink id={w.player_id} name={w.player_name} /></Fragment>
   ))
@@ -71,8 +71,14 @@ const finalsColumns: Column<Season>[] = [
     render: (s) => <TeamLink abbr={s.champion_abbr} season={s.season} /> },
   { key: 'runner_up', label: 'Subcampeón', value: (s) => s.runner_up_abbr,
     render: (s) => <TeamLink abbr={s.runner_up_abbr} season={s.season} /> },
+  // el enlace dice adónde lleva: en la lista de enlaces de un lector de pantalla, «4-3» solo no basta
   { key: 'finals', label: 'Final', title: 'Resultado de la final (lleva al cuadro de playoffs)', value: (s) => s.finals_result,
-    keep: true, render: (s) => <Link to={to.playoffs(s.season)}>{s.finals_result ?? 'Cuadro'}</Link> },
+    keep: true, render: (s) => (
+      <Link to={to.playoffs(s.season)}
+        aria-label={`Cuadro de playoffs ${seasonLabel(s.season)}${s.finals_result ? `: final ${s.finals_result}` : ''}`}>
+        {s.finals_result ?? 'Cuadro'}
+      </Link>
+    ) },
 ]
 
 function Champions({ seasons }: { seasons: Season[] }) {
@@ -94,9 +100,11 @@ const awardColumns: Column<AwardWinner>[] = [
     render: (w) => <PlayerLink id={w.player_id} name={w.player_name} /> },
   { key: 'teams', label: 'Equipo', title: 'Sus equipos de esa temporada (los traspasados, todos)',
     value: (w) => w.teams.join(' '),
-    render: (w) => w.teams.map((t, i) => <span key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={w.season} /></span>) },
+    render: (w) => (w.teams.length === 0 ? DASH
+      : w.teams.map((t, i) => <span key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={w.season} /></span>)) },
+  // votos repartidos en fracciones (Magic Johnson, MVP de 1989: 42,5): con su decimal, sin redondear
   { key: 'first', label: 'Votos al 1.º', title: 'Votos al primer puesto', numeric: true, value: (w) => w.first_place_votes,
-    render: (w) => int(w.first_place_votes) },
+    render: (w) => votes(w.first_place_votes) },
   { key: 'share', label: 'Cuota', title: 'Cuota de voto: puntos obtenidos sobre el máximo posible (%)', numeric: true,
     value: (w) => w.award_share, render: (w) => pct(w.award_share) },
 ]

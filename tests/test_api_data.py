@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
@@ -99,16 +100,30 @@ def test_draft_pages(client):
 
 
 def test_every_draft_links_its_teams(client):
-    """Todos los drafts de 1947 a la última temporada terminada, encadenados; cada equipo enlaza a una página, salvo
-    las 2 elecciones de 2026 que la fuente da a «CHA» (Charlotte es CHO en BBRef desde 2015)."""
+    """Todos los drafts de 1947 a la última temporada terminada, encadenados, con todas sus elecciones de Gold, ni una
+    más ni una menos (los LEFT JOIN no duplican). Cada equipo enlaza a una página de la misma franquicia, salvo las 2
+    elecciones de 2026 que la fuente da a «CHA» (Charlotte es CHO en BBRef desde 2015)."""
+    with duckdb.connect(str(paths.GOLD_DB), read_only=True) as gold:
+        expected = dict(gold.execute("SELECT season, COUNT(*) FROM fact_draft_pick GROUP BY season").fetchall())
+        franchise = {(s, t): f for s, t, f in
+                     gold.execute("SELECT season, team_abbr, franchise_id FROM dim_team_season").fetchall()}
     season, seen, unlinked = 1947, [], set()
     while season is not None:
         body = get(client, f"/draft/{season}")
         seen.append(season)
-        unlinked |= {(season, p["team_abbr"]) for p in body["picks"] if p["team_season"] is None}
+        assert len(body["picks"]) == expected[season], season
+        for p in body["picks"]:
+            if p["team_season"] is None:
+                unlinked.add((season, p["team_abbr"]))
+            elif (season, p["team_abbr"]) in franchise:  # existía al draftear: la página es de esa misma franquicia
+                assert franchise[(p["team_season"], p["team_abbr"])] == franchise[(season, p["team_abbr"])], p
         season = body["next"]
-    assert seen == list(range(1947, seen[-1] + 1)) and seen[-1] >= 2026
+    assert seen == list(range(1947, seen[-1] + 1)) == sorted(expected) and seen[-1] >= 2026
     assert unlinked <= {(2026, "CHA")}
+    # elegido dos veces en el mismo draft (BBRef): salen las dos elecciones
+    voight = [(p["round"], p["overall_pick"], p["team_abbr"]) for p in get(client, "/draft/1969")["picks"]
+              if p["player_name"] == "Bill Voight"]
+    assert voight == [(14, 183, "CHI"), (16, 196, "MIL")]
 
 
 def test_award_winners(client):

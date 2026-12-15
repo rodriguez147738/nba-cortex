@@ -8,7 +8,7 @@ import { Async, ErrorView } from '../components/Async'
 import { SeasonLink, TeamLink } from '../components/links'
 import { StatTable, type Column } from '../components/StatTable'
 import { Segmented } from '../components/Tabs'
-import { day, height, int, num, pct, seasonLabel, weight } from '../lib/format'
+import { day, height, int, num, pct, seasonLabel, votes, weight } from '../lib/format'
 import { awardLabel, selectionLabel } from '../lib/labels'
 import { draftText, honours, isTradedPart, isTradedTotal } from '../lib/players'
 import { isPlayerId, to } from '../lib/routes'
@@ -51,7 +51,7 @@ const awardColumns: Column<AwardVote>[] = [
   { key: 'share', label: '% votos', title: 'Porcentaje de los puntos de voto posibles', numeric: true,
     value: (a) => a.award_share, render: (a) => pct(a.award_share) },
   { key: 'first', label: '1.os votos', title: 'Votos al primer puesto', numeric: true,
-    value: (a) => a.first_place_votes, render: (a) => int(a.first_place_votes) },
+    value: (a) => a.first_place_votes, render: (a) => votes(a.first_place_votes) },
   { key: 'winner', label: 'Ganador', value: (a) => (a.winner ? 1 : 0),
     render: (a) => (a.winner ? <span className="badge ok">Ganador</span> : '') },
 ]

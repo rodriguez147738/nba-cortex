@@ -984,14 +984,19 @@ main.container {
   list-style: none;
 }
 
-.season-awards li {
+.season-awards > div {
   display: grid;
   gap: 2px;
   align-content: start;
 }
 
-.season-awards li > .muted:first-child {
+.season-awards dt {
   font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.season-awards dd {
+  margin: 0;
 }
 
 .segmented {

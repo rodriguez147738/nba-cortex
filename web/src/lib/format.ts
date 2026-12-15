@@ -26,6 +26,14 @@ export function int(x: Maybe): string {
   return num(x, 0)
 }
 
+/**
+ * Votos de una votación: enteros (131) o, si se repartieron, con su decimal (Magic Johnson, MVP de 1989: 42,5). Nunca
+ * se redondean. En Gold no hay ninguno con más de un decimal.
+ */
+export function votes(x: Maybe): string {
+  return isNumber(x) && !Number.isInteger(x) ? num(x, 1) : int(x)
+}
+
 /** Porcentaje de 0-1 a 0-100 con un decimal, sin el signo (45,3): la cabecera de la columna ya dice que es un %. */
 export function pct(x: Maybe): string {
   return isNumber(x) ? num(x * 100, 1) : DASH
