@@ -23,3 +23,39 @@ GAME_PREDICTIONS = pa.DataFrameSchema(
     strict=True,
     ordered=True,
 )
+
+SIM_VERSION = "playoff-sim-v1+" + MODEL_VERSION
+
+
+def _probability(nullable=False):
+    return pa.Column(float, pa.Check.in_range(0, 1), nullable=nullable)
+
+
+PLAYOFF_ODDS = pa.DataFrameSchema(
+    {
+        "season": pa.Column(int, pa.Check.ge(1948)),
+        "scenario_id": pa.Column(str, pa.Check.eq("base")),
+        "mode": pa.Column(str, pa.Check.isin(["start", "from_game"])),
+        "from_game_id": pa.Column(str, pa.Check.str_length(min_value=1), nullable=True),
+        "team_abbr": pa.Column(str, pa.Check.str_length(min_value=1)),
+        "p_round1": _probability(),
+        "p_round2": _probability(nullable=True),
+        "p_conf_finals": _probability(nullable=True),
+        "p_finals": _probability(),
+        "p_champion": _probability(),
+        "n_sims": pa.Column(int, pa.Check.eq(10_000)),
+        "model_version": pa.Column(str, pa.Check.eq(SIM_VERSION)),
+    },
+    checks=[
+        pa.Check(lambda df: df["mode"].eq("from_game") == df.from_game_id.notna()),
+        pa.Check(lambda df: df.p_champion <= df.p_finals),
+        pa.Check(lambda df: df.p_finals <= df.p_conf_finals.fillna(df.p_round1)),
+        pa.Check(lambda df: df.p_conf_finals.fillna(0) <= df.p_round1),
+        pa.Check(lambda df: df.p_round2.isna() | df.p_round2.eq(df.p_conf_finals)),
+        pa.Check(lambda df: df.season.lt(1984) | df.p_round2.notna()),
+        pa.Check(lambda df: df.groupby(["season", "from_game_id"], dropna=False).p_champion.sum().sub(1).abs() < 1e-9),
+    ],
+    unique=["season", "scenario_id", "mode", "from_game_id", "team_abbr"],
+    strict=True,
+    ordered=True,
+)

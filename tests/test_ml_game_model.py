@@ -405,3 +405,32 @@ def test_gold_walk_forward_and_report(gold, tmp_path, monkeypatch):
     assert len(game_report.examples(result)) == 4
     assert result.importance_season == expected.loc[evaluation, "season"].max()
     assert np.isfinite(result.importance.to_numpy()).all()
+
+
+def test_matchups_cutoff_covers_both_teams_and_model(schedule):
+    from src.ml.matchups import Matchups
+
+    schedule.execute("""
+        ALTER TABLE fact_team_game ADD COLUMN team_abbr VARCHAR;
+        UPDATE fact_team_game SET team_abbr = IF(is_home, 'A', 'B')
+    """)
+    before = Matchups.load(schedule)
+    schedule.execute("""
+        UPDATE fact_game SET home_win = NOT home_win, home_pts = away_pts, away_pts = home_pts
+        WHERE game_date >= DATE '2001-01-03';
+        UPDATE fact_team_game SET win = NOT win, pts = opp_pts, opp_pts = pts
+        WHERE game_date >= DATE '2001-01-03';
+        UPDATE fact_player_game SET pts = pts + 200 WHERE game_id >= '2001-3' AND franchise_id = 1;
+        INSERT INTO fact_player_game_absence VALUES (2001, '2001-3', 2, 'injury_illness', 'inactive', 999)
+    """)
+    after = Matchups.load(schedule)
+    for day in ("2001-01-01", "2001-01-03 23:59"):
+        old, new = (m.at(2001, day) for m in (before, after))
+        np.testing.assert_equal(old.state, new.state)
+        np.testing.assert_equal(old.fit.model[0].scale_, new.fit.model[0].scale_)
+        np.testing.assert_equal(old.fit.model[1].coef_, new.fit.model[1].coef_)
+        assert old.fit.regular_delta == new.fit.regular_delta
+        assert old.fit.playoff_delta == new.fit.playoff_delta
+        for phase in ("regular", "play_in", "playoffs"):
+            assert old.probability("B", "A", phase) == new.probability("B", "A", phase)
+    assert before.at(2001, "2001-01-04").probability("A", "B") != after.at(2001, "2001-01-04").probability("A", "B")

@@ -17,6 +17,32 @@ _MASKED_COLUMNS = ", ".join(
 TEAM_GAMES_AS_OF = f"SELECT * REPLACE ({_MASKED_COLUMNS}) FROM fact_team_game"
 
 
+def daily_strength(day, home, away, regular, margin, n_teams):
+    """SRS, margen de diez partidos y partidos jugados después de cada jornada, con origen vacío."""
+    shape = (day.max() + 2, n_teams)
+    meetings = np.zeros((*shape, n_teams))
+    points = np.zeros(shape)
+    next_day = day[regular] + 1
+    for team, rival, sign in [(home, away, 1), (away, home, -1)]:
+        np.add.at(meetings, (next_day, team[regular], rival[regular]), 1)
+        np.add.at(points, (next_day, team[regular]), sign * margin[regular])
+    meetings = meetings.cumsum(axis=0)
+    played = meetings.sum(axis=2)
+    matrix = -meetings
+    diagonal = np.arange(n_teams)
+    matrix[:, diagonal, diagonal] = played + 10
+    srs = np.linalg.solve(matrix, points.cumsum(axis=0)[..., None])[..., 0]
+    recent = np.zeros(shape)
+    for team in diagonal:
+        side = (home == team).astype(int) - (away == team)
+        mask = regular & (side != 0)
+        total = np.r_[0, np.cumsum(margin[mask] * side[mask])]
+        stop = played[:, team].astype(int)
+        start = np.maximum(0, stop - 10)
+        recent[:, team] = (total[stop] - total[start]) / np.maximum(stop - start, 1)
+    return srs, recent, played
+
+
 def schedule_strength(games: pd.DataFrame) -> pd.DataFrame:
     """SRS regularizado y margen reciente en cada fecha, incluso durante los playoffs.
 
@@ -32,31 +58,9 @@ def schedule_strength(games: pd.DataFrame) -> pd.DataFrame:
         home, away = teams.reshape(-1, 2).T
         regular = season.season_type.eq("regular").to_numpy()
         margin = (season.home_pts - season.away_pts).to_numpy(dtype=float)
-        # Cada encuentro modifica el sistema a partir del día siguiente.
-        shape = (day.max() + 2, len(ids))
-        meetings = np.zeros((*shape, len(ids)))
-        points = np.zeros(shape)
-        next_day = day[regular] + 1
-        for team, rival, sign in [(home, away, 1), (away, home, -1)]:
-            np.add.at(meetings, (next_day, team[regular], rival[regular]), 1)
-            np.add.at(points, (next_day, team[regular]), sign * margin[regular])
-        meetings = meetings.cumsum(axis=0)
-        matrix = -meetings
-        diagonal = np.arange(len(ids))
-        matrix[:, diagonal, diagonal] = meetings.sum(axis=2) + 10
-        srs = np.linalg.solve(matrix, points.cumsum(axis=0)[..., None])[..., 0]
+        srs, recent, _ = daily_strength(day, home, away, regular, margin, len(ids))
         output.loc[season.index, "srs"] = srs[day, home] - srs[day, away]
-
-        recent = np.zeros(len(season))
-        for team in diagonal:
-            side = (home == team).astype(int) - (away == team)
-            played = regular & (side != 0)
-            # game_features ordena por fecha e ID. El corte excluye toda la jornada.
-            end = np.searchsorted(day[played], day, side="left")
-            start = np.maximum(end - 10, 0)
-            total = np.r_[0, (side[played] * margin[played]).cumsum()]
-            recent += side * (total[end] - total[start]) / np.maximum(end - start, 1)
-        output.loc[season.index, "recent_margin"] = np.where(regular, recent, 0)
+        output.loc[season.index, "recent_margin"] = np.where(regular, recent[day, home] - recent[day, away], 0)
     return output
 
 
