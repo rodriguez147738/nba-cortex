@@ -21,6 +21,11 @@ Una variable solo vale si se conocía **antes** de lo que se predice:
   móviles), nunca la temporada completa ni los puestos finales (`conference_rank`, `league_rank`, `w`, `l`).
 - **Partidos de playoffs**: la temporada regular completa sí vale (acabó antes), más los partidos de playoffs ya
   jugados de esa temporada.
+- **Totales de equipo reconstruidos**. En `team_strength(as_of=...)` y en todo pronóstico de la misma temporada
+  (incluidos play-in y playoffs), se tratan como nulas las celdas de `fact_team_game` marcadas en
+  `filled_from_players` para `fga`, `fg3a`, `fta`, `orb`, `drb`, `trb`, `ast`, `stl`, `blk` y `pf`.
+  Su validación depende del cierre de temporada. Los anotados recuperados (`fg`, `fg3`, `ft`) se validan
+  en el propio partido y se conservan. Se filtra antes de calcular posesiones, medias y diferencias.
 - **Prohibido como variable**: `series_id` (contiene al ganador: `2018-R3-GSW-HOU`), `fact_playoff_series`
   (resultado, `games`, fechas de fin) y cualquier columna del propio partido (marcador, `home_win`).
 - **Ausencias**: Gold no guarda cuándo se comunicó cada baja, así que la ausencia de un partido **nunca** es
@@ -52,7 +57,7 @@ cada equipo ponderada por partidos jugados con él (Durant 2023: BRK y PHO).
 `game_id, season, season_type, home_franchise_id, away_franchise_id, p_home_win, model_version`
 — una fila por partido; validación temporal (cada temporada se predice con un modelo entrenado en las anteriores) y
 variables solo anteriores al partido (ver «Sin información del futuro»).
-La versión `game-logit-v3` mantiene la ventaja local separada de la fuerza relativa. En la primera temporada (1947)
+La versión `game-logit-v3.1` aplica el filtro de procedencia de Gold y mantiene la ventaja local separada de la fuerza relativa. En la primera temporada (1947)
 se guarda `neutral-sin-historia` con 0,5 como valor de relleno. Se excluye de las métricas y no se debe
 mostrar como pronóstico. Los partidos de la burbuja de 2020 sí tienen pronóstico, sin ventaja local.
 

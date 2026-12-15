@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from src.common import paths
+from src.ml.game_context import TEAM_GAMES_AS_OF
 
 _TEAM_STATS = ["win_pct", "srs", "off_rtg", "def_rtg", "pace"]
 _PLAYER_KEY = ["season", "era", "player_id", "team_abbr"]
@@ -69,9 +70,9 @@ def team_strength(season: int, as_of: date | str | None = None) -> pd.DataFrame:
             ).df()
         else:
             games = db.execute(
-                """SELECT season, era, franchise_id, team_abbr, game_id, opp_franchise_id,
+                f"""SELECT season, era, franchise_id, team_abbr, game_id, opp_franchise_id,
                           win, pts, opp_pts, fga, fta, orb, tov, game_minutes
-                   FROM fact_team_game JOIN dim_season USING (season)
+                   FROM ({TEAM_GAMES_AS_OF}) JOIN dim_season USING (season)
                    WHERE season = ? AND season_type = 'regular' AND game_date < ?""",
                 [season, pd.Timestamp(as_of).date()],
             ).df()

@@ -31,7 +31,8 @@ def schedule():
                    is_home = home_win AS win, IF(is_home, home_pts, away_pts) AS pts,
                    IF(is_home, away_pts, home_pts) AS opp_pts,
                    40 AS fg, 85 AS fga, 20 AS fta, 10 AS orb, 44 AS trb, 20 AS ast,
-                   8 AS stl, 3 AS blk, 12 AS tov, 10 AS fg3
+                   8 AS stl, 3 AS blk, 12 AS tov, 10 AS fg3, 25 AS fg3a, 34 AS drb, 15 AS pf,
+                   15 AS ft, []::VARCHAR[] AS filled_from_players
             FROM fact_game CROSS JOIN (VALUES (true), (false)) AS sides(is_home);
             CREATE TABLE fact_player_game AS
             SELECT season, season_type, game_id, franchise_id, franchise_id * 100 + player AS nba_person_id,
@@ -76,6 +77,52 @@ def test_strictly_previous_games_and_absences(schedule):
         evaluate(before).games.loc[cutoff, [BASELINE, *MODELS]], evaluate(after).games.loc[cutoff, [BASELINE, *MODELS]]
     )
     assert after.set_index("game_id").at["2000-5", "absences"] == -1
+
+
+def test_season_checked_fills_are_equivalent_to_missing_even_in_playoffs(schedule):
+    schedule.execute("""
+        UPDATE fact_team_game SET fga = NULL, fta = NULL, orb = NULL, trb = NULL,
+               ast = NULL, stl = NULL, blk = NULL WHERE game_id = '2000-1' AND is_home
+    """)
+    original = game_features(schedule)
+    schedule.execute("""
+        UPDATE fact_team_game SET fga = 98, fta = 30, orb = 15, trb = 50, ast = 27, stl = 12, blk = 8,
+               filled_from_players = ['fga','fta','orb','trb','ast','stl','blk']
+        WHERE game_id = '2000-1' AND is_home
+    """)
+    filled = game_features(schedule)
+    pd.testing.assert_frame_equal(original, filled)
+    pd.testing.assert_frame_equal(evaluate(original).games[MODELS], evaluate(filled).games[MODELS])
+    # Los mismos números, si proceden de la fuente, sí deben llegar a las ventanas.
+    schedule.execute("UPDATE fact_team_game SET filled_from_players = [] WHERE game_id = '2000-1'")
+    source = game_features(schedule)
+    for game_id in ["2000-2", "2000-4"]:
+        row = source.loc[source.game_id.eq(game_id)].iloc[0]
+        assert row.shooting < 0 and row.rebounds > 0 and row.assists > 0 and row.stops > 0
+        assert row.off_rtg != filled.loc[filled.game_id.eq(game_id), "off_rtg"].item()
+
+
+def test_made_shots_and_unmarked_stats_survive_partial_fill(schedule):
+    schedule.execute("""
+        UPDATE fact_team_game SET fg = 44, fg3 = 12, ft = 10, ast = 28, trb = 50,
+               filled_from_players = ['fg','fg3','ft','trb']
+        WHERE game_id = '2000-1' AND is_home
+    """)
+    games = game_features(schedule).set_index("game_id")
+    assert games.at["2000-2", "shooting"] == pytest.approx(4 / 85)
+    assert games.at["2000-2", "threes"] == 2
+    assert games.at["2000-2", "assists"] == 8
+    assert games.at["2000-2", "rebounds"] == 0
+
+
+@pytest.mark.parametrize("stat", ["fga", "fta", "orb"])
+def test_single_season_checked_component_invalidates_paired_possessions(schedule, stat):
+    schedule.execute(
+        "UPDATE fact_team_game SET filled_from_players = [?] WHERE game_id = '2000-1' AND is_home", [stat]
+    )
+    games = game_features(schedule).set_index("game_id")
+    assert games.at["2000-2", "off_rtg"] == games.at["2000-2", "def_rtg"] == 0
+    assert games.at["2000-3", "off_rtg"] == pytest.approx(-500 / (85 + 0.44 * 20 - 10 + 12))
 
 
 def test_absent_star_weighs_more_than_reserve_and_returns_to_rotation(schedule):
@@ -220,6 +267,28 @@ def test_block_comparison_keeps_v2_independent_of_new_inputs(schedule):
     changed = block_predictions(evaluate(games))
     pd.testing.assert_series_equal(variants["v2"], changed["v2"])
     np.testing.assert_allclose(changed["Rotación disponible"], changed["v2"])
+
+
+@pytest.mark.data
+def test_historical_fills_available_by_match_date(gold):
+    from src.ml.game_context import TEAM_GAMES_AS_OF
+
+    # Gold identifica cada celda recuperada. Solo los anotados se verifican en el partido.
+    counts = gold.execute(f"""
+        WITH filled AS (
+            SELECT game_id, franchise_id, unnest(filled_from_players) AS stat
+            FROM fact_team_game
+        ), usable AS (
+            UNPIVOT ({TEAM_GAMES_AS_OF})
+            ON fg, fg3, ft, fga, fg3a, fta, orb, drb, trb, ast, stl, blk, pf
+            INTO NAME stat VALUE amount
+        )
+        SELECT stat, count(*) AS recovered, count(amount) AS available
+        FROM filled LEFT JOIN usable USING (game_id, franchise_id, stat)
+        GROUP BY stat
+    """).fetchall()
+    assert {stat for stat, _, available in counts if available} == {"fg", "fg3", "ft"}
+    assert all(available in (0, recovered) for _, recovered, available in counts)
 
 
 @pytest.mark.data

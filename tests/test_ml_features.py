@@ -26,7 +26,9 @@ def test_strict_cutoff_and_separate_season_types(synthetic_gold):
                       CASE WHEN home THEN 2 ELSE 1 END AS opp_franchise_id,
                       CASE WHEN home THEN 'A' ELSE 'B' END AS team_abbr,
                       home = home_win AS win, IF(win, 100, 90) AS pts, IF(win, 90, 100) AS opp_pts,
-                      80 AS fga, 20 AS fta, 10 AS orb, 12 AS tov, 48 AS game_minutes
+                      80 AS fga, 20 AS fta, 10 AS orb, 12 AS tov, 48 AS game_minutes,
+                      15 AS fg3a, 30 AS drb, 40 AS trb, 20 AS ast, 5 AS stl, 3 AS blk, 12 AS pf,
+                      []::VARCHAR[] AS filled_from_players
                FROM (VALUES (1, 'regular', DATE '2000-01-01', true),
                             (2, 'playoffs', DATE '2000-01-02', false),
                             (3, 'regular', DATE '2000-01-03', false),
@@ -42,6 +44,13 @@ def test_strict_cutoff_and_separate_season_types(synthetic_gold):
     with duckdb.connect(str(synthetic_gold)) as db:
         db.execute("UPDATE fact_team_game SET win = NOT win, pts = opp_pts, opp_pts = pts WHERE game_id >= 3")
     pd.testing.assert_frame_equal(before, team_strength(2000, "2000-01-03"))
+    # El rebote ofensivo de un solo lado necesita la temporada completa.
+    # Ambos ratings pierden el partido, pero el resultado y el SRS siguen disponibles.
+    with duckdb.connect(str(synthetic_gold)) as db:
+        db.execute("UPDATE fact_team_game SET filled_from_players = ['orb'] WHERE game_id = 1 AND franchise_id = 1")
+    masked = team_strength(2000, "2000-01-03")
+    assert masked[["off_rtg_z", "def_rtg_z", "pace_z"]].isna().all().all()
+    pd.testing.assert_frame_equal(masked[["win_pct_z", "srs_z"]], before[["win_pct_z", "srs_z"]])
 
 
 def test_srs_accounts_for_schedule_and_ratings_use_paired_boxes():

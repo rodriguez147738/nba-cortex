@@ -6,6 +6,16 @@ import pandas as pd
 
 ABSENCES = ["injury_illness", "suspension", "personal", "not_with_team"]
 
+# Contrato Gold, fact_team_game. Solo estos rellenos dependen del cierre de la
+# temporada. Anulados antes de agregar también para play-in y playoffs del año.
+# Los anotados (fg, fg3, ft) se validan en el partido y siguen disponibles.
+SEASON_CHECKED = ("fga", "fg3a", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "pf")
+_MASKED_COLUMNS = ", ".join(
+    f"CASE WHEN NOT list_contains(filled_from_players, '{col}') THEN {col} END AS {col}"
+    for col in SEASON_CHECKED
+)
+TEAM_GAMES_AS_OF = f"SELECT * REPLACE ({_MASKED_COLUMNS}) FROM fact_team_game"
+
 
 def schedule_strength(games: pd.DataFrame) -> pd.DataFrame:
     """SRS regularizado y margen reciente en cada fecha, incluso durante los playoffs.

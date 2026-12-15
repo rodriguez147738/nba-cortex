@@ -18,7 +18,7 @@ from threadpoolctl import threadpool_limits
 from xgboost import XGBClassifier
 
 from src.common import paths
-from src.ml.game_context import ABSENCES, rotation_snapshots, schedule_strength
+from src.ml.game_context import ABSENCES, TEAM_GAMES_AS_OF, rotation_snapshots, schedule_strength
 from src.ml.schemas import GAME_PREDICTIONS, MODEL_VERSION, NO_HISTORY
 
 OUTPUT = paths.DATA_DIR / "ml" / "game_model" / "predictions.parquet"
@@ -58,8 +58,8 @@ FEATURES = {**V2_FEATURES, **{key: label for block in BLOCKS.values() for key, l
 # RANGE excluye el día entero, incluso si hay dos partidos en la misma
 # fecha. Las bajas y el descanso siguen el calendario entre fases. Las
 # estadísticas de juego se acumulan por separado para regular y playoffs.
-_HISTORY = """
-WITH absent AS (
+_HISTORY = f"""
+WITH prior_boxes AS ({TEAM_GAMES_AS_OF}), absent AS (
     SELECT game_id, franchise_id, count(*) AS missing
     FROM fact_player_game_absence
     WHERE category IN (SELECT unnest(?))
@@ -71,7 +71,7 @@ WITH absent AS (
     GROUP BY season, franchise_id
 ), possessions AS (
     SELECT game_id, avg(fga + 0.44 * fta - orb + tov) AS poss
-    FROM fact_team_game WHERE season_type = 'regular'
+    FROM prior_boxes WHERE season_type = 'regular'
     GROUP BY game_id HAVING count(fga + 0.44 * fta - orb + tov) = 2 AND poss > 0
 ), box AS (
     SELECT t.game_id, t.season, t.season_type, t.game_date, t.franchise_id,
@@ -84,7 +84,7 @@ WITH absent AS (
            CASE WHEN d.era >= 1 THEN stl + blk END AS stops,
            CASE WHEN d.era >= 1 AND t.season >= 1978 THEN tov END AS turnovers,
            CASE WHEN d.era >= 2 THEN fg3 END AS threes
-    FROM fact_team_game t JOIN dim_season d USING (season)
+    FROM prior_boxes t JOIN dim_season d USING (season)
     LEFT JOIN absent a USING (game_id, franchise_id)
     LEFT JOIN previous p USING (season, franchise_id)
     LEFT JOIN possessions USING (game_id)
@@ -232,7 +232,7 @@ def block_predictions(result: Evaluation) -> pd.DataFrame:
                     continue
                 model = _logistic().fit(x[train], games.loc[train, "home_win"].astype(int))
                 predictions.loc[test, name] = _predict(model, x[test], games.loc[test, "home_rate"].to_numpy())
-    predictions["v3 completa"] = games[MODELS[0]]
+    predictions["v3.1 completa"] = games[MODELS[0]]
     return predictions.loc[result.scored.index]
 
 
