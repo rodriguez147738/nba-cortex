@@ -94,6 +94,8 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
       resto: una contradicción del resto no deshace los anotados;
     - los anotados (y todos los ceros contradichos) se comprueban con los jugadores tal como salen en el partido, antes
       de `drop_contradicted_by_bbref`, que decide con la temporada completa qué jugadores cuentan (`game_player_sums`).
+      Solo cuentan las filas con algo registrado en el box: sin la evidencia de participación de los que no registran
+      nada (hoopR mira la temporada; esas filas no suman nada, pero un dato nulo dejaba incompleta la suma).
       CLE 1976, con Elmore Smith en dos equipos el mismo día, no cuadra con el marcador y no se completa; CIN 1961, al
       que la temporada le quita una fila de 0 puntos, sí. El resto de columnas se completa con `silver.player_games`,
       que es lo que cuadra con los totales de temporada de BBRef;

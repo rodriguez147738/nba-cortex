@@ -16,7 +16,8 @@ Reglas de limpieza (ver docs/arquitectura_datos.md):
   (`drop_contradicted_by_bbref`).
 Requiere las vistas `xref_teams` (silver.team_seasons_xref), `silver_player_seasons` y, para jugador-partido,
 `silver_player_game_evidence` y `xref_players`; equipo-partido, además, `silver_player_games`. `played_rows_ctes` (qué
-filas son partidos jugados) la usan también el cruce de jugadores (players.py) y `game_player_sums`.
+filas son partidos jugados) la usan también el cruce de jugadores (players.py) y `game_player_sums` (esta, sin la
+evidencia de participación: solo lo registrado en el box).
 """
 from __future__ import annotations
 
@@ -518,13 +519,20 @@ def played_rows_ctes() -> str:
 
 
 def game_player_sums(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    """Suma por partido y equipo de sus jugadores tal como salen en el partido (played_rows_ctes), antes de
-    drop_contradicted_by_bbref. Esa corrección decide con la temporada completa de BBRef qué jugadores cuentan, y lo
-    decidido con ella dependería de partidos posteriores (revisiones de Codex de la PR #8: CLE 0027600038, 1976,
-    cuadraba con el marcador solo con la temporada completa; CIN 0026000288, 1961, perdía sus anotados por quitarle
-    una fila de 0 puntos). Con ella se anulan los ceros contradichos y se completan los anotados. Cada fila pasa por
-    clean_impossible, como en silver.player_games, y nada de esto mira otros partidos ni BBRef."""
-    rows = con.execute(f"WITH {played_rows_ctes()} SELECT game_id, franchise_id, pts, {', '.join(_BOX)} FROM j").df()
+    """Suma por partido y equipo de sus jugadores tal como salen en el partido, antes de drop_contradicted_by_bbref.
+    Esa corrección decide con la temporada completa de BBRef qué jugadores cuentan, y lo decidido con ella dependería
+    de partidos posteriores (revisiones de Codex de la PR #8: CLE 0027600038, 1976, cuadraba con el marcador solo con
+    la temporada completa; CIN 0026000288, 1961, perdía sus anotados por quitarle una fila de 0 puntos). Con ella se
+    anulan los ceros contradichos y se completan los anotados.
+
+    Solo cuentan las filas con algo registrado en el box (PLAYED_SQL), sin la evidencia de participación
+    (silver.player_game_evidence): hoopR mira la temporada (si el jugador jugó otro partido, si su nombre cruza con
+    ESPN) y un jugador sin nada registrado pero con un dato nulo dejaba incompleta la suma de anotados según hubiera o
+    no partidos posteriores (confirmación de Codex de la PR #8). Esas filas no suman nada, y el marcador sigue
+    comprobando lo completado. Cada fila pasa por clean_impossible, como en silver.player_games, y nada de esto mira
+    otros partidos ni BBRef."""
+    rows = con.execute(f"""WITH {played_rows_ctes()}
+                           SELECT game_id, franchise_id, pts, {', '.join(_BOX)} FROM j WHERE {PLAYED_SQL}""").df()
     return player_sums(clean_impossible(rows))
 
 

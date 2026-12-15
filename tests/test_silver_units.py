@@ -7,6 +7,7 @@ import duckdb
 import pandas as pd
 import pytest
 
+from src.common import paths
 from src.common.bronze import sql_path
 from src.ingestion import scrape_bbref
 from src.ingestion.scrape_bbref import replacement_problems, safe_write
@@ -22,6 +23,7 @@ from src.silver.games import (
     clean_unrecorded_minutes,
     complete_team_totals,
     fill_from_players,
+    game_player_sums,
     null_zeros_contradicted_by_players,
     reconcile_team_with_players,
     resolve_game_minutes,
@@ -596,6 +598,42 @@ def test_team_totals_not_checked_with_the_season_do_not_depend_on_later_games():
         assert [c for c in out["filled_from_players"] if c not in SEASON_CHECKED] == ["fg", "fg3", "ft"]
     rest = [c for c in BOX if c != "fta"]
     assert known(outs[0], rest) == known(outs[1], rest)
+
+
+def test_team_game_player_sums_ignore_participation_evidence(tmp_path, monkeypatch):
+    """Confirmación de Codex de la PR #8: la evidencia de participación decide con la temporada (hoopR: si el jugador
+    jugó otro partido, si su nombre cruza con ESPN) si cuenta un jugador sin nada registrado. Con su tiro de campo nulo,
+    la suma de anotados del equipo quedaba incompleta o no según los partidos posteriores. Las sumas del partido solo
+    cuentan lo registrado en el box: salen iguales diga lo que diga hoopR."""
+    monkeypatch.setattr(paths, "EOIN", tmp_path)
+    zero = dict.fromkeys(["numMinutes", "points", "fieldGoalsMade", "fieldGoalsAttempted", "threePointersMade",
+                          "threePointersAttempted", "freeThrowsMade", "freeThrowsAttempted", "reboundsOffensive",
+                          "reboundsDefensive", "reboundsTotal", "assists", "steals", "blocks", "turnovers",
+                          "foulsPersonal", "plusMinusPoints"], 0)
+
+    def row(person: int, **stats) -> dict:
+        return {"gameId": 29800001, "personId": person, "firstName": "J", "lastName": f"P{person}", "playerteamId": 1,
+                "home": 1, "startingPosition": "", **zero, **stats}
+
+    pd.DataFrame([row(1, numMinutes=30, points=60, fieldGoalsMade=25, fieldGoalsAttempted=50, freeThrowsMade=10,
+                      freeThrowsAttempted=12),
+                  row(2, numMinutes=18, points=40, fieldGoalsMade=17, fieldGoalsAttempted=35, threePointersMade=2,
+                      threePointersAttempted=5, freeThrowsMade=4, freeThrowsAttempted=6),
+                  row(3, fieldGoalsMade=pd.NA)]           # 0 minutos, nada registrado y el tiro de campo nulo
+                 ).astype({"fieldGoalsMade": "Int64"}).to_csv(tmp_path / "PlayerStatistics.csv", index=False)
+    con = duckdb.connect()
+    con.execute("""CREATE TABLE silver_games AS
+                   SELECT '0029800001' AS game_id, 1998 AS season, 'regular' AS season_type, DATE '1998-02-05' AS game_date,
+                          1::BIGINT AS home_franchise_id, 2::BIGINT AS away_franchise_id, 100 AS home_pts, 90 AS away_pts""")
+    sums = []
+    for hoopr_played in ("FALSE", "NULL"):   # no jugó ningún partido de la temporada / sí jugó otros: no dice nada
+        con.execute(f"""CREATE OR REPLACE TABLE silver_player_game_evidence AS
+                        SELECT '0029800001' AS game_id, 3::BIGINT AS nba_person_id, TRUE AS blank, TRUE AS zero_minutes,
+                               NULL::BOOLEAN AS in_pbp, {hoopr_played}::BOOLEAN AS hoopr_played""")
+        sums.append(game_player_sums(con))
+    pd.testing.assert_frame_equal(sums[0], sums[1])
+    s = sums[0].iloc[0]
+    assert (s["n_players"], s["pts"], s["fg"], s["n_fg"], s["fg3"], s["ft"]) == (2, 100, 42, 2, 2, 14)
 
 
 def test_team_made_shots_from_players_without_three_point_line_count_unknown_triples_as_zero():

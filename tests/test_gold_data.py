@@ -19,7 +19,7 @@ def q(con, sql, params=None):
 @pytest.fixture(scope="module")
 def game_sums(gold):
     """games.game_player_sums, como la usa Silver: los jugadores tal como salen en cada partido, antes de la
-    corrección con la temporada completa (drop_contradicted_by_bbref)."""
+    corrección con la temporada completa (drop_contradicted_by_bbref) y sin la evidencia de participación."""
     from src.common import bronze
     from src.silver.build import register_existing
     from src.silver.games import game_player_sums
