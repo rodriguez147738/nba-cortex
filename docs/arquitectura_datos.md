@@ -46,8 +46,11 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     conservan: cuadran con el marcador y con sus jugadores). Ningún otro valor se toma aquí de los jugadores: lo que
     no cuadra pasa a nulo y solo lo completa, comprobado y marcado, el relleno con sus jugadores (ver abajo).
   - Más aciertos que intentos (21 triples de 0 intentados, UTA 1984): el intento pasa a nulo. Más triples que canastas,
-    o más canastas de 2 que intentos de 2: el desglose de tiro pasa a nulo.
-  - Puntos ≠ 2·FG + 3P + FT sin forma de reconciliar: las canastas pasan a nulo (los puntos cuadran con el marcador).
+    más canastas de 2 que intentos de 2 o más triples intentados que tiros de campo intentados: el desglose de tiro
+    pasa a nulo.
+  - Puntos ≠ 2·FG + 3P + FT: las canastas pasan a nulo (los puntos cuadran con el marcador). En los equipos, antes de
+    las reglas anteriores, para que una canasta errónea no anule también su intento; antes de 1980 el 0 de triples se
+    conserva.
   - Rebotes 0 + 0 con total conocido: desglose no registrado. Total menor que el desglose (jugadores): el total es
     seguro erróneo, y se distingue
     - anomalía sistemática: una columna a 0 en todos los partidos de la temporada del jugador (≥ 5) = no registrada
@@ -86,9 +89,11 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     - lo que trae la fuente no se toca, y si lo completado incumple una invariante con ella (más triples que
       intentos, rebotes que no suman el total) se deshace el relleno de ese grupo. Primero los anotados y después el
       resto: una contradicción del resto no deshace los anotados;
-    - los anotados no se toman de unos jugadores que haya corregido la temporada completa (`drop_contradicted_by_bbref`
-      quitó o pasó al rival alguna de sus filas: unas 190 filas de equipo, casi todas antes de 1997; CLE 1976, con
-      Elmore Smith en dos equipos el mismo día), y en esas filas tampoco se anulan sus anotados a 0;
+    - los anotados (y sus ceros contradichos) se comprueban con los jugadores tal como salen en el partido, antes de
+      `drop_contradicted_by_bbref`, que decide con la temporada completa qué jugadores cuentan (`game_made_shot_sums`).
+      CLE 1976, con Elmore Smith en dos equipos el mismo día, no cuadra con el marcador y no se completa; CIN 1961, al
+      que la temporada le quita una fila de 0 puntos, sí. El resto sigue usando `silver.player_games`, que es lo que
+      cuadra con los totales de temporada de BBRef;
     - **para el ML**: los anotados completados dependen solo de su partido. El resto (`SEASON_CHECKED` en
       `src/silver/games.py`) depende de la temporada completa: un modelo que predice antes de que acabe la temporada (o
       los playoffs) no debe usar esos valores completados (`list_contains(filled_from_players, '<col>')`).

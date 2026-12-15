@@ -303,12 +303,14 @@ def test_clean_impossible_nulls_unrecorded_attempts_and_rebound_split():
         {**ok, "fg3": 21, "fg3a": 0},          # UTA 1984: 21 triples de 0 intentos
         {**ok, "orb": 0, "drb": 0},            # rebotes antes de 1974: 0 + 0 con total conocido
         {**ok, "fg3": 41, "fg3a": 50},         # más triples que canastas
+        {**ok, "fg": pd.NA, "fg3": pd.NA, "fg3a": 90},   # canastas desconocidas y más triples intentados que tiros
     ])
     out = clean_impossible(df)
     assert out.loc[0, BOX].notna().all()
     assert out.loc[1, "fg3"] == 21 and pd.isna(out.loc[1, "fg3a"])
     assert out.loc[2, "trb"] == 40 and pd.isna(out.loc[2, "orb"]) and pd.isna(out.loc[2, "drb"])
     assert pd.isna(out.loc[3, "fg3"]) and pd.isna(out.loc[3, "fg3a"]) and out.loc[3, "fg"] == 40
+    assert pd.isna(out.loc[4, "fga"]) and pd.isna(out.loc[4, "fg3a"])
 
 
 def _player_games(person, rebounds):
@@ -374,8 +376,9 @@ def test_clean_impossible_two_point_and_points_invariants():
 
 
 def test_reconcile_team_with_players_decides_which_value_is_wrong():
-    base = {"fg": 40, "fga": 85, "fg3": 5, "fg3a": 15, "ft": 15, "fta": 20, "orb": 10, "drb": 30, "trb": 40,
-            "ast": 20, "stl": 5, "blk": 4, "tov": 12, "pf": 20, "pts": 100, "p_fg3a": 15, "p_orb": 10, "p_drb": 30}
+    base = {"season": 1985, "fg": 40, "fga": 85, "fg3": 5, "fg3a": 15, "ft": 15, "fta": 20, "orb": 10, "drb": 30,
+            "trb": 40, "ast": 20, "stl": 5, "blk": 4, "tov": 12, "pf": 20, "pts": 100, "p_fg3a": 15, "p_orb": 10,
+            "p_drb": 30}
     df = pd.DataFrame([
         {**base, "trb": 38},                                      # total erróneo; los jugadores corroboran el desglose
         # UTA 1984: 21 triples de 0 intentados; sus jugadores, 21 de 58. Intento no registrado; los 21 se conservan
@@ -383,6 +386,9 @@ def test_reconcile_team_with_players_decides_which_value_is_wrong():
         {**base, "fg": 12},                                       # MNL 1952: 12 canastas; los jugadores suman 40
         {**base, "stl": 0, "blk": 0},                             # robos y tapones sin registrar (1982-85)
         {**base, "ft": 25},                                       # STL 1960: más libres anotados que intentados
+        {**base, "season": 1960, "fg3": 0, "fg3a": 0, "p_fg3a": 0, "ft": 25},   # sin línea de tres
+        # Codex, PR #8: las canastas no dan el marcador (100 ≠ 101) y hay más triples intentados que tiros de campo
+        {**base, "pts": 101, "fg": 40, "fg3": 4, "ft": 16, "fga": 80, "fg3a": 85},
     ]).astype({c: "Int64" for c in base})
     out = reconcile_team_with_players(df)
     assert out.loc[0, "trb"] == 40
@@ -394,6 +400,12 @@ def test_reconcile_team_with_players_decides_which_value_is_wrong():
     # la canasta errónea se anula antes que clean_impossible: su intento (20) se conserva
     cleaned = clean_impossible(out)
     assert pd.isna(cleaned.loc[4, "ft"]) and cleaned.loc[4, "fta"] == 20
+    # antes de 1980 el 0 de triples es seguro y se conserva (Antigravity, PR #8)
+    assert out.loc[5, ["fg", "ft"]].isna().all() and (out.loc[5, "fg3"], out.loc[5, "fg3a"]) == (0, 0)
+    # el desglose de intentos imposible se anula aunque las canastas sean desconocidas, y el contrato se cumple
+    assert cleaned.loc[6, ["fga", "fg3a"]].isna().all()
+    box = {c: cleaned.loc[6, c] for c in BOX}
+    validate("team_games", TEAM_GAMES, _team_games_contract(1985, [], **box))
 
 
 def _team_games(rows: list[dict]) -> pd.DataFrame:
@@ -403,10 +415,21 @@ def _team_games(rows: list[dict]) -> pd.DataFrame:
 
 
 def _player_sums(rows: list[dict]) -> pd.DataFrame:
-    """Sumas de jugadores por partido (games.PLAYER_SUMS_SQL); por defecto, los 2 jugadores tienen todos los datos y
-    ninguna fila la ha corregido la temporada completa (season_corrected)."""
-    return pd.DataFrame([{"franchise_id": 1, "n_players": 2, "season_corrected": False, **dict.fromkeys(BOX, pd.NA),
-                          **{f"n_{c}": 2 for c in BOX}, **r} for r in rows])
+    """Sumas de jugadores por partido (games.PLAYER_SUMS_SQL); por defecto, los 2 jugadores tienen todos los datos."""
+    return pd.DataFrame([{"franchise_id": 1, "n_players": 2, **dict.fromkeys(BOX, pd.NA), **{f"n_{c}": 2 for c in BOX},
+                          **r} for r in rows])
+
+
+def _team_games_contract(season: int, filled: list[str], **box) -> pd.DataFrame:
+    """Un partido completo de silver.team_games (los 2 equipos) para validar el contrato TEAM_GAMES: el primer equipo
+    con `box` y `filled` como marcas."""
+    rows = [{"game_id": "g1", "season": season, "season_type": "regular", "game_date": pd.Timestamp(f"{season}-01-01"),
+             "franchise_id": f, "team_abbr": abbr, "opp_franchise_id": 3 - f, "opp_team_abbr": opp, "is_home": f == 1,
+             "win": f == 1, "pts": 101 if f == 1 else 99, "opp_pts": 99 if f == 1 else 101, "game_minutes": 48.0,
+             **dict.fromkeys(BOX, pd.NA), "trb": 45, **(box if f == 1 else {}), "source": "eoin",
+             "filled_from_players": filled if f == 1 else []}
+            for f, abbr, opp in ((1, "AAA", "BBB"), (2, "BBB", "AAA"))]
+    return pd.DataFrame(rows).astype({c: "Int64" for c in BOX})
 
 
 def _bbref(team_games: pd.DataFrame, players: pd.DataFrame, override: dict | None = None) -> pd.DataFrame:
@@ -523,22 +546,31 @@ def test_team_made_shots_from_players_do_not_depend_on_later_games():
         assert pd.isna(first["fg3a"]) and {"fg", "fg3", "ft"} <= set(first["filled_from_players"])
 
 
-def test_team_made_shots_never_come_from_players_corrected_with_the_season():
-    """CLE 0027600038 (1976): qué jugadores cuentan lo decide drop_contradicted_by_bbref con la temporada completa, así
-    que sus anotados dependerían de partidos posteriores (revisión de Codex de la PR #8). Ni se completan ni se anulan;
-    lo comprobado con la temporada sí, porque ya depende de ella."""
+def test_team_made_shots_come_from_the_players_of_the_game_only():
+    """Revisiones de Codex de la PR #8: los anotados se completan (y sus ceros se anulan) con los jugadores tal como
+    salen en el partido (`made`, game_made_shot_sums), no con los que deja drop_contradicted_by_bbref decidiendo con la
+    temporada completa (`players`). Lo comprobado con la temporada sigue usando `players`, que cuadra con BBRef."""
     full = {"fg": 45, "fga": 90, "fg3": 0, "fg3a": 0, "ft": 24, "fta": 30, "ast": 20, "pf": 25}
     teams = _team_games([{"game_id": "g1", "season": 1976, "team_abbr": "CLE", "pts": 114},
-                         {"game_id": "g2", "season": 1983, "team_abbr": "SAS", "pts": 105, "fg": 39, "fg3": 0,
+                         {"game_id": "g2", "season": 1961, "team_abbr": "CIN", "pts": 137},
+                         {"game_id": "g3", "season": 1983, "team_abbr": "SAS", "pts": 105, "fg": 39, "fg3": 0,
                           "ft": 27, "fga": 80}])
-    players = _player_sums([{"game_id": "g1", "pts": 114, **full, "season_corrected": True},
-                            {"game_id": "g2", "pts": 105, "fg": 38, "fg3": 2, "ft": 27, "fga": 80,
-                             "season_corrected": True}])
-    zeros = null_zeros_contradicted_by_players(teams, players)
-    assert zeros.loc[1, ["fg", "fg3", "ft"]].tolist() == [39, 0, 27]      # el 0 de triples no se anula
-    out = fill_from_players(zeros, players, _bbref(zeros, players))
+    # temporada completa: a CLE se le quita una fila de 23 puntos (Elmore Smith, con dos equipos ese día) y a CIN una
+    # de 0 (Phil Jordon)
+    players = _player_sums([{"game_id": "g1", "pts": 114, **full}, {"game_id": "g2", "pts": 137, "fg": 48, "ft": 41},
+                            {"game_id": "g3", "pts": 105, "fg": 38, "fg3": 2, "ft": 27, "fga": 80}])
+    # el partido: CLE no cuadra con el marcador; CIN sí; SAS no tiene triples (su 0 no es contradicho)
+    made = _player_sums([{"game_id": "g1", "n_players": 3, "pts": 137, "fg": 54, "fg3": 0, "ft": 29,
+                          **{f"n_{c}": 3 for c in ("fg", "fg3", "ft")}},
+                         {"game_id": "g2", "n_players": 3, "pts": 137, "fg": 48, "fg3": 0, "ft": 41,
+                          **{f"n_{c}": 3 for c in ("fg", "fg3", "ft")}},
+                         {"game_id": "g3", "pts": 105, "fg": 39, "fg3": 0, "ft": 27}])
+    zeros = null_zeros_contradicted_by_players(teams, players, made)
+    assert zeros.loc[2, ["fg", "fg3", "ft"]].tolist() == [39, 0, 27]      # el 0 de triples no se anula
+    out = fill_from_players(zeros, players, _bbref(zeros, players), made)
     assert out.loc[0, ["fg", "ft"]].isna().all()
     assert out.loc[0, "filled_from_players"] == ["fga", "fta", "ast", "pf"]
+    assert out.loc[1, ["fg", "ft"]].tolist() == [48, 41] and out.loc[1, "filled_from_players"] == ["fg", "ft"]
 
 
 def test_team_made_shots_from_players_without_three_point_line_count_unknown_triples_as_zero():
@@ -552,19 +584,10 @@ def test_team_made_shots_from_players_without_three_point_line_count_unknown_tri
 
 def test_team_games_contract_rejects_bad_filled_marks():
     """Antigravity, PR #8: marcas repetidas o anteriores a la primera temporada que se puede completar."""
-    def team_games(season: int, filled: list[str]) -> pd.DataFrame:
-        rows = [{"game_id": "g1", "season": season, "season_type": "regular", "game_date": pd.Timestamp(f"{season}-01-01"),
-                 "franchise_id": f, "team_abbr": abbr, "opp_franchise_id": 3 - f, "opp_team_abbr": opp,
-                 "is_home": f == 1, "win": f == 1, "pts": 100 - f, "opp_pts": 97 + f, "game_minutes": 48.0,
-                 **dict.fromkeys(BOX, pd.NA), "trb": 45, "source": "eoin",
-                 "filled_from_players": filled if f == 1 else []}
-                for f, abbr, opp in ((1, "AAA", "BBB"), (2, "BBB", "AAA"))]
-        return pd.DataFrame(rows).astype({c: "Int64" for c in BOX})
-
-    validate("team_games", TEAM_GAMES, team_games(1975, ["trb"]))
+    validate("team_games", TEAM_GAMES, _team_games_contract(1975, ["trb"]))
     for season, filled in ((1975, ["trb", "trb"]), (1960, ["trb"])):
         with pytest.raises(RuntimeError, match="team_games"):
-            validate("team_games", TEAM_GAMES, team_games(season, filled))
+            validate("team_games", TEAM_GAMES, _team_games_contract(season, filled))
 
 
 def test_team_totals_from_players_without_bbref_season_fill_only_made_shots():
