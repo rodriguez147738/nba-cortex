@@ -1,10 +1,12 @@
 """Tests unitarios de las transformaciones Silver con datos sintéticos (no necesitan data/)."""
 from __future__ import annotations
 
+import gzip
 from pathlib import Path
 
 import duckdb
 import pandas as pd
+import pandera.pandas as pa
 import pytest
 
 from src.common import paths
@@ -32,7 +34,9 @@ from src.silver.games import (
 from src.silver.absences import classify
 from src.silver.awards import build_finals_mvp, season_from_label
 from src.silver.player_seasons import _per100_rename, mark_season_totals
-from src.silver.schemas import TEAM_GAMES, _is_competition_ranking, _rank_follows_win_pct, validate
+from src.silver.schemas import (
+    FINALS_MVP, FINALS_MVP_SINCE, TEAM_GAMES, _is_competition_ranking, _rank_follows_win_pct, validate,
+)
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
 from src.silver.team_seasons import FILL_FROM_PLAYERS, _possessions, build_playoffs, fill_from_player_totals
@@ -1086,27 +1090,80 @@ def _finals_mvp_row(label: str, player_id: str, name: str, team: str) -> str:
             f'<td data-stat="team_id"><a href="/teams/{team}/2000.html">{team}</a></td></tr>')
 
 
+def _champions(*rows: tuple[int, str, str]) -> duckdb.DuckDBPyConnection:
+    """Conexión con silver_champions (temporada, campeón, subcampeón), como la que recibe Silver."""
+    con = duckdb.connect()
+    con.execute("CREATE TABLE silver_champions (season BIGINT, champion_abbr VARCHAR, runner_up_abbr VARCHAR)")
+    con.executemany("INSERT INTO silver_champions VALUES (?, ?, ?)", list(rows))
+    return con
+
+
 def test_finals_mvp_from_bronze_to_silver(monkeypatch, tmp_path, capsys):
     """BBRef da la temporada como '1968-69': Bronze la guarda tal cual y Silver la pasa al año de cierre."""
     rows = [_finals_mvp_row("1999-00", "onealsh01", "Shaquille O'Neal", "LAL"),
             _finals_mvp_row("1968-69", "westje01", "Jerry West", "LAL")]
     page = '<table id="finals_mvp_NBA"><tbody>{}</tbody></table>'
+    # West, del subcampeón: el único que la perdió
+    con = _champions((1969, "BOS", "LAL"), (2000, "LAL", "IND"))
     monkeypatch.setattr(scrape_bbref, "OUT_DIR", tmp_path)
     monkeypatch.setattr(paths, "BBREF", tmp_path)
     with pytest.raises(FileNotFoundError, match="--only finals_mvp"):
-        build_finals_mvp(None)
-    monkeypatch.setattr(scrape_bbref, "fetch", lambda *_a, **_k: page.format("".join(rows)))
+        build_finals_mvp(con)
+    calls = []
+    monkeypatch.setattr(scrape_bbref, "fetch", lambda *a, **k: calls.append(k) or page.format("".join(rows)))
     scrape_bbref.scrape_finals_mvp()
+    # la lista crece cada año: sin --force se vuelve a descargar; con --force, solo desde la caché
+    scrape_bbref.scrape_finals_mvp(force=True)
+    assert calls == [{"cache_only": False, "refresh": True}, {"cache_only": True, "refresh": False}]
     assert "OK finals_mvp: 2 temporadas" in capsys.readouterr().out
     assert pd.read_csv(tmp_path / "awards" / "finals_mvp.csv")["season"].tolist() == ["1999-00", "1968-69"]
-    assert build_finals_mvp(None).to_dict("records") == [
+    assert build_finals_mvp(con).to_dict("records") == [
         {"season": 1969, "player_id": "westje01", "player_name": "Jerry West", "team_abbr": "LAL"},
         {"season": 2000, "player_id": "onealsh01", "player_name": "Shaquille O'Neal", "team_abbr": "LAL"}]
+    # un equipo que no jugó esa final (o una temporada sin final) para el build
+    with pytest.raises(ValueError, match="2000 onealsh01 \\(LAL\\)"):
+        build_finals_mvp(_champions((1969, "BOS", "LAL"), (2000, "SAS", "NYK")))
+    with pytest.raises(ValueError, match="1969 westje01"):
+        build_finals_mvp(_champions((2000, "LAL", "IND")))
     # una página con menos temporadas no pisa el CSV (Bronze no pierde filas)
     monkeypatch.setattr(scrape_bbref, "fetch", lambda *_a, **_k: page.format(rows[0]))
     scrape_bbref.scrape_finals_mvp()
     assert "se conserva el existente" in capsys.readouterr().out
     assert len(pd.read_csv(tmp_path / "awards" / "finals_mvp.csv")) == 2
+
+
+def test_fetch_refresh_downloads_again_unless_cache_only(monkeypatch, tmp_path):
+    monkeypatch.setattr(scrape_bbref, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(scrape_bbref, "DELAY_S", 0)
+    cache = tmp_path / "awards__finals_mvp.html.gz"
+    cache.write_bytes(gzip.compress(b"vieja"))
+
+    class Response:
+        status_code, content = 200, b"nueva"
+
+        def raise_for_status(self):
+            pass
+
+    requests_made = []
+    monkeypatch.setattr(scrape_bbref.requests, "get", lambda url, **_k: requests_made.append(url) or Response())
+    assert scrape_bbref.fetch("/awards/finals_mvp.html") == "vieja"                      # en caché: sin petición
+    assert scrape_bbref.fetch("/awards/finals_mvp.html", cache_only=True, refresh=True) == "vieja"
+    assert requests_made == []
+    assert scrape_bbref.fetch("/awards/finals_mvp.html", refresh=True) == "nueva"
+    assert requests_made == [scrape_bbref.BASE + "/awards/finals_mvp.html"]
+    assert gzip.decompress(cache.read_bytes()).decode() == "nueva"                       # y la caché se actualiza
+
+
+def test_finals_mvp_contract_one_per_season_without_gaps():
+    seasons = list(range(FINALS_MVP_SINCE, paths.LAST_COMPLETE_SEASON + 1))
+    full = pd.DataFrame({"season": seasons, "player_id": "x01", "player_name": "X", "team_abbr": "BOS"})
+    FINALS_MVP.validate(full)
+    with pytest.raises(pa.errors.SchemaError, match="falta algún MVP de las Finales"):
+        FINALS_MVP.validate(full.iloc[1:])                                           # un hueco
+    with pytest.raises(pa.errors.SchemaError):
+        FINALS_MVP.validate(full.assign(season=[*seasons[:-1], seasons[-2]]))        # una temporada repetida
+    with pytest.raises(pa.errors.SchemaError):
+        FINALS_MVP.validate(full.assign(season=[1968, *seasons[1:]]))               # antes del premio
 
 
 @pytest.mark.parametrize(("label", "season"), [("1968-69", 1969), ("1999-00", 2000), ("2025-26", 2026)])

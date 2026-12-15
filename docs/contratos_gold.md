@@ -22,7 +22,7 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 | `fact_team_season` | 1 fila por equipo, temporada y tipo | `season, season_type, team_abbr` | 2,743 | Balance, SRS, ratings, ritmo, cuatro factores y totales propios y del rival. |
 | `fact_playoff_series` | 1 fila por serie | `series_id` | 914 | Ronda (por profundidad del cuadro), ganador, perdedor, resultado y fechas. |
 | `fact_award_vote` | 1 fila por votado, premio y temporada | `season, award, player_id` | 3,426 | MVP, ROY, DPOY, SMOY, MIP y Clutch, con cuota de voto y ganador. |
-| `fact_finals_mvp` | 1 fila por temporada (1969+) | `season` | 58 | MVP de las Finales (BBRef; no se publica su votación). `team_abbr`: el equipo con el que jugó la final, el campeón salvo Jerry West en 1969 (LAL la perdió). |
+| `fact_finals_mvp` | 1 fila por temporada (1969+) | `season` | 58 | MVP de las Finales (BBRef, que no recoge su votación). `team_abbr`: el equipo con el que jugó la final, el campeón salvo Jerry West en 1969 (LAL la perdió). |
 | `fact_all_league` | 1 fila por jugador seleccionado | `season, selection_type, team_number, player_id` | 2,099 | All-NBA, All-Defense y All-Rookie (1º, 2º y 3º quinteto). |
 | `fact_all_star` | 1 fila por selección All-Star | `season, player_id` | 1,850 |  |
 | `fact_draft_pick` | 1 fila por elección del draft | `season, overall_pick; si overall_pick es NULL: season, COALESCE(round, -1), player_name` | 8,443 | BBRef no numera parte de las elecciones de 1947-1949 y 1952-1953 (`overall_pick` NULL; en 17 tampoco consta la ronda). 1950 y 1951 sí están numeradas. |

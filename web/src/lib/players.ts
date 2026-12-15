@@ -1,4 +1,5 @@
 import type { PlayerDetail, PlayerSeason } from '../api/types.gen'
+import { AWARD_CODES, isAwardCode } from './awards'
 import { awardLabel, SELECTION_CODES, selectionLabel } from './labels'
 
 /**
@@ -23,9 +24,10 @@ export interface Honour {
 }
 
 /**
- * Palmarés: premios ganados, MVP de las Finales, All-Star y quintetos ideales, cada uno con sus temporadas. Cada
- * quinteto va con su número (primer y segundo quinteto defensivo, por separado) y en orden: el de la NBA antes que el
- * defensivo, el primero antes que el segundo.
+ * Palmarés: premios ganados (con el MVP de las Finales), All-Star y quintetos ideales, cada uno con sus temporadas.
+ * Los premios, en el orden de /premios (MVP, MVP de las Finales, mejor defensor…). Cada quinteto va con su número
+ * (primer y segundo quinteto defensivo, por separado) y en orden: el de la NBA antes que el defensivo, el primero
+ * antes que el segundo.
  */
 export function honours(
   p: Pick<PlayerDetail, 'awards' | 'finals_mvp_seasons' | 'all_star_seasons' | 'all_league'>,
@@ -36,14 +38,16 @@ export function honours(
     return out
   }
   const won = group(p.awards.filter((a) => a.winner), (a) => a.award, (a) => a.season)
-  // los quintetos que no se conocen, al final
+  if (p.finals_mvp_seasons.length > 0) won.set('finals_mvp', p.finals_mvp_seasons)
+  // los premios y los quintetos que no se conocen, al final
+  const awardRank = (code: string) => (isAwardCode(code) ? AWARD_CODES.indexOf(code) : AWARD_CODES.length)
+  const awards = [...won].sort(([a], [b]) => awardRank(a) - awardRank(b))
   const rank = (type: string) => (SELECTION_CODES.includes(type) ? SELECTION_CODES.indexOf(type) : SELECTION_CODES.length)
   const sorted = [...p.all_league].sort((a, b) => rank(a.selection_type) - rank(b.selection_type)
     || (a.team_number ?? 99) - (b.team_number ?? 99) || a.season - b.season)
   const picks = group(sorted, (s) => selectionLabel(s.selection_type, s.team_number), (s) => s.season)
   return [
-    ...[...won].map(([award, seasons]) => ({ label: awardLabel(award), seasons })),
-    ...(p.finals_mvp_seasons.length > 0 ? [{ label: awardLabel('finals_mvp'), seasons: p.finals_mvp_seasons }] : []),
+    ...awards.map(([award, seasons]) => ({ label: awardLabel(award), seasons })),
     ...(p.all_star_seasons.length > 0 ? [{ label: 'All-Star', seasons: p.all_star_seasons }] : []),
     ...[...picks].map(([label, seasons]) => ({ label, seasons })),
   ]

@@ -43,13 +43,15 @@ DELAY_S = 4.0
 _last_request = 0.0
 
 
-def fetch(path: str, cache_only: bool = False) -> str | None:
+def fetch(path: str, cache_only: bool = False, refresh: bool = False) -> str | None:
     """Descarga una página de BBRef con caché en disco y límite de ritmo. Devuelve None si es 404
     o, con cache_only, si la página no está en caché (entonces no se hace ninguna petición).
+    refresh la vuelve a descargar aunque esté en caché (páginas que crecen cada año, como la del MVP de las Finales);
+    con cache_only no se tiene en cuenta: nunca hay petición.
     El motivo concreto (404 o sin caché) lo imprime esta función; quien llama solo dice que no hay página."""
     global _last_request
     cache = CACHE_DIR / (path.strip("/").replace("/", "__") + ".gz")
-    if cache.exists():
+    if cache.exists() and (cache_only or not refresh):
         return gzip.decompress(cache.read_bytes()).decode("utf-8")
     if cache_only:
         print(f"  -- {path}: no está en caché (modo solo caché, sin petición)")
@@ -344,10 +346,11 @@ def scrape_awards(seasons: list[int], force: bool = False) -> None:
 def scrape_finals_mvp(force: bool = False) -> None:
     """MVP de las Finales de la NBA desde 1969: una sola página con todos (ni Sumitro ni las páginas de premios de
     cada temporada lo traen). Se guarda como lo da BBRef: `season` es la etiqueta '1968-69' y Silver la pasa al año
-    de cierre. Es una lista que crece cada año, así que se reescribe siempre (safe_write no deja perder filas)."""
+    de cierre. Es una lista que crece cada año: sin --force se vuelve a descargar aunque esté en caché (una sola
+    petición); con --force se regenera desde la caché, sin red. safe_write no deja perder filas."""
     out = OUT_DIR / "awards"
     out.mkdir(parents=True, exist_ok=True)
-    html = fetch("/awards/finals_mvp.html", cache_only=force)
+    html = fetch("/awards/finals_mvp.html", cache_only=force, refresh=not force)
     if html is None:
         print("  -- finals_mvp: sin página")
         return

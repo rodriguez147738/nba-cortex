@@ -721,7 +721,7 @@ describe('campeones y premios', () => {
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Temporada', 'Jugador', 'Equipo'])
     expect(within(table).getByTitle('El equipo con el que jugó la final')).toHaveTextContent('Equipo')
     expect(bodyRows(table).map(cells)).toEqual([['2015-16', 'LeBron James', 'CLE']])
-    const note = screen.getByText(/No se publica la votación/)
+    const note = screen.getByText(/Basketball-Reference no recoge su votación/)
     expect(note).toHaveTextContent('Desde la temporada 2015-16.')
     expect(note).toHaveTextContent('Jerry West')
     expect(note).not.toHaveTextContent('Cuota de voto')

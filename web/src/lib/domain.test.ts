@@ -83,6 +83,20 @@ describe('jugadores', () => {
     expect(honours(undrafted)).toEqual([])
   })
 
+  it('palmarés: los premios en el orden de /premios, no por la temporada en que se ganó el primero (LeBron)', () => {
+    const lebron = {
+      // en el orden de la API: por temporada (el mejor novato, el primero)
+      awards: [
+        { season: 2004, award: 'roy', award_share: 0.8, first_place_votes: 78, winner: true },
+        { season: 2009, award: 'mvp', award_share: 0.969, first_place_votes: 109, winner: true },
+        { season: 2010, award: 'mvp', award_share: 0.98, first_place_votes: 116, winner: true },
+      ],
+      finals_mvp_seasons: [2012, 2013], all_star_seasons: [], all_league: [],
+    }
+    expect(honours(lebron).map((h) => h.label)).toEqual(['MVP', 'MVP de las Finales', 'Mejor novato'])
+    expect(honours(lebron)[0].seasons).toEqual([2009, 2010])
+  })
+
   it('palmarés: cada quinteto con su número, por separado y en orden (Alvin Robertson)', () => {
     const robertson = {
       awards: [], all_star_seasons: [], finals_mvp_seasons: [],

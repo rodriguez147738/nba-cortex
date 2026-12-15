@@ -74,10 +74,10 @@ def season_from_label(labels: pd.Series) -> pd.Series:
     return season.astype("int64")
 
 
-def build_finals_mvp(_con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+def build_finals_mvp(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     """MVP de las Finales (BBRef, desde 1969): una fila por temporada. `team_abbr` es el equipo con el que jugó la
-    final: el campeón, salvo Jerry West en 1969 (sus Lakers la perdieron con Boston). Lee el CSV de Bronze
-    directamente: no necesita la conexión, que reciben todas las funciones de Silver."""
+    final: el campeón, salvo Jerry West en 1969 (sus Lakers la perdieron con Boston). Se comprueba contra
+    silver_champions: un equipo que no jugó la final de esa temporada es un error de la descarga y para el build."""
     file = paths.BBREF / "awards" / "finals_mvp.csv"
     if not file.exists():
         raise FileNotFoundError(f"Falta {file}: python -m src.ingestion.scrape_bbref --only finals_mvp")
@@ -87,6 +87,12 @@ def build_finals_mvp(_con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         "season": season_from_label(bb["season"]), "player_id": bb["player_id"], "player_name": bb["player"],
         "team_abbr": bb["team_abbr_link"].fillna(bb["team_id"]),
     })
+    finals = con.execute("SELECT season, champion_abbr, runner_up_abbr FROM silver_champions").df()
+    checked = df.merge(finals, on="season", how="left")
+    bad = checked[(checked["team_abbr"] != checked["champion_abbr"]) & (checked["team_abbr"] != checked["runner_up_abbr"])]
+    if not bad.empty:
+        raise ValueError("MVP de las Finales de un equipo que no jugó la final: "
+                         + ", ".join(f"{r.season} {r.player_id} ({r.team_abbr})" for r in bad.itertuples()))
     return df.sort_values("season").reset_index(drop=True)
 
 

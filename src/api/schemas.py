@@ -224,7 +224,8 @@ class AwardWinner(BaseModel):
     # sus equipos de esa temporada regular en orden (traspasados: todos, nunca TOT); en el MVP de las Finales, el
     # equipo con el que jugó la final
     teams: list[str]
-    # puntos obtenidos / máximos (0-1); null si no consta la votación (nunca en el MVP de las Finales: no se publica)
+    # puntos obtenidos / máximos (0-1); null si no consta la votación. En el MVP de las Finales, los dos siempre null:
+    # Basketball-Reference no recoge su votación
     award_share: float | None
     first_place_votes: float | None
 

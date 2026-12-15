@@ -231,17 +231,21 @@ DATA = {
 }
 
 
-@pytest.fixture(scope="module")
-def gold_path(tmp_path_factory):
-    path = tmp_path_factory.mktemp("gold") / "gold.duckdb"
+def make_gold(path, data):
+    """Gold sintético con las tablas de SCHEMA y las filas de `data`."""
     con = duckdb.connect(str(path))
     for table, columns in SCHEMA.items():
         con.execute(f"CREATE TABLE {table} ({columns})")
         names = [c.split()[0] for c in columns.split(", ")]
-        for row in DATA.get(table, []):
+        for row in data.get(table, []):
             con.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(names))})", [row.get(n) for n in names])
     con.close()
     return path
+
+
+@pytest.fixture(scope="module")
+def gold_path(tmp_path_factory):
+    return make_gold(tmp_path_factory.mktemp("gold") / "gold.duckdb", DATA)
 
 
 @pytest.fixture(scope="module")
@@ -544,6 +548,17 @@ def test_award_winners_newest_first_with_ties_and_traded_teams(client):
     assert page["total"] == 8
     errors(client, "/award-winners", award="nba mvp")
     errors(client, "/award-winners", season=1900)
+
+
+def test_finals_mvp_team_is_the_finals_one_not_the_regular_season_ones(tmp_path):
+    """Sintético: un MVP de las Finales con temporada regular en otros equipos (Durant 2016, traspasado entre PHO y
+    BRK) lleva solo el equipo con el que jugó la final."""
+    data = {**DATA, "fact_finals_mvp": [
+        {"season": 2016, "player_id": "duranke01", "player_name": "Kevin Durant", "team_abbr": "GSW"}]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        winners = get(c, "/award-winners", season=2016)["items"]
+    teams = {w["award"]: w["teams"] for w in winners if w["player_id"] == "duranke01"}
+    assert teams == {"finals_mvp": ["GSW"], "dpoy": ["PHO", "BRK"]}
 
 
 @pytest.mark.parametrize(("player_id", "draft"), [

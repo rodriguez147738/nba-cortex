@@ -17,8 +17,8 @@ router = APIRouter(tags=["premios"])
 # lista cerrada (FastAPI rechaza el resto con 422) y, en este orden, el de cada temporada en la respuesta
 AWARDS = list(get_args(AwardCode))
 
-# Los votados que ganaron y el MVP de las Finales, sin votación (no se publica) y con el equipo con el que jugó la
-# final. Solo constantes en el SQL.
+# Los votados que ganaron y el MVP de las Finales, sin votación (Basketball-Reference no la recoge) y con el equipo
+# con el que jugó la final, que manda sobre los de la temporada regular. Solo constantes en el SQL.
 WINNERS = """
     SELECT season, award, player_id, player_name, award_share, first_place_votes, NULL::VARCHAR[] AS finals_team
     FROM fact_award_vote WHERE winner

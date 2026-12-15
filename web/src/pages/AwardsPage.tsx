@@ -122,8 +122,8 @@ function AwardList({ award, winners }: { award: AwardCode; winners: AwardWinner[
       <p className="section-note">
         {first !== undefined && `Desde la temporada ${seasonLabel(first)}. `}
         {award === 'finals_mvp'
-          ? 'En «Equipo», el suyo en la final: siempre el campeón, salvo en la primera, cuando Jerry West la perdió '
-            + 'con los Lakers. No se publica la votación.'
+          ? 'En «Equipo», el suyo en la final: siempre el campeón, salvo Jerry West en 1968-69, que la perdió con los '
+            + 'Lakers. Basketball-Reference no recoge su votación.'
           : 'Cuota de voto: los puntos que obtuvo sobre el máximo posible; una raya si no consta la votación.'}
         {hasUnofficialRoy(rows) && ` ${ROY_NOTE}`}
       </p>
