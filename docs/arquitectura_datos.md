@@ -68,7 +68,10 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     atribuidas a ningún jugador. Un total de partido completado con sus jugadores (ver abajo) cuenta aquí como hueco,
     para que mande BBRef y no se sume a un partido en que la fuente no coincide con sus jugadores.
   - **Ceros de equipo que sus jugadores contradicen** (robos y tapones de 1982-85; 201 partidos con 0 rebotes, 293
-    con 0 asistencias y 75 con 0 faltas en 1950-1985): no se registraron y pasan a nulo. Si el 0 es de triples, los
+    con 0 asistencias y 75 con 0 faltas en 1950-1985): no se registraron y pasan a nulo. Se comparan con los jugadores
+    tal como salen en el partido (ver abajo, `game_player_sums`), no con los que deja la corrección con la temporada
+    completa: si no, un partido posterior podía conservar un 0 de intentos que deshacía los anotados completados
+    (revisión de Codex). Si el 0 es de triples, los
     tiros de campo y libres del equipo tampoco son fiables (SAS 1983: 39 + 0 + 27 cuadra con los 105 puntos, pero sus
     jugadores meten 38 + 2 triples + 27) y también pasan a nulo. Los robos y tapones no se toman sin más de sus
     jugadores: sus box de 1982-85 también tienen robos sin registrar (PHI 1982 suma 271 de los 856 de BBRef).
@@ -89,14 +92,15 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     - lo que trae la fuente no se toca, y si lo completado incumple una invariante con ella (más triples que
       intentos, rebotes que no suman el total) se deshace el relleno de ese grupo. Primero los anotados y después el
       resto: una contradicción del resto no deshace los anotados;
-    - los anotados (y sus ceros contradichos) se comprueban con los jugadores tal como salen en el partido, antes de
-      `drop_contradicted_by_bbref`, que decide con la temporada completa qué jugadores cuentan (`game_made_shot_sums`).
+    - los anotados (y todos los ceros contradichos) se comprueban con los jugadores tal como salen en el partido, antes
+      de `drop_contradicted_by_bbref`, que decide con la temporada completa qué jugadores cuentan (`game_player_sums`).
       CLE 1976, con Elmore Smith en dos equipos el mismo día, no cuadra con el marcador y no se completa; CIN 1961, al
-      que la temporada le quita una fila de 0 puntos, sí. El resto sigue usando `silver.player_games`, que es lo que
-      cuadra con los totales de temporada de BBRef;
-    - **para el ML**: los anotados completados dependen solo de su partido. El resto (`SEASON_CHECKED` en
-      `src/silver/games.py`) depende de la temporada completa: un modelo que predice antes de que acabe la temporada (o
-      los playoffs) no debe usar esos valores completados (`list_contains(filled_from_players, '<col>')`).
+      que la temporada le quita una fila de 0 puntos, sí. El resto de columnas se completa con `silver.player_games`,
+      que es lo que cuadra con los totales de temporada de BBRef;
+    - **para el ML**: los anotados completados y todo lo que no se completa (lo que trae la fuente, los nulos y los
+      ceros anulados) dependen solo de su partido. Las demás columnas completadas (`SEASON_CHECKED` en
+      `src/silver/games.py`) dependen de la temporada completa: un modelo que predice antes de que acabe la temporada
+      (o los playoffs) no debe usar esos valores completados (`list_contains(filled_from_players, '<col>')`).
   - **Estadísticas que aún no se contaban** (box scores partido a partido): las fuentes las guardan como 0, así que
     antes de su primera temporada registrada en estas fuentes son nulas (los cortes son de disponibilidad en los box
     scores de Eoin y Wyatt, no de la historia oficial: la BAA ya contaba asistencias en 1946-47): asistencias antes de 1948, rebotes antes de 1951; rebotes

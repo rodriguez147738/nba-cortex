@@ -14,11 +14,13 @@ from src.quality.coverage_report import _ranges
 from src.silver.games import (
     FILL_FROM_PLAYERS_SINCE,
     PLAYED_SQL,
+    SEASON_CHECKED,
     clean_box_zeros,
     clean_impossible,
     clean_player_rebounds,
     clean_unrecorded_by_era,
     clean_unrecorded_minutes,
+    complete_team_totals,
     fill_from_players,
     null_zeros_contradicted_by_players,
     reconcile_team_with_players,
@@ -547,8 +549,8 @@ def test_team_made_shots_from_players_do_not_depend_on_later_games():
 
 
 def test_team_made_shots_come_from_the_players_of_the_game_only():
-    """Revisiones de Codex de la PR #8: los anotados se completan (y sus ceros se anulan) con los jugadores tal como
-    salen en el partido (`made`, game_made_shot_sums), no con los que deja drop_contradicted_by_bbref decidiendo con la
+    """Revisiones de Codex de la PR #8: los anotados se completan (y los ceros se anulan) con los jugadores tal como
+    salen en el partido (`game`, game_player_sums), no con los que deja drop_contradicted_by_bbref decidiendo con la
     temporada completa (`players`). Lo comprobado con la temporada sigue usando `players`, que cuadra con BBRef."""
     full = {"fg": 45, "fga": 90, "fg3": 0, "fg3a": 0, "ft": 24, "fta": 30, "ast": 20, "pf": 25}
     teams = _team_games([{"game_id": "g1", "season": 1976, "team_abbr": "CLE", "pts": 114},
@@ -560,17 +562,40 @@ def test_team_made_shots_come_from_the_players_of_the_game_only():
     players = _player_sums([{"game_id": "g1", "pts": 114, **full}, {"game_id": "g2", "pts": 137, "fg": 48, "ft": 41},
                             {"game_id": "g3", "pts": 105, "fg": 38, "fg3": 2, "ft": 27, "fga": 80}])
     # el partido: CLE no cuadra con el marcador; CIN sí; SAS no tiene triples (su 0 no es contradicho)
-    made = _player_sums([{"game_id": "g1", "n_players": 3, "pts": 137, "fg": 54, "fg3": 0, "ft": 29,
+    game = _player_sums([{"game_id": "g1", "n_players": 3, "pts": 137, "fg": 54, "fg3": 0, "ft": 29,
                           **{f"n_{c}": 3 for c in ("fg", "fg3", "ft")}},
                          {"game_id": "g2", "n_players": 3, "pts": 137, "fg": 48, "fg3": 0, "ft": 41,
                           **{f"n_{c}": 3 for c in ("fg", "fg3", "ft")}},
                          {"game_id": "g3", "pts": 105, "fg": 39, "fg3": 0, "ft": 27}])
-    zeros = null_zeros_contradicted_by_players(teams, players, made)
+    zeros = null_zeros_contradicted_by_players(teams, game)
     assert zeros.loc[2, ["fg", "fg3", "ft"]].tolist() == [39, 0, 27]      # el 0 de triples no se anula
-    out = fill_from_players(zeros, players, _bbref(zeros, players), made)
+    out = fill_from_players(zeros, players, _bbref(zeros, players), game)
     assert out.loc[0, ["fg", "ft"]].isna().all()
     assert out.loc[0, "filled_from_players"] == ["fga", "fta", "ast", "pf"]
     assert out.loc[1, ["fg", "ft"]].tolist() == [48, 41] and out.loc[1, "filled_from_players"] == ["fg", "ft"]
+
+
+def test_team_totals_not_checked_with_the_season_do_not_depend_on_later_games():
+    """Revisión de Codex de la PR #8 (confirmación final): los ceros contradichos se anulaban con los jugadores que deja
+    drop_contradicted_by_bbref con la temporada completa. Si un partido posterior hacía que se le quitara al equipo la
+    fila de los 2 tiros libres, su 0 de intentados se quedaba y deshacía los anotados (2 libres de 0 intentados). Con
+    BBRef fijo, todo lo que no se completa con la temporada (SEASON_CHECKED) es igual con y sin esa fila."""
+    teams = _team_games([{"game_id": "g1", "season": 1985, "team_abbr": "AAA", "pts": 100, "fga": 85, "fg3a": 2,
+                          "fta": 0, "ast": 0}])
+    game = _player_sums([{"game_id": "g1", "pts": 100, "fg": 49, "fg3": 0, "ft": 2, "fga": 85, "fg3a": 2, "fta": 2,
+                          "ast": 1}])
+    without_row = _player_sums([{"game_id": "g1", "pts": 98, "fg": 49, "fg3": 0, "ft": 0, "fga": 85, "fg3a": 2,
+                                 "fta": 0, "ast": 0}])
+    bbref = _bbref(teams, game, {(1985, "AAA", "ast"): 99})     # fijo; sus asistencias de la temporada no cuadran
+    outs = [complete_team_totals(teams, game, players, bbref).loc[0] for players in (game, without_row)]
+    known = lambda out, cols: [None if pd.isna(out[c]) else out[c] for c in cols]
+    season = [{c for c in out["filled_from_players"] if c in SEASON_CHECKED} for out in outs]
+    assert season == [{"fta"}, set()]           # los 2 intentos solo se completan si la temporada cuadra
+    for out in outs:
+        assert known(out, ["fg", "fg3", "ft", "ast"]) == [49, 0, 2, None]   # el 0 de asistencias es contradicho
+        assert [c for c in out["filled_from_players"] if c not in SEASON_CHECKED] == ["fg", "fg3", "ft"]
+    rest = [c for c in BOX if c != "fta"]
+    assert known(outs[0], rest) == known(outs[1], rest)
 
 
 def test_team_made_shots_from_players_without_three_point_line_count_unknown_triples_as_zero():

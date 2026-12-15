@@ -16,6 +16,21 @@ def q(con, sql, params=None):
     return con.execute(sql, params).fetchall()
 
 
+@pytest.fixture(scope="module")
+def game_sums(gold):
+    """games.game_player_sums, como la usa Silver: los jugadores tal como salen en cada partido, antes de la
+    corrección con la temporada completa (drop_contradicted_by_bbref)."""
+    from src.common import bronze
+    from src.silver.build import register_existing
+    from src.silver.games import game_player_sums
+    con = bronze.connect()
+    try:
+        register_existing(con)
+        return game_player_sums(con)
+    finally:
+        con.close()
+
+
 @pytest.mark.parametrize(
     "table, key",
     [
@@ -229,7 +244,7 @@ def test_historical_threes_kept_when_attempts_unknown(gold):
 # simultánea de fg, fg3 y ft no se ve en las invariantes, pero sí en el nº de filas conocidas y en las sumas.
 # 1982 y 1983 suben (454 → 1.953 y 1.922 → 1.971 filas) porque los anotados que la fuente no trae se completan con
 # sus jugadores cuando cuadran con el marcador (games.fill_from_players), salvo en 4 filas de 1982 en que los jugadores
-# tal como salen en el partido no dan el marcador (games.game_made_shot_sums).
+# tal como salen en el partido no dan el marcador (games.game_player_sums).
 HISTORICAL_SHOOTING = {  # season: (filas con fg3, suma fg3, suma fg, suma ft)
     1982: (1953, 1166, 84527, 41566),
     1983: (1971, 1071, 85763, 41177),
@@ -266,7 +281,7 @@ def test_playoff_team_steals_blocks_match_bbref(gold):
     assert diff == 0
 
 
-def test_no_unrecorded_zeros_in_team_games(gold):
+def test_no_unrecorded_zeros_in_team_games(gold, game_sums):
     """8ª revisión (robos y tapones) y relleno en Silver (el resto): un 0 de equipo con jugadores que suman más es un
     dato no registrado (valor real o NULL). Eran 201 partidos con 0 rebotes, 293 con 0 asistencias y 75 con 0 faltas
     en 1950-1985, y 2 con 0 triples en 1983."""
@@ -276,6 +291,12 @@ def test_no_unrecorded_zeros_in_team_games(gold):
         SELECT {', '.join(f'COUNT(*) FILTER (WHERE t.{c} = 0 AND p.{c} > 0)' for c in box)}
         FROM fact_team_game t JOIN p USING (game_id, team_abbr)""")[0]
     assert dict(zip(box, bad)) == dict.fromkeys(box, 0)
+    # ni con los jugadores tal como salen en el partido, que son los que usa Silver para que la anulación no dependa
+    # de partidos posteriores (revisión de Codex de la PR #8)
+    team = gold.execute(f"SELECT game_id, franchise_id, {', '.join(box)} FROM fact_team_game").df()
+    g = team[["game_id", "franchise_id"]].merge(game_sums, on=["game_id", "franchise_id"], how="left")
+    bad = {c: int(((team[c].astype("Int64") == 0) & (g[c] > 0)).fillna(False).sum()) for c in box}
+    assert bad == dict.fromkeys(box, 0)
     # SAS 1983: 39 + 0 triples + 27 = 105 en el equipo; sus jugadores, 38 + 2 + 27 (los anotados se toman de ellos)
     sas = q(gold, "SELECT fg, fg3, ft, filled_from_players FROM fact_team_game WHERE game_id = '0028200047' AND team_abbr = 'SAS'")
     assert sas == [(38, 2, 27, ["fg", "fg3", "ft", "blk"])]   # sus 4 tapones, que antes se tomaban sin marca
@@ -297,16 +318,14 @@ def _player_game_sums(cols: list[str]) -> str:
               FROM fact_player_game GROUP BY ALL)"""
 
 
-def test_team_totals_filled_from_players_are_checked(gold):
+def test_team_totals_filled_from_players_are_checked(gold, game_sums):
     """Relleno en Silver (games.fill_from_players): un total completado es la suma de TODOS sus jugadores, con el box
     de jugadores completo (sus puntos dan el marcador), desde su temporada (sin rebotes antes de 1969 ni triples antes
     de 1980) y, salvo los anotados, en un equipo-temporada cuyos partidos suman exactamente los totales de BBRef de
     sus jugadores. Nunca las pérdidas (el contrato de Silver lo impide)."""
-    from src.common import bronze
-    from src.silver.build import register_existing
-    from src.silver.games import FILL_FROM_PLAYERS_SINCE, MADE_SHOTS, SEASON_CHECKED, game_made_shot_sums
+    from src.silver.games import FILL_FROM_PLAYERS_SINCE, MADE_SHOTS, SEASON_CHECKED
     cols = list(FILL_FROM_PLAYERS_SINCE)
-    filled = lambda c: f"list_contains(t.filled_from_players, '{c}')"  # noqa: E731
+    filled = lambda c: f"list_contains(t.filled_from_players, '{c}')"
     counts = q(gold, f"""SELECT {', '.join(f'COUNT(*) FILTER (WHERE {filled(c)})' for c in cols)} FROM fact_team_game t""")[0]
     assert dict(zip(cols, counts)) == FILLED_FROM_PLAYERS
     # lo comprobado con la temporada: la suma de silver.player_games (fact_player_game)
@@ -319,10 +338,7 @@ def test_team_totals_filled_from_players_are_checked(gold):
     assert dict(zip(SEASON_CHECKED, bad)) == dict.fromkeys(SEASON_CHECKED, 0)
     # los anotados: la suma de los jugadores tal como salen en el partido, la misma que usa Silver (antes de la
     # corrección con la temporada completa: STL 0025600004 suma 97, el marcador, aunque luego se le quiten 4 puntos)
-    con = bronze.connect()
-    register_existing(con)
-    made = game_made_shot_sums(con).set_index(["game_id", "franchise_id"])
-    con.close()
+    made = game_sums.set_index(["game_id", "franchise_id"])
     team = gold.execute(f"""SELECT game_id, franchise_id, season, pts, {', '.join(MADE_SHOTS)}, filled_from_players
                             FROM fact_team_game WHERE list_has_any(filled_from_players, ['fg', 'fg3', 'ft'])""").df()
     m = made.reindex(pd.MultiIndex.from_frame(team[["game_id", "franchise_id"]])).reset_index(drop=True)

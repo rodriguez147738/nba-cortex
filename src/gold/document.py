@@ -26,13 +26,13 @@ TABLES = {
     "dim_player": ("1 fila por jugador NBA/BAA", "player_id", "Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`)."),
     "fact_game": ("1 fila por partido", "game_id", "Regular, playoffs y play-in 1947–2027. Marcador, local/visitante, asistencia y `series_id` (la eliminatoria de cada partido de playoffs)."),
     "fact_team_game": ("1 fila por equipo y partido", "game_id, franchise_id",
-                       "Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL. Los totales que la fuente no "
-                       "trae (o que sus jugadores contradicen) se completan con la suma de sus jugadores solo si cuadra con el "
-                       "marcador (anotados) o con los totales de temporada de BBRef (el resto); `filled_from_players` lista los "
-                       "completados. Nunca las pérdidas (incluyen las de equipo), ni los rebotes antes de 1969 (incluían los de "
-                       f"equipo). Los anotados completados ({_cols(MADE_SHOTS)}) solo dependen de su partido; los demás "
-                       f"({_cols(SEASON_CHECKED)}), de la temporada completa: no usarlos para predecir partidos de esa "
-                       "temporada (o de esos playoffs)."),
+                       ("Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL. Los totales que la fuente "
+                        "no trae (o que sus jugadores contradicen) se completan con la suma de sus jugadores solo si cuadra con "
+                        "el marcador (anotados) o con los totales de temporada de BBRef (el resto); `filled_from_players` lista "
+                        "los completados. Nunca las pérdidas (incluyen las de equipo), ni los rebotes antes de 1969 (incluían "
+                        f"los de equipo). Los anotados completados ({_cols(MADE_SHOTS)}) y todo lo no completado solo dependen "
+                        f"de su partido; las demás columnas completadas ({_cols(SEASON_CHECKED)}), de la temporada completa: "
+                        "no usar esos valores para predecir partidos de esa temporada (o de esos playoffs).")),
     "fact_player_game_absence": ("1 fila por jugador ausente y partido (1997+)", "game_id, nba_person_id",
                                  "Jugadores del equipo que no jugaron: `status` (dnp, dnd, dnt, nwt, inactive, other), `category` (injury_illness, coach_decision, rest, personal, "
                                  "suspension, not_with_team, other = motivo que no encaja; unknown = sin motivo: inactivos de Wyatt, "
