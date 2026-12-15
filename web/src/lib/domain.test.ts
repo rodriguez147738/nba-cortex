@@ -6,7 +6,7 @@ import {
 } from '../test/fixtures'
 import { readAwardsView, winnersBySeason } from './awards'
 import { filledStats, gameTag, ratio, shots, winnerSide } from './games'
-import { isStat } from './labels'
+import { isStat, selectionLabel } from './labels'
 import { leadersQueryString, leaderValue, readLeadersQuery } from './leaders'
 import { draftText, honours, isTradedPart, isTradedTotal } from './players'
 import { bracketOrder, rounds, seriesRows } from './playoffs'
@@ -77,9 +77,36 @@ describe('jugadores', () => {
     expect(honours(durant)).toEqual([
       { label: 'MVP', seasons: [2014] },
       { label: 'All-Star', seasons: [2010, 2011] },
-      { label: 'Mejor quinteto de la NBA', seasons: [2014] },
+      { label: 'Primer quinteto de la NBA', seasons: [2014] },
     ])
     expect(honours(undrafted)).toEqual([])
+  })
+
+  it('palmarés: cada quinteto con su número, por separado y en orden (Alvin Robertson)', () => {
+    const robertson = {
+      awards: [], all_star_seasons: [],
+      // en el orden de la API: por temporada
+      all_league: [
+        { season: 1986, selection_type: 'All-Defense', team_number: 2 },
+        { season: 1986, selection_type: 'All-NBA', team_number: 2 },
+        { season: 1987, selection_type: 'All-Defense', team_number: 1 },
+        { season: 1988, selection_type: 'All-Defense', team_number: 2 },
+      ],
+    }
+    expect(honours(robertson)).toEqual([
+      { label: 'Segundo quinteto de la NBA', seasons: [1986] },
+      { label: 'Primer quinteto defensivo', seasons: [1987] },
+      { label: 'Segundo quinteto defensivo', seasons: [1986, 1988] },
+    ])
+  })
+
+  it('quintetos: el número en el nombre; uno desconocido, tal cual', () => {
+    expect(selectionLabel('All-NBA', 3)).toBe('Tercer quinteto de la NBA')
+    expect(selectionLabel('All-BAA', 1)).toBe('Primer quinteto de la BAA')
+    expect(selectionLabel('All-Rookie', 2)).toBe('Segundo quinteto de novatos')
+    expect(selectionLabel('All-NBA', null)).toBe('Quinteto de la NBA')
+    expect(selectionLabel('All-NBA', 4)).toBe('Quinteto de la NBA (4.º)')
+    expect(selectionLabel('All-Europe', 1)).toBe('All-Europe (1.º)')
   })
 })
 

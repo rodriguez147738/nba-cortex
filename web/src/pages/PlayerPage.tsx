@@ -59,9 +59,8 @@ const awardColumns: Column<AwardVote>[] = [
 function Selections({ selections }: { selections: Selection[] }) {
   const columns: Column<Selection>[] = [
     { key: 'season', label: 'Temporada', value: (s) => s.season, render: (s) => <SeasonLink season={s.season} /> },
-    { key: 'type', label: 'Selección', value: (s) => selectionLabel(s.selection_type) },
-    { key: 'team', label: 'Quinteto', numeric: true, value: (s) => s.team_number,
-      render: (s) => (s.team_number ? `${s.team_number}.º` : '—') },
+    // el número va en el nombre: «Segundo quinteto de la NBA», no «Mejor quinteto» con un 2.º aparte
+    { key: 'type', label: 'Quinteto', value: (s) => selectionLabel(s.selection_type, s.team_number) },
   ]
   return <StatTable caption="Quintetos ideales" columns={columns} rows={selections} sortable={false}
     rowKey={(s) => `${s.season}-${s.selection_type}-${s.team_number}`} />
