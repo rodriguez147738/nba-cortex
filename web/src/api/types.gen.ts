@@ -25,6 +25,33 @@ export interface AwardVote {
   winner: boolean;
 }
 
+export interface AwardWinner {
+  season: number;
+  award: "mvp" | "dpoy" | "roy" | "smoy" | "mip" | "clutch_poy";
+  player_id: string;
+  player_name: string;
+  teams: string[];
+  award_share: number | null;
+  first_place_votes: number | null;
+}
+
+export interface Draft {
+  season: number;
+  previous: number | null;
+  next: number | null;
+  picks: DraftPick[];
+}
+
+export interface DraftPick {
+  round: number | null;
+  overall_pick: number | null;
+  team_abbr: string;
+  team_season: number | null;
+  player_id: string | null;
+  player_name: string;
+  college: string | null;
+}
+
 export interface ErrorMessage {
   detail: string;
 }

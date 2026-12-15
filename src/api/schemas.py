@@ -211,6 +211,41 @@ class Selection(BaseModel):
     team_number: int | None
 
 
+# premios con ganador real en /award-winners (lista cerrada: la web los nombra todos); en este orden dentro de cada
+# temporada
+AwardCode = Literal["mvp", "dpoy", "roy", "smoy", "mip", "clutch_poy"]
+
+
+class AwardWinner(BaseModel):
+    season: int
+    award: AwardCode
+    player_id: str
+    player_name: str
+    teams: list[str]  # sus equipos de esa temporada regular en orden (traspasados: todos, nunca TOT)
+    award_share: float | None  # puntos obtenidos / máximos (0-1); null si no consta la votación
+    first_place_votes: float | None
+
+
+# --- draft ----------------------------------------------------------------------------------------------------------
+class DraftPick(BaseModel):
+    round: int | None  # null en las 17 elecciones de 1949 sin ronda en BBRef: van al final del draft
+    overall_pick: int | None  # null en las que BBRef no numera (parte de 1947-1949 y 1952-1953): al final de su ronda
+    team_abbr: str
+    # temporada de la página del equipo: la siguiente al draft (la abreviatura de BBRef es la del equipo que recibe al
+    # jugador) o, si no existe, la del draft; null si el equipo no está en ninguna de las dos
+    team_season: int | None
+    player_id: str | None  # null si nunca jugó en la NBA/BAA (no tiene ficha)
+    player_name: str
+    college: str | None
+
+
+class Draft(BaseModel):
+    season: int  # año del draft (junio): el de cierre de la temporada que acaba de terminar
+    previous: int | None  # draft anterior y siguiente con datos
+    next: int | None
+    picks: list[DraftPick]  # por ronda y número de elección; las no numeradas, al final de su ronda
+
+
 class PlayerDetail(BaseModel):
     player_id: str
     player_name: str

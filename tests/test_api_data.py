@@ -79,6 +79,58 @@ def test_traded_players_before_box_scores_keep_bbref_order(client):
         assert next(i for i in total if i["player_id"] == player_id)["teams"] == teams
 
 
+def test_draft_pages(client):
+    body = get(client, "/draft/2003")
+    assert (body["previous"], body["next"], len(body["picks"])) == (2002, 2004, 58)
+    assert [(p["overall_pick"], p["team_abbr"], p["team_season"], p["player_id"]) for p in body["picks"][:3]] == [
+        (1, "CLE", 2004, "jamesle01"), (2, "DET", 2004, "milicda01"), (3, "DEN", 2004, "anthoca01")]
+    # Schortsanitis (n.º 34) nunca jugó en la NBA: sin ficha que enlazar
+    assert next(p for p in body["picks"] if p["overall_pick"] == 34)["player_id"] is None
+    # la página del equipo: MIL y PHO eligieron en 1968, antes de su primera temporada (1969); SEA eligió a
+    # Westbrook en 2008 y se fue a Oklahoma después (su página es la de 2008)
+    expansion = [(p["team_abbr"], p["team_season"]) for p in get(client, "/draft/1968")["picks"]
+                 if p["team_abbr"] in ("MIL", "PHO")]
+    assert set(expansion) == {("MIL", 1969), ("PHO", 1969)}
+    westbrook = next(p for p in get(client, "/draft/2008")["picks"] if p["player_id"] == "westbru01")
+    assert (westbrook["overall_pick"], westbrook["team_abbr"], westbrook["team_season"]) == (4, "SEA", 2008)
+    # las 17 elecciones de 1949 sin ronda en BBRef van al final del draft, detrás de todas las rondas
+    rounds = [p["round"] for p in get(client, "/draft/1949")["picks"]]
+    assert rounds.count(None) == 17 and rounds[-17:] == [None] * 17
+
+
+def test_every_draft_links_its_teams(client):
+    """Todos los drafts de 1947 a la última temporada terminada, encadenados; cada equipo enlaza a una página, salvo
+    las 2 elecciones de 2026 que la fuente da a «CHA» (Charlotte es CHO en BBRef desde 2015)."""
+    season, seen, unlinked = 1947, [], set()
+    while season is not None:
+        body = get(client, f"/draft/{season}")
+        seen.append(season)
+        unlinked |= {(season, p["team_abbr"]) for p in body["picks"] if p["team_season"] is None}
+        season = body["next"]
+    assert seen == list(range(1947, seen[-1] + 1)) and seen[-1] >= 2026
+    assert unlinked <= {(2026, "CHA")}
+
+
+def test_award_winners(client):
+    body = get(client, "/award-winners?limit=500")
+    winners = body["items"]
+    assert body["total"] == len(winners) and all(w["teams"] for w in winners)
+    # sus equipos reales, nunca la fila de temporada completa de un traspasado
+    assert not any(t == "TOT" or t.endswith("TM") for w in winners for t in w["teams"])
+    assert [w["season"] for w in winners] == sorted((w["season"] for w in winners), reverse=True)
+    first = {}
+    for w in winners:
+        first[w["award"]] = min(first.get(w["award"], w["season"]), w["season"])
+    assert first == {"mvp": 1956, "dpoy": 1983, "roy": 1948, "smoy": 1983, "mip": 1986, "clutch_poy": 2023}
+    curry = next(w for w in winners if (w["season"], w["award"]) == (2016, "mvp"))
+    assert (curry["player_id"], curry["award_share"], curry["first_place_votes"]) == ("curryst01", 1.0, 131.0)
+    # empate en el mejor novato de 2000 y un traspasado (Mutombo, mejor defensor de 2001 con ATL y PHI)
+    roy = get(client, "/award-winners?award=roy&season=2000")["items"]
+    assert {w["player_id"] for w in roy} == {"brandel01", "francst01"}
+    mutombo = get(client, "/award-winners?award=dpoy&season=2001")["items"]
+    assert [(w["player_id"], w["teams"]) for w in mutombo] == [("mutomdi01", ["ATL", "PHI"])]
+
+
 @pytest.mark.parametrize(("player_id", "draft"), [
     ("vildolu01", (None, None, None)), ("scolafr01", (None, None, None)),  # -1 en Gold
     ("mccontj01", (None, None, None)),  # 2015, 0, -1: no drafteado

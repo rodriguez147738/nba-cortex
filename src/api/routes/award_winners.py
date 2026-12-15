@@ -1,0 +1,47 @@
+"""Ganadores reales de los premios individuales (votación de cada temporada, Basketball-Reference).
+
+No es `/awards/{award}/{season}` (F2/F3, T-20/T-21): esa ruta será el ranking del modelo con su reparto de pesos.
+"""
+from __future__ import annotations
+
+from typing import Annotated, get_args
+
+from fastapi import APIRouter, Query
+
+from src.api.db import rows, scalar
+from src.api.routes import Db, PageParams
+from src.api.schemas import AwardCode, AwardWinner, Page
+
+router = APIRouter(tags=["premios"])
+
+# lista cerrada (FastAPI rechaza el resto con 422) y, en este orden, el de cada temporada en la respuesta
+AWARDS = list(get_args(AwardCode))
+
+
+@router.get("/award-winners", response_model=Page[AwardWinner])
+def award_winners(page: PageParams, db: Db,
+                  award: Annotated[AwardCode | None, Query(description="Solo este premio")] = None,
+                  season: Annotated[int | None, Query(ge=1947, le=2100, description="Solo esta temporada")] = None):
+    """Ganadores de MVP, mejor defensor, mejor novato, sexto hombre, más mejorado y Clutch, de la temporada más
+    reciente a la más antigua y, dentro de cada una, en ese orden. Con empate (mejor novato de 2000), los dos.
+    Traspasados: `teams[]` con sus equipos reales de esa temporada regular, en orden (Mutombo 2001: ATL y PHI)."""
+    filters, params = "", []
+    if award is not None:
+        filters, params = filters + " AND award = ?", [*params, award]
+    if season is not None:
+        filters, params = filters + " AND season = ?", [*params, season]
+    items = rows(db, f"""
+        WITH teams AS (  -- equipos de cada temporada regular: los de un traspasado en orden (stint) o el único
+            SELECT season, player_id,
+                   COALESCE(list(team_abbr ORDER BY stint) FILTER (WHERE NOT is_season_total),
+                            list(team_abbr) FILTER (WHERE is_season_total)) AS teams
+            FROM fact_player_season WHERE season_type = 'regular' GROUP BY season, player_id
+        )
+        SELECT w.season, w.award, w.player_id, w.player_name, COALESCE(t.teams, []) AS teams, w.award_share,
+               w.first_place_votes
+        FROM fact_award_vote w LEFT JOIN teams t USING (season, player_id)
+        WHERE w.winner{filters}
+        ORDER BY w.season DESC, list_position(?, w.award), w.player_name, w.player_id
+        LIMIT ? OFFSET ?""", [*params, AWARDS, page.limit, page.offset])
+    total = scalar(db, f"SELECT COUNT(*) FROM fact_award_vote WHERE winner{filters}", params)
+    return {"items": items, "total": total}
