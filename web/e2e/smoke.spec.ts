@@ -76,6 +76,38 @@ test('temporada 1954-55: divisiones y Baltimore sin balance', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Cuadro de playoffs' })).toBeVisible()
 })
 
+test('draft de 2003: por orden, con su equipo de la temporada siguiente', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/draft/2003')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Draft de 2003')
+  const rows = page.getByRole('table', { name: 'Elecciones del draft de 2003' }).getByRole('row')
+  await expect(rows).toHaveCount(59)
+  await expect(rows.nth(1)).toContainText('LeBron James')
+  await expect(rows.nth(1).getByRole('link', { name: 'CLE' })).toHaveAttribute('href', '/equipo/CLE/2004')
+  await page.getByRole('link', { name: '2004 →' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Draft de 2004')
+  expect(errors).toEqual([])
+})
+
+test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/premios')
+  const all = page.getByRole('table', { name: 'Campeón y premios de cada temporada' })
+  const season2016 = all.getByRole('row').filter({ has: page.getByRole('link', { name: '2015-16' }) })
+  await expect(season2016).toContainText('CLE')
+  await expect(season2016).toContainText('Stephen Curry')
+  await page.getByRole('combobox', { name: 'Ver' }).selectOption('roy')
+  const roy = page.getByRole('table', { name: 'Ganadores: Mejor novato' })
+  await expect(roy.getByRole('row').filter({ has: page.getByRole('link', { name: '1999-00' }) }))
+    .toHaveText([/Elton Brand/, /Steve Francis/])
+  await page.goto('/premios?ver=mvp')
+  const curry = page.getByRole('table', { name: 'Ganadores: MVP' }).getByRole('row')
+    .filter({ has: page.getByRole('link', { name: '2015-16' }) })
+  await expect(curry).toContainText('131')
+  await expect(curry).toContainText('100,0')
+  expect(errors).toEqual([])
+})
+
 test('líderes y búsqueda', async ({ page }) => {
   await page.goto('/lideres/2016')
   await expect(page.getByRole('table').getByRole('row').nth(1)).toContainText('Stephen Curry')

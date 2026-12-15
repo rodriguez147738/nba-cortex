@@ -38,6 +38,8 @@ export function Layout() {
             <NavLink to={to.home()} end>Temporadas</NavLink>
             <NavLink to="/dia">Calendario</NavLink>
             <NavLink to="/lideres">Líderes</NavLink>
+            <NavLink to="/draft">Draft</NavLink>
+            <NavLink to={to.awards()}>Premios</NavLink>
           </nav>
           <SearchBox />
         </div>

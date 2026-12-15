@@ -6,8 +6,8 @@ import type { SeasonDetail } from '../api/types.gen'
 import { today } from '../lib/format'
 import { mockApi, renderAt } from '../test/api'
 import {
-  day20071114, days20071114, durant, g7Detail, gsw2016, oldGame, playoffs1954, playoffs2016, ptsLeaders2016, search,
-  season1955, season2016, seasons, undrafted, validationError,
+  awardWinners, day20071114, days20071114, draft2003, durant, g7Detail, gsw2016, oldGame, playoffs1954, playoffs2016,
+  ptsLeaders2016, search, season1955, season2016, seasons, seasonsWith2000, undrafted, validationError,
 } from '../test/fixtures'
 
 const bodyRows = (table: HTMLElement) => within(table).getAllByRole('row').slice(1)
@@ -536,5 +536,175 @@ describe('listas paginadas', () => {
     renderAt('/')
     await userEvent.setup().type(screen.getByRole('combobox', { name: 'Buscar jugador' }), 'a{Enter}')
     expect(await screen.findByText('Escribe al menos 2 letras o números del nombre.')).toBeInTheDocument()
+  })
+})
+
+const WINNERS = '/award-winners?limit=500'
+
+describe('draft', () => {
+  it('por orden; el equipo lleva a su temporada siguiente y sin ficha no hay enlace', async () => {
+    mockApi({ '/draft/2003': draft2003 })
+    renderAt('/draft/2003')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Draft de 2003' })).toBeInTheDocument()
+    const rows = bodyRows(screen.getByRole('table', { name: 'Elecciones del draft de 2003' }))
+    expect(rows.map(cells)).toEqual([
+      ['1', '1', 'LeBron James', 'CLE', '—'],
+      ['2', '1', 'Darko Miličić', 'DET', '—'],
+      ['34', '2', 'Elegido sin ficha', 'LAC', 'Duke'],
+      ['—', '2', 'Elegido sin número', 'XXX', '—'],
+      ['—', '—', 'Elegido sin ronda', 'BOS', '—'],
+    ])
+    expect(within(rows[0]).getByRole('link', { name: 'CLE' })).toHaveAttribute('href', '/equipo/CLE/2004')
+    expect(within(rows[0]).getByRole('link', { name: 'LeBron James' })).toHaveAttribute('href', '/jugador/jamesle01')
+    // sin ficha: ni el jugador que nunca jugó ni el equipo sin temporada en Gold se enlazan
+    expect(within(rows[2]).getAllByRole('link').map((a) => a.textContent)).toEqual(['LAC'])
+    expect(within(rows[2]).getByText('Elegido sin ficha')).toHaveAttribute('title', 'No ha jugado en la NBA ni en la BAA')
+    expect(within(rows[3]).queryAllByRole('link')).toEqual([])
+    const note = screen.getByText(/elecciones, por orden/)
+    expect(note).toHaveTextContent('5 elecciones, por orden.')
+    expect(note).toHaveTextContent('Van sin enlace los 2 que no han jugado')
+    expect(note).toHaveTextContent('no numera algunas elecciones de este draft: van al final de su ronda.')
+    expect(note).toHaveTextContent('Las que no tienen ronda en Basketball-Reference van al final del draft.')
+    const pager = screen.getByRole('navigation', { name: 'Otros drafts' })
+    expect(within(pager).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]))
+      .toEqual([['← 2002', '/draft/2002']])
+    expect(screen.getByRole('link', { name: 'temporada 2002-03' })).toHaveAttribute('href', '/temporada/2003')
+  })
+
+  it('/draft lleva al de la última temporada terminada', async () => {
+    mockApi({ '/seasons?limit=500': seasons, '/draft/2016': { ...draft2003, season: 2016, previous: 2015 } })
+    renderAt('/draft')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Draft de 2016' })).toBeInTheDocument()
+  })
+
+  it('un año sin draft, con el mensaje de la API; uno fuera de rango no llega a la API', async () => {
+    mockApi({ '/draft/2030': { status: 404, body: { detail: 'No hay draft de 2030' } } })
+    renderAt('/draft/2030')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No hay draft de 2030')
+    const fetchMock = mockApi({})
+    renderAt('/draft/1900')
+    expect(screen.getAllByRole('alert').at(-1)).toHaveTextContent('entre 1947 y 2100')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('la ficha del jugador lleva a su draft; el no drafteado, no', async () => {
+    mockApi({ '/players/duranke01': durant, '/players/mccontj01': undrafted })
+    renderAt('/jugador/duranke01')
+    expect(await screen.findByRole('link', { name: '2007 · 1.ª ronda · n.º 2' })).toHaveAttribute('href', '/draft/2007')
+    renderAt('/jugador/mccontj01')
+    expect(await screen.findByText('No drafteado')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'No drafteado' })).toBeNull()
+  })
+})
+
+describe('campeones y premios', () => {
+  it('todo, temporada a temporada: solo las terminadas, con su campeón y los empates', async () => {
+    mockApi({ '/seasons?limit=500': seasonsWith2000, [WINNERS]: awardWinners })
+    renderAt('/premios')
+    const table = await screen.findByRole('table', { name: 'Campeón y premios de cada temporada' })
+    // sin la temporada en curso; las columnas de premios sin ningún ganador no se ven
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent))
+      .toEqual(['Temporada', 'Campeón', 'MVP', 'Novato'])
+    expect(bodyRows(table).map(cells)).toEqual([
+      ['2015-16', 'CLE', 'Stephen Curry', 'Karl-Anthony Towns'],
+      ['1999-00', 'LAL', '—', 'Elton Brand y Steve Francis'],
+      ['1954-55', 'SYR', '—', 'Bob Pettit'],
+    ])
+    expect(within(table).getByRole('link', { name: 'Elton Brand' })).toHaveAttribute('href', '/jugador/brandel01')
+    expect(within(table).getByRole('link', { name: 'LAL' })).toHaveAttribute('href', '/equipo/LAL/2000')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Campeones y premios')
+    // Groza 1950: mejor novato de antes de que la NBA entregara el premio
+    expect(screen.getByText(/Cada temporada terminada/))
+      .toHaveTextContent('La NBA entrega el premio al mejor novato desde 1952-53')
+  })
+
+  it('un premio, elegido en el selector: sus ganadores con equipos, votos y cuota', async () => {
+    const fetchMock = mockApi({ '/seasons?limit=500': seasonsWith2000, [WINNERS]: awardWinners })
+    renderAt('/premios')
+    await screen.findByRole('table', { name: 'Campeón y premios de cada temporada' })
+    await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Ver' }), 'roy')
+    const table = await screen.findByRole('table', { name: 'Ganadores: Mejor novato' })
+    expect(bodyRows(table).map(cells)).toEqual([
+      ['2015-16', 'Karl-Anthony Towns', 'MIN', '130', '100,0'],
+      ['1999-00', 'Elton Brand', 'CHI', '58', '47,9'],
+      ['1999-00', 'Steve Francis', 'HOU', '58', '47,9'],
+      ['1954-55', 'Bob Pettit', 'MLH', '—', '—'],
+      ['1949-50', 'Alex Groza', 'INO', '—', '—'],
+    ])
+    const note = screen.getByText(/Cuota de voto/)
+    expect(note).toHaveTextContent('Desde la temporada 1949-50.')
+    expect(note).toHaveTextContent('La NBA entrega el premio al mejor novato desde 1952-53')
+    // el título dice qué lista se ve
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Mejor novato')
+    expect(screen.getByRole('link', { name: 'Campeones y premios' })).toHaveAttribute('href', '/premios')
+    expect(document.title).toBe('Mejor novato: ganadores · NBA Cortex')
+    // todo sale de la misma petición (los ganadores se piden una vez)
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/award-winners'))).toHaveLength(1)
+  })
+
+  it('traspasado: todos sus equipos de esa temporada', async () => {
+    mockApi({ [WINNERS]: awardWinners })
+    renderAt('/premios?ver=dpoy')
+    const table = await screen.findByRole('table', { name: 'Ganadores: Mejor defensor' })
+    const [mutombo] = bodyRows(table)
+    expect(within(mutombo).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['2000-01', '/temporada/2001'], ['Dikembe Mutombo', '/jugador/mutomdi01'],
+      ['ATL', '/equipo/ATL/2001'], ['PHI', '/equipo/PHI/2001'],
+    ])
+    expect(screen.getByText(/Cuota de voto/)).not.toHaveTextContent('La NBA entrega')
+  })
+
+  it('campeones: la final de cada temporada terminada lleva a su cuadro', async () => {
+    const fetchMock = mockApi({ '/seasons?limit=500': seasons })
+    renderAt('/premios?ver=campeones')
+    const table = await screen.findByRole('table', { name: 'Campeones de cada temporada' })
+    expect(bodyRows(table).map(cells)).toEqual([
+      ['2015-16', 'NBA', 'CLE', 'GSW', '4-3'],
+      ['1954-55', 'NBA', 'SYR', 'FTW', '4-3'],
+    ])
+    expect(within(table).getAllByRole('link', { name: '4-3' })[0]).toHaveAttribute('href', '/playoffs/2016')
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).some((u) => u.includes('/award-winners'))).toBe(false)
+  })
+
+  it('una lista que no existe es la de todo', async () => {
+    mockApi({ '/seasons?limit=500': seasons, [WINNERS]: awardWinners })
+    renderAt('/premios?ver=nada')
+    expect(await screen.findByRole('table', { name: 'Campeón y premios de cada temporada' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ver' })).toHaveValue('todos')
+  })
+
+  it('la temporada terminada enseña sus premios y su draft; la que está en curso, no', async () => {
+    mockApi({
+      '/seasons/2016': season2016, '/seasons?limit=500': seasons, [WINNERS]: awardWinners,
+      '/seasons/2027': { ...season2016, ...seasons.items[0] },
+    })
+    renderAt('/temporada/2016')
+    const awards = await screen.findByRole('region', { name: 'Premios' })
+    expect(within(awards).getAllByRole('listitem').map((li) => li.textContent))
+      .toEqual(['MVPStephen Curry · GSW', 'Mejor novatoKarl-Anthony Towns · MIN'])
+    expect(within(awards).getByRole('link', { name: 'Todos los campeones y premios' })).toHaveAttribute('href', '/premios')
+    expect(screen.getByRole('link', { name: 'Draft de 2016' })).toHaveAttribute('href', '/draft/2016')
+    renderAt('/temporada/2027')
+    await screen.findByRole('heading', { level: 1, name: 'Temporada 2026-27' })
+    expect(screen.getAllByRole('region', { name: 'Premios' })).toHaveLength(1)
+    expect(screen.getAllByRole('link', { name: /^Draft de/ })).toHaveLength(1)
+  })
+
+  it('temporada de antes de 1953: su mejor novato, con la nota de que la NBA aún no lo entregaba', async () => {
+    mockApi({ '/seasons/1950': { ...season1955, season: 1950 }, '/seasons?limit=500': seasons, [WINNERS]: awardWinners })
+    renderAt('/temporada/1950')
+    const awards = await screen.findByRole('region', { name: 'Premios' })
+    expect(within(awards).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Mejor novatoAlex Groza · INO'])
+    expect(awards).toHaveTextContent('La NBA entrega el premio al mejor novato desde 1952-53')
+  })
+
+  it('la cabecera lleva al draft y a los premios', async () => {
+    mockApi({ '/seasons?limit=500': seasons })
+    renderAt('/')
+    const nav = screen.getByRole('navigation', { name: 'Principal' })
+    expect(within(nav).getByRole('link', { name: 'Draft' })).toHaveAttribute('href', '/draft')
+    expect(within(nav).getByRole('link', { name: 'Premios' })).toHaveAttribute('href', '/premios')
+    const quick = await screen.findByRole('complementary', { name: 'Accesos rápidos' })
+    expect(within(quick).getByRole('link', { name: /Último draft/ })).toHaveAttribute('href', '/draft/2016')
   })
 })

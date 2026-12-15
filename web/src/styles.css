@@ -973,6 +973,27 @@ main.container {
   font-size: 0.85rem;
 }
 
+/* premios de una temporada: el premio encima y su ganador (o los dos, si empataron) */
+.season-awards {
+  display: grid;
+  /* tres por fila, como las tarjetas de líderes de encima (dos en el móvil) */
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.season-awards li {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+
+.season-awards li > .muted:first-child {
+  font-size: 0.85rem;
+}
+
 .segmented {
   display: inline-flex;
   gap: 2px;
@@ -1170,6 +1191,12 @@ main.container {
   padding: 7px 10px;
 }
 
+/* todos los premios por temporada: ocho columnas de nombres; los largos pasan a dos líneas para que quepan */
+.awards-by-season .stat-table td:nth-child(n + 3) {
+  white-space: normal;
+  min-width: 7.5em;
+}
+
 .result-list {
   margin: 0;
   padding: 0;
@@ -1208,6 +1235,17 @@ main.container {
 @media (max-width: 720px) {
   .header-inner {
     gap: 12px 20px;
+  }
+
+  .season-awards {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+
+  /* cinco secciones en el ancho de un móvil (390 px); en uno más estrecho, a dos líneas */
+  .main-nav {
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    font-size: 0.92rem;
   }
 
   .search {

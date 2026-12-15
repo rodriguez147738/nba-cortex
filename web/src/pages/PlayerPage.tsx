@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useParams } from 'react-router'
+import { useState, type ReactNode } from 'react'
+import { Link, useParams } from 'react-router'
 
 import { ApiError, endpoints } from '../api/client'
 import type { AwardVote, PlayerDetail, PlayerSeason, Selection } from '../api/types.gen'
@@ -11,7 +11,7 @@ import { Segmented } from '../components/Tabs'
 import { day, height, int, num, pct, seasonLabel, weight } from '../lib/format'
 import { awardLabel, selectionLabel } from '../lib/labels'
 import { draftText, honours, isTradedPart, isTradedTotal } from '../lib/players'
-import { isPlayerId } from '../lib/routes'
+import { isPlayerId, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
 const seasonColumns: Column<PlayerSeason>[] = [
@@ -74,14 +74,15 @@ function PlayerView({ p }: { p: PlayerDetail }) {
   const [type, setType] = useState<'regular' | 'playoffs'>(hasRegular ? 'regular' : 'playoffs')
   const rows = p.seasons.filter((s) => s.season_type === type)
   const palmares = honours(p)
-  const facts: [string, string][] = [
+  const facts: [string, ReactNode][] = [
     ['Posición', p.position ?? '—'],
     ['Nacimiento', p.birth_date ? day(p.birth_date) : '—'],
     ['País', p.country ?? '—'],
     ['Altura', height(p.height_in)],
     ['Peso', weight(p.weight_lb)],
     ['Universidad', p.colleges ?? '—'],
-    ['Draft', draftText(p)],
+    // con año, a la página de ese draft
+    ['Draft', p.draft_year !== null ? <Link to={to.draft(p.draft_year)}>{draftText(p)}</Link> : draftText(p)],
   ]
   const career = p.from_season && p.to_season
     ? `${seasonLabel(p.from_season)} a ${seasonLabel(p.to_season)}` : null

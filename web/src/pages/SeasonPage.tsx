@@ -2,14 +2,15 @@ import { Fragment } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { ApiError, endpoints } from '../api/client'
-import type { LeadersPage, SeasonDetail, Standing } from '../api/types.gen'
+import type { AwardWinner, LeadersPage, Page, SeasonDetail, Standing } from '../api/types.gen'
 import { useApi } from '../api/useApi'
 import { Async, ErrorView } from '../components/Async'
 import { PlayerLink, TeamLink } from '../components/links'
 import { SeasonPager } from '../components/SeasonPager'
 import { StatTable, type Column } from '../components/StatTable'
+import { AWARD_CODES, ROY_NOTE, ROY_OFFICIAL_SINCE, winnersBySeason } from '../lib/awards'
 import { int, num, ordinal, pct, seasonLabel, signed } from '../lib/format'
-import { eraNote, STATS } from '../lib/labels'
+import { awardLabel, eraNote, STATS } from '../lib/labels'
 import { parseSeason, to } from '../lib/routes'
 import { standingGroups, teamsWithoutRecord } from '../lib/teams'
 import { useTitle } from '../lib/useTitle'
@@ -64,6 +65,39 @@ function LeaderCard({ season, stat }: { season: number; stat: CardStat }) {
   )
 }
 
+/** Ganadores de los premios de una temporada terminada (la misma petición que la página de premios). */
+function SeasonAwards({ season }: { season: number }) {
+  const state = useApi<Page<AwardWinner>>(endpoints.awardWinners())
+  const won = state.status === 'success' ? winnersBySeason(state.data.items).get(season) : undefined
+  if (state.status === 'loading' || (state.status === 'success' && !won)) return null
+  return (
+    <section aria-labelledby="premios">
+      <h2 id="premios">Premios</h2>
+      {won ? (
+        <ul className="season-awards">
+          {AWARD_CODES.filter((code) => won.has(code)).map((code) => (
+            <li key={code} className="card">
+              <span className="muted">{awardLabel(code)}</span>
+              {won.get(code)?.map((w) => (
+                <span key={w.player_id}>
+                  <strong><PlayerLink id={w.player_id} name={w.player_name} /></strong>
+                  {w.teams.length > 0 && (
+                    <span className="muted"> · {w.teams.map((t, i) => (
+                      <Fragment key={t}>{i > 0 && ', '}<TeamLink abbr={t} season={season} /></Fragment>))}
+                    </span>
+                  )}
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="muted" role="status">No se han podido cargar los premios.</p>}
+      {won?.has('roy') && season < ROY_OFFICIAL_SINCE && <p className="section-note">{ROY_NOTE}</p>}
+      <p><Link className="more" to={to.awards()}>Todos los campeones y premios</Link></p>
+    </section>
+  )
+}
+
 function SeasonView({ s }: { s: SeasonDetail }) {
   const groups = standingGroups(s.standings)
   const missing = teamsWithoutRecord(s.standings)
@@ -86,11 +120,14 @@ function SeasonView({ s }: { s: SeasonDetail }) {
         <p className="actions">
           <Link className="button" to={to.playoffs(s.season)}>Cuadro de playoffs</Link>
           <Link className="button secondary" to={to.leaders(s.season)}>Líderes</Link>
+          {/* el draft de ese año se celebra al acabar la temporada */}
+          {s.season_complete && <Link className="button secondary" to={to.draft(s.season)}>Draft de {s.season}</Link>}
         </p>
       </header>
       <div className="leader-cards">
         {cards.map((stat) => <LeaderCard key={stat} season={s.season} stat={stat} />)}
       </div>
+      {s.season_complete && <SeasonAwards season={s.season} />}
       <h2>Clasificación</h2>
       {ranked && (
         <p className="section-note">

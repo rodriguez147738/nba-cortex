@@ -1,0 +1,180 @@
+import { Fragment, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router'
+
+import { endpoints } from '../api/client'
+import type { AwardWinner, Page, Season } from '../api/types.gen'
+import { useApi, type ApiState } from '../api/useApi'
+import { Async, ErrorView, Loading } from '../components/Async'
+import { PlayerLink, SeasonLink, TeamLink } from '../components/links'
+import { StatTable, type Column } from '../components/StatTable'
+import {
+  AWARD_CODES, AWARD_SHORT, readAwardsView, ROY_NOTE, ROY_OFFICIAL_SINCE, winnersBySeason, type AwardCode,
+  type AwardsView,
+} from '../lib/awards'
+import { int, pct, seasonLabel } from '../lib/format'
+import { awardLabel } from '../lib/labels'
+import { to } from '../lib/routes'
+import { useTitle } from '../lib/useTitle'
+
+/** Si la lista tiene mejores novatos de antes de que la NBA entregara el premio. */
+const hasUnofficialRoy = (winners: AwardWinner[]) =>
+  winners.some((w) => w.award === 'roy' && w.season < ROY_OFFICIAL_SINCE)
+
+/** Los ganadores de un premio en una temporada; con empate, los dos. */
+function Winners({ winners }: { winners: AwardWinner[] | undefined }) {
+  if (!winners?.length) return <>—</>
+  return winners.map((w, i) => (
+    <Fragment key={w.player_id}>{i > 0 && ' y '}<PlayerLink id={w.player_id} name={w.player_name} /></Fragment>
+  ))
+}
+
+interface SeasonRow {
+  season: Season
+  awards: Map<AwardCode, AwardWinner[]> | undefined
+}
+
+const championColumn: Column<SeasonRow> = { key: 'champion', label: 'Campeón', value: (r) => r.season.champion_abbr,
+  render: (r) => <TeamLink abbr={r.season.champion_abbr} season={r.season.season} /> }
+
+const allColumns: Column<SeasonRow>[] = [
+  { key: 'season', label: 'Temporada', value: (r) => r.season.season, render: (r) => <SeasonLink season={r.season.season} /> },
+  championColumn,
+  ...AWARD_CODES.map((code): Column<SeasonRow> => ({
+    key: code, label: AWARD_SHORT[code], title: awardLabel(code),
+    value: (r) => r.awards?.get(code)?.map((w) => w.player_name).join(' y '),
+    render: (r) => <Winners winners={r.awards?.get(code)} />,
+  })),
+]
+
+function AllBySeason({ seasons, winners }: { seasons: Season[]; winners: AwardWinner[] }) {
+  const bySeason = winnersBySeason(winners)
+  const rows = seasons.filter((s) => s.season_complete).map((s) => ({ season: s, awards: bySeason.get(s.season) }))
+  return (
+    <>
+      <p className="section-note">
+        Cada temporada terminada, de la más reciente a la primera, con cada premio desde su primera edición; con
+        empate, van los dos ganadores.
+        {hasUnofficialRoy(winners) && ` ${ROY_NOTE}`}
+      </p>
+      <div className="awards-by-season">
+        <StatTable caption="Campeón y premios de cada temporada" hideCaption columns={allColumns} rows={rows}
+          rowKey={(r) => String(r.season.season)} sortable={false} />
+      </div>
+    </>
+  )
+}
+
+const finalsColumns: Column<Season>[] = [
+  { key: 'season', label: 'Temporada', value: (s) => s.season, render: (s) => <SeasonLink season={s.season} /> },
+  { key: 'league', label: 'Liga', value: (s) => s.league },
+  { key: 'champion', label: 'Campeón', value: (s) => s.champion_abbr,
+    render: (s) => <TeamLink abbr={s.champion_abbr} season={s.season} /> },
+  { key: 'runner_up', label: 'Subcampeón', value: (s) => s.runner_up_abbr,
+    render: (s) => <TeamLink abbr={s.runner_up_abbr} season={s.season} /> },
+  { key: 'finals', label: 'Final', title: 'Resultado de la final (lleva al cuadro de playoffs)', value: (s) => s.finals_result,
+    keep: true, render: (s) => <Link to={to.playoffs(s.season)}>{s.finals_result ?? 'Cuadro'}</Link> },
+]
+
+function Champions({ seasons }: { seasons: Season[] }) {
+  const finished = seasons.filter((s) => s.season_complete)
+  return (
+    <>
+      <p className="section-note">
+        {finished.length} temporadas terminadas. El resultado de la final lleva al cuadro de playoffs de ese año.
+      </p>
+      <StatTable caption="Campeones de cada temporada" hideCaption columns={finalsColumns} rows={finished}
+        rowKey={(s) => String(s.season)} />
+    </>
+  )
+}
+
+const awardColumns: Column<AwardWinner>[] = [
+  { key: 'season', label: 'Temporada', value: (w) => w.season, render: (w) => <SeasonLink season={w.season} /> },
+  { key: 'player', label: 'Jugador', value: (w) => w.player_name,
+    render: (w) => <PlayerLink id={w.player_id} name={w.player_name} /> },
+  { key: 'teams', label: 'Equipo', title: 'Sus equipos de esa temporada (los traspasados, todos)',
+    value: (w) => w.teams.join(' '),
+    render: (w) => w.teams.map((t, i) => <span key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={w.season} /></span>) },
+  { key: 'first', label: 'Votos al 1.º', title: 'Votos al primer puesto', numeric: true, value: (w) => w.first_place_votes,
+    render: (w) => int(w.first_place_votes) },
+  { key: 'share', label: 'Cuota', title: 'Cuota de voto: puntos obtenidos sobre el máximo posible (%)', numeric: true,
+    value: (w) => w.award_share, render: (w) => pct(w.award_share) },
+]
+
+function AwardList({ award, winners }: { award: AwardCode; winners: AwardWinner[] }) {
+  const rows = winners.filter((w) => w.award === award)
+  const first = rows.at(-1)?.season
+  return (
+    <>
+      <p className="section-note">
+        {first !== undefined && `Desde la temporada ${seasonLabel(first)}. `}
+        Cuota de voto: los puntos que obtuvo sobre el máximo posible; una raya si no consta la votación.
+        {hasUnofficialRoy(rows) && ` ${ROY_NOTE}`}
+      </p>
+      <StatTable caption={`Ganadores: ${awardLabel(award)}`} hideCaption columns={awardColumns} rows={rows}
+        rowKey={(w) => `${w.season}-${w.player_id}`} />
+    </>
+  )
+}
+
+/** Pinta las dos peticiones a la vez: un error de cualquiera, o las dos cargadas. */
+function Both<A, B>({ a, b, children }: { a: ApiState<A>; b: ApiState<B>; children: (a: A, b: B) => ReactNode }) {
+  if (a.status === 'error') return <ErrorView error={a.error} />
+  if (b.status === 'error') return <ErrorView error={b.error} />
+  if (a.status !== 'success' || b.status !== 'success') return <Loading />
+  return <>{children(a.data, b.data)}</>
+}
+
+/** Título de la página: el de la lista que se ve. */
+function heading(view: AwardsView): string {
+  if (view === 'todos') return 'Campeones y premios'
+  return view === 'campeones' ? 'Campeones' : awardLabel(view)
+}
+
+/** Título de la pestaña. */
+function title(view: AwardsView): string {
+  if (view === 'todos') return 'Campeones y premios'
+  return view === 'campeones' ? 'Campeones de la NBA' : `${awardLabel(view)}: ganadores`
+}
+
+export function AwardsPage() {
+  const [params, setParams] = useSearchParams()
+  const view = readAwardsView(params.get('ver'))
+  // cada lista pide solo lo que usa (las temporadas, los ganadores o las dos)
+  const seasons = useApi<Page<Season>>(view === 'todos' || view === 'campeones' ? endpoints.seasons() : null)
+  const winners = useApi<Page<AwardWinner>>(view === 'campeones' ? null : endpoints.awardWinners())
+  useTitle(title(view))
+
+  const choose = (next: AwardsView) => setParams(next === 'todos' ? {} : { ver: next })
+
+  return (
+    <>
+      {/* el título dice qué lista se ve: cambia con el selector */}
+      <header className="page-header">
+        <p className="eyebrow">
+          {view === 'todos' ? 'NBA y BAA desde 1947' : <Link to={to.awards()}>Campeones y premios</Link>}
+        </p>
+        <h1>{heading(view)}</h1>
+      </header>
+      <div className="filters">
+        <label className="field">
+          <span>Ver</span>
+          <select value={view} onChange={(e) => choose(readAwardsView(e.target.value))}>
+            <option value="todos">Todo, temporada a temporada</option>
+            <option value="campeones">Campeones</option>
+            <optgroup label="Premios individuales">
+              {AWARD_CODES.map((c) => <option key={c} value={c}>{awardLabel(c)}</option>)}
+            </optgroup>
+          </select>
+        </label>
+      </div>
+      {view === 'todos' ? (
+        <Both a={seasons} b={winners}>{(s, w) => <AllBySeason seasons={s.items} winners={w.items} />}</Both>
+      ) : view === 'campeones' ? (
+        <Async state={seasons}>{(s) => <Champions seasons={s.items} />}</Async>
+      ) : (
+        <Async state={winners}>{(w) => <AwardList award={view} winners={w.items} />}</Async>
+      )}
+    </>
+  )
+}
