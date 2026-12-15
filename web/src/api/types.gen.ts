@@ -1,0 +1,346 @@
+// Generado por `python -m src.api.typescript` desde src/api/schemas.py (el contrato de la API).
+// No editar a mano: regenerar tras cambiar la API.
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+
+export interface Absence {
+  player_id: string | null;
+  nba_person_id: number;
+  player_name: string;
+  team_abbr: string | null;
+  franchise_id: number;
+  status: string;
+  category: string;
+  reason: string | null;
+}
+
+export interface AwardVote {
+  season: number;
+  award: string;
+  award_share: number | null;
+  first_place_votes: number | null;
+  winner: boolean;
+}
+
+export interface ErrorMessage {
+  detail: string;
+}
+
+export interface GameDays {
+  date: string;
+  previous: string | null;
+  next: string | null;
+}
+
+export interface GameDetail {
+  game_id: string;
+  season: number;
+  season_type: string;
+  game_date: string;
+  home: TeamScore;
+  away: TeamScore;
+  series_id: string | null;
+  series_game_number: number | null;
+  game_label: string | null;
+  attendance: number | null;
+  teams: TeamBox[];
+  players: PlayerBox[];
+  absences: Absence[];
+}
+
+export interface GameSummary {
+  game_id: string;
+  season: number;
+  season_type: string;
+  game_date: string;
+  home: TeamScore;
+  away: TeamScore;
+  series_id: string | null;
+  series_game_number: number | null;
+  game_label: string | null;
+}
+
+export interface Leader {
+  rank: number;
+  player_id: string;
+  player_name: string;
+  teams: string[];
+  g: number | null;
+  mp: number | null;
+  value: number;
+}
+
+export interface LeadersPage {
+  items: Leader[];
+  total: number;
+  season: number;
+  season_type: string;
+  stat: string;
+  per: string | null;
+  min_games: number | null;
+  min_minutes: number | null;
+}
+
+export interface PlayerBox {
+  player_id: string | null;
+  nba_person_id: number;
+  player_name: string;
+  team_abbr: string | null;
+  franchise_id: number;
+  starter: boolean | null;
+  minutes: number | null;
+  pts: number | null;
+  fg: number | null;
+  fga: number | null;
+  fg3: number | null;
+  fg3a: number | null;
+  ft: number | null;
+  fta: number | null;
+  orb: number | null;
+  drb: number | null;
+  trb: number | null;
+  ast: number | null;
+  stl: number | null;
+  blk: number | null;
+  tov: number | null;
+  pf: number | null;
+  plus_minus: number | null;
+}
+
+export interface PlayerDetail {
+  player_id: string;
+  player_name: string;
+  nba_person_id: number | null;
+  position: string | null;
+  height_in: number | null;
+  weight_lb: number | null;
+  birth_date: string | null;
+  country: string | null;
+  colleges: string | null;
+  from_season: number | null;
+  to_season: number | null;
+  hall_of_fame: boolean | null;
+  draft_year: number | null;
+  draft_round: number | null;
+  draft_number: number | null;
+  seasons: PlayerSeason[];
+  awards: AwardVote[];
+  all_league: Selection[];
+  all_star_seasons: number[];
+}
+
+export interface PlayerSearchItem {
+  player_id: string;
+  player_name: string;
+  position: string | null;
+  from_season: number | null;
+  to_season: number | null;
+  hall_of_fame: boolean | null;
+}
+
+export interface PlayerSeason {
+  season: number;
+  season_type: string;
+  team_abbr: string;
+  is_season_total: boolean;
+  n_teams: number | null;
+  stint: number;
+  age: number | null;
+  pos: string | null;
+  g: number | null;
+  gs: number | null;
+  mp: number | null;
+  pts: number | null;
+  trb: number | null;
+  ast: number | null;
+  stl: number | null;
+  blk: number | null;
+  tov: number | null;
+  mp_per_g: number | null;
+  pts_per_g: number | null;
+  trb_per_g: number | null;
+  ast_per_g: number | null;
+  stl_per_g: number | null;
+  blk_per_g: number | null;
+  fg_pct: number | null;
+  fg3_pct: number | null;
+  ft_pct: number | null;
+  efg_pct: number | null;
+  ts_pct: number | null;
+  per: number | null;
+  ws: number | null;
+  bpm: number | null;
+  vorp: number | null;
+}
+
+export interface PlayoffBracket {
+  season: number;
+  season_complete: boolean;
+  champion_abbr: string | null;
+  series: Series[];
+}
+
+export interface RosterPlayer {
+  player_id: string;
+  player_name: string;
+  season_type: string;
+  pos: string | null;
+  age: number | null;
+  g: number | null;
+  gs: number | null;
+  mp_per_g: number | null;
+  pts_per_g: number | null;
+  trb_per_g: number | null;
+  ast_per_g: number | null;
+  per: number | null;
+  ws: number | null;
+}
+
+export interface Season {
+  season: number;
+  league: string;
+  era: number;
+  era_name: string;
+  season_complete: boolean;
+  n_teams: number;
+  champion_abbr: string | null;
+  runner_up_abbr: string | null;
+  finals_result: string | null;
+}
+
+export interface SeasonDetail {
+  season: number;
+  league: string;
+  era: number;
+  era_name: string;
+  season_complete: boolean;
+  n_teams: number;
+  champion_abbr: string | null;
+  runner_up_abbr: string | null;
+  finals_result: string | null;
+  standings: Standing[];
+}
+
+export interface Selection {
+  season: number;
+  selection_type: string;
+  team_number: number | null;
+}
+
+export interface Series {
+  series_id: string;
+  stage: string;
+  round_num: number;
+  round_name: string;
+  winner_abbr: string;
+  loser_abbr: string;
+  winner_wins: number | null;
+  loser_wins: number | null;
+  series_result: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  games: SeriesGame[];
+}
+
+export interface SeriesGame {
+  game_id: string;
+  game_date: string;
+  series_game_number: number | null;
+  home: TeamScore;
+  away: TeamScore;
+}
+
+export interface Standing {
+  team_abbr: string;
+  team_name: string;
+  franchise_id: number;
+  conference: string | null;
+  division: string | null;
+  conference_rank: number | null;
+  division_rank: number | null;
+  league_rank: number | null;
+  g: number | null;
+  w: number | null;
+  l: number | null;
+  win_pct: number | null;
+  srs: number | null;
+  made_playoffs: boolean | null;
+  played_play_in: boolean | null;
+}
+
+export type Stat = "ast" | "blk" | "bpm" | "drb" | "fg" | "fg3" | "ft" | "mp" | "orb" | "per" | "pts" | "stl" | "tov" | "trb" | "vorp" | "ws" | "ws_per_48";
+
+export interface TeamBox {
+  team_abbr: string | null;
+  franchise_id: number;
+  is_home: boolean;
+  win: boolean | null;
+  pts: number | null;
+  game_minutes: number | null;
+  fg: number | null;
+  fga: number | null;
+  fg3: number | null;
+  fg3a: number | null;
+  ft: number | null;
+  fta: number | null;
+  orb: number | null;
+  drb: number | null;
+  trb: number | null;
+  ast: number | null;
+  stl: number | null;
+  blk: number | null;
+  tov: number | null;
+  pf: number | null;
+  filled_from_players: ("fg" | "fga" | "fg3" | "fg3a" | "ft" | "fta" | "orb" | "drb" | "trb" | "ast" | "stl" | "blk" | "pf")[];
+}
+
+export interface TeamRecord {
+  g: number | null;
+  w: number | null;
+  l: number | null;
+  win_pct: number | null;
+  mov: number | null;
+  srs: number | null;
+  off_rtg: number | null;
+  def_rtg: number | null;
+  net_rtg: number | null;
+  pace: number | null;
+}
+
+export interface TeamScore {
+  team_abbr: string | null;
+  franchise_id: number;
+  pts: number | null;
+}
+
+export interface TeamSeasonDetail {
+  season: number;
+  team_abbr: string;
+  team_name: string;
+  franchise_id: number;
+  season_complete: boolean;
+  conference: string | null;
+  division: string | null;
+  conference_rank: number | null;
+  division_rank: number | null;
+  league_rank: number | null;
+  made_playoffs: boolean | null;
+  played_play_in: boolean | null;
+  regular: TeamRecord | null;
+  playoffs: TeamRecord | null;
+  roster: RosterPlayer[];
+  series: TeamSeries[];
+}
+
+export interface TeamSeries {
+  series_id: string;
+  stage: string;
+  round_num: number;
+  round_name: string;
+  opponent_abbr: string;
+  won: boolean;
+  series_result: string | null;
+}

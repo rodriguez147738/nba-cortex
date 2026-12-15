@@ -30,7 +30,7 @@ SCHEMA = {
                  "home_team_abbr VARCHAR, away_franchise_id BIGINT, away_team_abbr VARCHAR, home_pts BIGINT, "
                  "away_pts BIGINT, game_label VARCHAR, series_game_number BIGINT, attendance BIGINT, series_id VARCHAR",
     "fact_team_game": f"game_id VARCHAR, franchise_id BIGINT, team_abbr VARCHAR, is_home BOOLEAN, win BOOLEAN, "
-                      f"pts BIGINT, game_minutes DOUBLE, {BOX}",
+                      f"pts BIGINT, game_minutes DOUBLE, {BOX}, filled_from_players VARCHAR[]",
     "fact_player_game": f"game_id VARCHAR, season BIGINT, season_type VARCHAR, game_date TIMESTAMP, "
                         f"nba_person_id BIGINT, player_id VARCHAR, player_name VARCHAR, "
                         f"franchise_id BIGINT, team_abbr VARCHAR, is_home BOOLEAN, starter BOOLEAN, minutes DOUBLE, "
@@ -135,8 +135,11 @@ DATA = {
          "home_pts": 110, "away_pts": 100, "game_label": "Play-In Tournament"},
     ],
     "fact_team_game": [
-        {"game_id": G7, "franchise_id": GSW, "team_abbr": "GSW", "is_home": True, "win": False, "pts": 89},
-        {"game_id": G7, "franchise_id": CLE, "team_abbr": "CLE", "is_home": False, "win": True, "pts": 93},
+        {"game_id": G7, "franchise_id": GSW, "team_abbr": "GSW", "is_home": True, "win": False, "pts": 89,
+         "filled_from_players": []},
+        # sintético: en 2016 la fuente trae todos los totales
+        {"game_id": G7, "franchise_id": CLE, "team_abbr": "CLE", "is_home": False, "win": True, "pts": 93,
+         "filled_from_players": ["stl", "blk"]},
     ],
     "fact_player_game": [
         _g7_player(201939, "curryst01", "Stephen Curry", "GSW", GSW, True, True, 46.0, 17),
@@ -259,8 +262,8 @@ def test_openapi_declares_the_error_formats(client):
     schemas = spec["components"]["schemas"]
     assert schemas["HTTPValidationError"]["properties"]["detail"]["type"] == "array"
     assert schemas["ErrorMessage"]["properties"]["detail"]["type"] == "string"
-    for path in ("/games/{game_id}", "/players/{player_id}", "/teams/{team_abbr}/{season}", "/playoffs/{season}",
-                 "/leaders/{season}"):
+    for path in ("/seasons/{season}", "/games/{game_id}", "/players/{player_id}", "/teams/{team_abbr}/{season}",
+                 "/playoffs/{season}", "/leaders/{season}"):
         responses = spec["paths"][V1 + path]["get"]["responses"]
         assert responses["404"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorMessage"), path
         assert "422" in responses, path
@@ -286,6 +289,84 @@ def test_seasons_are_paginated_most_recent_first(client):
         errors(client, "/seasons", offset=huge)
 
 
+def test_season_detail_has_the_standings(client):
+    body = get(client, "/seasons/2016")
+    assert (body["champion_abbr"], body["finals_result"]) == ("CLE", "4-3")
+    assert [t["team_abbr"] for t in body["standings"]] == ["GSW", "CLE"]  # sin puesto en la liga: por % de victorias
+    gsw, cle = body["standings"]
+    assert (gsw["w"], gsw["l"], gsw["conference_rank"], gsw["made_playoffs"]) == (73, 9, 1, True)
+    assert cle["w"] is None and cle["team_name"] == "Cleveland Cavaliers"  # sin balance en fact_team_season
+    assert get(client, "/seasons/1960")["standings"] == []
+    assert get(client, "/seasons/1999", 404) == {"detail": "No existe la temporada 1999"}
+    get(client, "/seasons/1900", 422)
+
+
+def test_adjacent_game_days_skip_the_days_without_games(client):
+    assert get(client, "/games/adjacent-days", date="2016-04-13") == {
+        "date": "2016-04-13", "previous": "2015-12-25", "next": "2016-06-19"}
+    assert get(client, "/games/adjacent-days", date="2000-01-01")["previous"] is None
+    assert get(client, "/games/adjacent-days", date="2016-06-19")["next"] is None
+    assert "AAAA-MM-DD" in errors(client, "/games/adjacent-days", date="0")[0]["msg"]
+    get(client, "/games/adjacent-days", 422)
+
+
+def test_web_types_match_the_api_contract():
+    """web/src/api/types.gen.ts sale de los esquemas de la API: si cambian, hay que regenerarlo."""
+    from src.api import typescript
+
+    written = typescript.OUTPUT.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert written == typescript.render(create_app().openapi()), "Regenera con: python -m src.api.typescript"
+
+
+def test_typescript_types_of_the_openapi_schemas():
+    from src.api.typescript import ts_type
+
+    assert ts_type({"anyOf": [{"type": "integer"}, {"type": "null"}]}) == "number | null"
+    assert ts_type({"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}}) == \
+        "(string | number)[]"
+    assert ts_type({"$ref": "#/components/schemas/Page_Season_"}) == "Page<Season>"
+    assert ts_type({"type": "string", "enum": ["pts", "ast"]}) == '"pts" | "ast"'
+    assert ts_type({"title": "Input"}) == "unknown"
+    # lo que no sabe traducir falla en vez de convertirse en `unknown` sin avisar
+    for unsupported in ({"type": "tuple"}, {"oneOf": [{"type": "string"}]}, {"allOf": [{"$ref": "#/x/A"}]},
+                        {"not": {"type": "null"}}, {"prefixItems": [{"type": "string"}]}):
+        with pytest.raises(ValueError, match="no soportado"):
+            ts_type(unsupported)
+
+
+def test_typescript_checks_the_whole_shape_of_page():
+    """Page[T] se publica como un genérico: cualquier diferencia en sus campos tiene que fallar, no perderse."""
+    from src.api.typescript import render
+
+    def page(**changes):
+        schema = {"type": "object", "required": ["items", "total"], "properties": {
+            "items": {"type": "array", "items": {"$ref": "#/components/schemas/Season"}},
+            "total": {"type": "integer"}}}
+        for key, value in changes.items():
+            if key == "required":
+                schema["required"] = value
+            else:
+                schema["properties"][key] = value
+        return {"components": {"schemas": {"Page_Season_": schema, "Season": {"type": "object", "properties": {}}}}}
+
+    assert "export interface Page<T> {" in render(page())
+    for broken in (page(total={"type": "string"}), page(items={"type": "integer"}), page(required=["items"]),
+                   page(items={"type": "array", "items": {"$ref": "#/components/schemas/Player"}}),
+                   page(extra={"type": "string"}), page(total={"anyOf": [{"type": "integer"}, {"type": "null"}]})):
+        with pytest.raises(ValueError, match="Page"):
+            render(broken)
+
+
+def test_typescript_leaves_out_the_fastapi_schemas():
+    """El error 422 lo define FastAPI y cambia con su versión: no entra en types.gen.ts (la web lo declara)."""
+    from src.api.typescript import render
+
+    schema = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
+    text = render({"components": {"schemas": {"A": schema, "HTTPValidationError": schema, "ValidationError": schema}}})
+    assert "export interface A {\n  x: number;\n}" in text
+    assert "ValidationError" not in text
+
+
 def test_games_on_date_nests_home_and_away(client):
     body = get(client, "/games?date=2016-06-19")
     assert body["total"] == 1
@@ -306,6 +387,7 @@ def test_games_on_date_nests_home_and_away(client):
 def test_game_detail_box_scores_and_absences(client):
     body = get(client, f"/games/{G7}")
     assert [t["team_abbr"] for t in body["teams"]] == ["CLE", "GSW"]  # visitante primero
+    assert [t["filled_from_players"] for t in body["teams"]] == [["stl", "blk"], []]
     assert [p["player_name"] for p in body["players"]] == ["LeBron James", "Sin Ficha", "Stephen Curry"]
     assert body["players"][1]["player_id"] is None  # jugador sin ficha en BBRef
     assert body["absences"] == [{"player_id": "bogutan01", "nba_person_id": 2, "player_name": "Andrew Bogut",
@@ -313,6 +395,16 @@ def test_game_detail_box_scores_and_absences(client):
                                  "category": "injury_illness", "reason": "Knee"}]
     get(client, "/games/0000000000", 404)
     get(client, "/games/abc", 422)
+
+
+def test_filled_stats_of_the_api_are_the_ones_silver_can_fill():
+    """El tipo cerrado de `filled_from_players` (web incluida) sigue a games.FILL_FROM_PLAYERS_SINCE."""
+    from typing import get_args
+
+    from src.api.schemas import FilledStat
+    from src.silver.games import FILL_FROM_PLAYERS_SINCE
+
+    assert get_args(FilledStat) == tuple(FILL_FROM_PLAYERS_SINCE)
 
 
 def test_game_detail_without_box_score(client):

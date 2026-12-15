@@ -99,6 +99,42 @@ def test_team_2016_warriors(client):
     assert [(s["round_num"], s["won"]) for s in gsw["series"]] == [(1, True), (2, True), (3, True), (4, False)]
 
 
+def test_season_standings(client):
+    standings = get(client, "/seasons/2016")["standings"]
+    assert (standings[0]["team_abbr"], standings[0]["w"], standings[0]["l"]) == ("GSW", 73, 9)
+    ranks = [t["league_rank"] for t in standings]
+    assert len(ranks) == 30 and ranks[0] == 1 and ranks == sorted(ranks) and ranks[-1] <= 30
+    # ATL, BOS, CHO y MIA (48-34) comparten el 7.º de la liga; en el Este, con los desempates oficiales, 3.º a 6.º
+    tied = sorted(t["team_abbr"] for t in standings if t["league_rank"] == 7)
+    assert tied == ["ATL", "BOS", "CHO", "MIA"]
+    assert {t["team_abbr"]: t["conference_rank"] for t in standings if t["team_abbr"] in tied} == \
+        {"MIA": 3, "ATL": 4, "BOS": 5, "CHO": 6}
+    # antes de 1971 no había conferencias, solo divisiones
+    assert all(t["conference"] is None and t["division"] for t in get(client, "/seasons/1960")["standings"])
+    # temporada en curso: sin puestos definitivos, por % de victorias
+    live = [t["win_pct"] for t in get(client, "/seasons/2027")["standings"]]
+    assert live == sorted(live, reverse=True)
+
+
+def test_every_season_lists_all_its_teams(client):
+    """Tantos equipos como n_teams, salvo 1955: los Baltimore Bullets desaparecieron tras 14 partidos y siguen en la
+    clasificación, sin balance."""
+    for season in get(client, "/seasons?limit=500")["items"]:
+        standings = get(client, f"/seasons/{season['season']}")["standings"]
+        folded = [t["team_abbr"] for t in standings if t["w"] is None]
+        assert len(standings) - len(folded) == season["n_teams"], season["season"]
+        assert folded == (["BLB"] if season["season"] == 1955 else []), season["season"]
+
+
+def test_adjacent_game_days(client):
+    assert get(client, "/games/adjacent-days?date=2007-11-14") == {
+        "date": "2007-11-14", "previous": "2007-11-13", "next": "2007-11-15"}
+    # el verano: de la final de 2016 al primer día de la temporada siguiente
+    summer = get(client, "/games/adjacent-days?date=2016-07-01")
+    assert (summer["previous"], summer["next"]) == ("2016-06-19", "2016-10-25")
+    assert get(client, "/games/adjacent-days?date=1946-01-01")["previous"] is None
+
+
 def test_every_bracket_ends_with_the_champion(client, gold):
     """Para cada temporada cerrada: la última ronda la gana el campeón y cada serie tiene tantos partidos como
     victorias (si hay partidos de esa serie)."""

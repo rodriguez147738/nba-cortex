@@ -1,0 +1,66 @@
+# NBA Cortex · web
+
+Web de consulta de NBA Cortex (tarea T-14): React 19 + Vite + TypeScript sobre la API de solo lectura de `src/api/`.
+No guarda datos propios: todo sale de la API, y la API sale de Gold.
+
+## Arrancar
+
+Hacen falta Node.js 22 o posterior y el entorno de Python del proyecto con Gold construido. Desde la raíz del repo:
+
+```powershell
+# 1. la API (puerto 8000)
+.venv\Scripts\python.exe -m uvicorn src.api.main:app --port 8000
+
+# 2. la web (otra terminal; la primera vez, npm --prefix web install)
+npm --prefix web run dev
+```
+
+La web queda en http://127.0.0.1:5173. Vite reenvía `/api` y `/health` a la API (`NBA_CORTEX_API` cambia el destino,
+por defecto `http://127.0.0.1:8000`).
+
+## Páginas
+
+| Ruta | Qué muestra |
+|---|---|
+| `/` | Temporadas por décadas, con su campeón, y accesos rápidos |
+| `/temporada/:season` | Clasificación por conferencias (o divisiones antes de 1971), campeón y líderes |
+| `/dia/:date` (`/dia` = último día con partidos) | Partidos del día, con paso al día anterior y siguiente con partidos |
+| `/partido/:gameId` | Marcador, estadísticas de equipo, box score y bajas |
+| `/jugador/:playerId` | Ficha, palmarés, temporadas (con el total de los traspasados), votaciones y quintetos |
+| `/equipo/:teamAbbr/:season` | Balance, puesto, rendimiento, series de playoffs y plantilla |
+| `/playoffs/:season` y `/playoffs/:season/:seriesId` | Cuadro de playoffs y partidos de una serie |
+| `/lideres/:season` (`/lideres` = última temporada terminada) | Líderes por estadística, promedio o total y fase |
+| `/buscar?q=` | Búsqueda de jugadores |
+
+## Comandos
+
+| Comando | Para qué |
+|---|---|
+| `npm --prefix web test` | Tests de componentes y páginas (Vitest + Testing Library, API simulada) |
+| `npm --prefix web run typecheck` | Comprobación de tipos (`tsc -b`) |
+| `npm --prefix web run lint` | oxlint, sin avisos permitidos |
+| `npm --prefix web run e2e` | Pruebas de extremo a extremo con Playwright contra la API y el Gold reales |
+| `npm --prefix web run build` | Compilación de producción en `web/dist` |
+
+Las pruebas de extremo a extremo arrancan la API y la web si no lo están. Necesitan `NBA_CORTEX_PYTHON` con la ruta
+del Python del entorno (por defecto usan `python` del PATH) y usan el Edge de Windows; en otro sistema,
+`PLAYWRIGHT_CHANNEL=chrome`.
+
+## Tipos de la API
+
+`src/api/types.gen.ts` se genera a partir del OpenAPI de la API; no se edita a mano. Tras cambiar
+`src/api/schemas.py`:
+
+```powershell
+.venv\Scripts\python.exe -m src.api.typescript
+```
+
+`tests/test_api.py` falla si el fichero no está al día.
+
+## Estructura
+
+- `src/api/`: cliente (`client.ts`), hook con caché (`useApi.ts`) y tipos generados.
+- `src/pages/`: una página por ruta. `src/components/`: tabla ordenable, enlaces, buscador, estados de carga y error.
+- `src/lib/`: formato en español, etiquetas y lógica sin React (clasificación, cuadro, traspasos…), con sus tests.
+- `src/test/`: preparación de los tests, API simulada y fixtures tipados.
+- `e2e/`: pruebas de Playwright.

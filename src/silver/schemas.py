@@ -6,7 +6,7 @@ import pandera.pandas as pa
 from pandera.pandas import Check, Column, DataFrameSchema
 
 from src.common.paths import FIRST_SEASON, LAST_COMPLETE_SEASON
-from src.silver.games import FIRST_RECORDED_SEASON
+from src.silver.games import FILL_FROM_PLAYERS_SINCE, FIRST_RECORDED_SEASON
 
 SEASON = Column(int, Check.in_range(FIRST_SEASON, LAST_COMPLETE_SEASON + 1))
 SEASON_TYPE = Column(str, Check.isin(["regular", "playoffs", "play_in"]))
@@ -107,10 +107,22 @@ TEAM_GAMES = DataFrameSchema(
         "pts": Column(int, Check.in_range(0, 200)),
         # 48 minutos + 5 por prórroga
         "game_minutes": Column(float, [Check.in_range(48, 80), Check(lambda s: ((s - 48) % 5).eq(0))], nullable=True),
+        # columnas completadas con la suma de sus jugadores: solo las que se pueden rellenar (nunca las pérdidas)
+        "filled_from_players": Column(object, [
+            Check(lambda s: s.map(lambda v: set(v) <= set(FILL_FROM_PLAYERS_SINCE)),
+                  error="columna completada que no se puede rellenar"),
+            Check(lambda s: s.map(lambda v: len(v) == len(set(v))), error="columna completada repetida"),
+        ]),
     },
     unique=["game_id", "franchise_id"],
     checks=[
         Check(lambda d: d.groupby("game_id").size().eq(2).all(), error="cada partido debe tener 2 equipos"),
+        Check(lambda d: all(d.loc[[c in v for v in d["filled_from_players"]], c].notna().all()
+                            for c in FILL_FROM_PLAYERS_SINCE),
+              error="columna marcada como completada pero nula"),
+        Check(lambda d: all(d.loc[[c in v for v in d["filled_from_players"]], "season"].ge(since).all()
+                            for c, since in FILL_FROM_PLAYERS_SINCE.items()),
+              error="columna completada antes de su primera temporada (FILL_FROM_PLAYERS_SINCE)"),
         Check(lambda d: d.groupby("game_id")["game_minutes"].nunique().le(1).all(),
               error="los dos equipos de un partido con duración distinta"),
         BOX_CONSISTENT,
@@ -201,6 +213,18 @@ def _ranked(d: pd.DataFrame, keys: list[str], col: str) -> bool:
     return bool(known.groupby(keys)[col].apply(lambda s: _is_competition_ranking(s.astype(int).tolist())).all())
 
 
+def _rank_follows_win_pct(d: pd.DataFrame, keys: list[str], col: str) -> bool:
+    """Mejor % de victorias = mejor puesto: los desempates solo ordenan a los empatados, y un puesto compartido es un
+    empate a % de victorias."""
+    known = d[d[keys + [col]].notna().all(axis=1)]
+
+    def follows(g: pd.DataFrame) -> bool:
+        g = g.sort_values(col)
+        return bool(g["win_pct"].is_monotonic_decreasing and (g.groupby(col)["win_pct"].nunique() == 1).all())
+
+    return bool(all(follows(g) for _, g in known.groupby(keys)))
+
+
 TEAM_STANDINGS = DataFrameSchema(
     {
         "season": Column(int, Check.in_range(FIRST_SEASON, LAST_COMPLETE_SEASON)),
@@ -218,10 +242,15 @@ TEAM_STANDINGS = DataFrameSchema(
     unique=["season", "team_abbr"],
     checks=[
         Check(_divisions_match_era, error="conferencia o división que no corresponde a la época (conferencias desde 1971)"),
-        # ranking de competición por balance: 1, 2, 2, 4… (empates compartidos); nunca huecos de otro tipo
+        # ranking de competición: 1..n en la conferencia (desempates oficiales; 1, 2, 2, 4… solo si ninguno separa) y
+        # 1, 2, 2, 4… en la liga (empates compartidos); nunca huecos de otro tipo, y siempre de acuerdo con el balance
         Check(lambda d: _ranked(d, ["season", "conference"], "conference_rank"),
               error="puestos de conferencia que no forman un ranking (1, 2, 2, 4…)"),
         Check(lambda d: _ranked(d, ["season"], "league_rank"), error="puestos de liga que no forman un ranking"),
+        Check(lambda d: _rank_follows_win_pct(d, ["season", "conference"], "conference_rank"),
+              error="puestos de conferencia que no siguen el % de victorias"),
+        Check(lambda d: _rank_follows_win_pct(d, ["season"], "league_rank"),
+              error="puestos de liga que no siguen el % de victorias"),
         # BBRef da el orden con los desempates ya aplicados: 1..n sin repetir
         Check(lambda d: d.groupby(["season", "division"])["division_rank"]
               .apply(lambda s: sorted(s.astype(int).tolist()) == list(range(1, len(s) + 1))).all(),

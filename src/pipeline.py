@@ -4,7 +4,11 @@ Uso:
   python -m src.pipeline                      # Silver + Gold
   python -m src.pipeline --layer silver       # solo Silver
   python -m src.pipeline --layer gold         # solo Gold (necesita Silver)
-  python -m src.pipeline --layer silver --tables games team_games
+  python -m src.pipeline --layer silver --tables team_games team_standings team_seasons
+
+Con --tables, las tablas que dependen de las reconstruidas no se rehacen solas: hay que nombrarlas también.
+team_games usa player_games y player_seasons (relleno con sus jugadores), y team_standings y team_seasons usan
+team_games. Ante la duda, reconstruir Silver entero (unos 2 minutos).
 """
 from __future__ import annotations
 

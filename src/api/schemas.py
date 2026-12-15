@@ -4,6 +4,7 @@ por Codex (docs/contratos_api.md). Convenciones: snake_case, porcentajes en 0-1,
 from __future__ import annotations
 
 import datetime as dt
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -30,6 +31,28 @@ class Season(BaseModel):
     finals_result: str | None
 
 
+class Standing(BaseModel):
+    team_abbr: str
+    team_name: str
+    franchise_id: int
+    conference: str | None  # desde 1971; antes, solo división
+    division: str | None
+    conference_rank: int | None
+    division_rank: int | None
+    league_rank: int | None
+    g: int | None  # balance de la temporada regular (nulo si no consta)
+    w: int | None
+    l: int | None  # derrotas
+    win_pct: float | None
+    srs: float | None
+    made_playoffs: bool | None
+    played_play_in: bool | None
+
+
+class SeasonDetail(Season):
+    standings: list[Standing]  # por puesto en la liga
+
+
 # --- partidos -------------------------------------------------------------------------------------------------------
 class TeamScore(BaseModel):
     team_abbr: str | None
@@ -47,6 +70,17 @@ class GameSummary(BaseModel):
     series_id: str | None
     series_game_number: int | None
     game_label: str | None
+
+
+class GameDays(BaseModel):
+    date: dt.date
+    previous: dt.date | None  # último día con partidos antes de `date`
+    next: dt.date | None  # primer día con partidos después de `date`
+
+
+# Totales de equipo que Silver puede completar con la suma de sus jugadores (games.FILL_FROM_PLAYERS_SINCE): nunca las
+# pérdidas, que incluyen las de equipo
+FilledStat = Literal["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "pf"]
 
 
 class TeamBox(BaseModel):
@@ -70,6 +104,8 @@ class TeamBox(BaseModel):
     blk: int | None
     tov: int | None
     pf: int | None
+    # totales que la fuente no trae o que sus jugadores contradicen: suma comprobada de sus jugadores
+    filled_from_players: list[FilledStat]
 
 
 class PlayerBox(BaseModel):

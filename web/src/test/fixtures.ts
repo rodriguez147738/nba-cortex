@@ -1,0 +1,241 @@
+// Respuestas de la API para los tests, tipadas con el contrato (types.gen.ts): si la API cambia, no compilan.
+import type {
+  GameDays, GameDetail, GameSummary, LeadersPage, Page, PlayerBox, PlayerDetail, PlayerSearchItem, PlayerSeason,
+  PlayoffBracket, Season, SeasonDetail, Series, SeriesGame, Standing, TeamBox, TeamSeasonDetail,
+} from '../api/types.gen'
+
+export const seasons: Page<Season> = {
+  total: 3,
+  items: [
+    { season: 2027, league: 'NBA', era: 3, era_name: 'E3', season_complete: false, n_teams: 30, champion_abbr: null,
+      runner_up_abbr: null, finals_result: null },
+    { season: 2016, league: 'NBA', era: 3, era_name: 'E3', season_complete: true, n_teams: 30, champion_abbr: 'CLE',
+      runner_up_abbr: 'GSW', finals_result: '4-3' },
+    { season: 1955, league: 'NBA', era: 0, era_name: 'E0', season_complete: true, n_teams: 8, champion_abbr: 'SYR',
+      runner_up_abbr: 'FTW', finals_result: '4-3' },
+  ],
+}
+
+const standing = (s: Partial<Standing> & Pick<Standing, 'team_abbr' | 'team_name'>): Standing => ({
+  franchise_id: 1, conference: null, division: null, conference_rank: null, division_rank: null, league_rank: null,
+  g: 82, w: 41, l: 41, win_pct: 0.5, srs: 0, made_playoffs: false, played_play_in: false, ...s,
+})
+
+export const season2016: SeasonDetail = {
+  ...seasons.items[1],
+  standings: [
+    standing({ team_abbr: 'GSW', team_name: 'Golden State Warriors', conference: 'West', division: 'Pacific',
+      conference_rank: 1, league_rank: 1, w: 73, l: 9, win_pct: 0.89, srs: 10.38, made_playoffs: true }),
+    standing({ team_abbr: 'CLE', team_name: 'Cleveland Cavaliers', conference: 'East', division: 'Central',
+      conference_rank: 1, league_rank: 3, w: 57, l: 25, win_pct: 0.695, srs: 5.45, made_playoffs: true }),
+    standing({ team_abbr: 'TOR', team_name: 'Toronto Raptors', conference: 'East', division: 'Atlantic',
+      conference_rank: 2, league_rank: 4, w: 56, l: 26, win_pct: 0.683, srs: 4.08, made_playoffs: true }),
+  ],
+}
+
+// antes de 1971 solo había divisiones; Baltimore desapareció tras 14 partidos y queda sin división ni balance (como
+// en Gold); Syracuse y Fort Wayne empatan en el primer puesto de la liga
+export const season1955: SeasonDetail = {
+  ...seasons.items[2],
+  standings: [
+    standing({ team_abbr: 'FTW', team_name: 'Fort Wayne Pistons', division: 'Western', division_rank: 1,
+      league_rank: 1, w: 43, l: 29, made_playoffs: true }),
+    standing({ team_abbr: 'SYR', team_name: 'Syracuse Nationals', division: 'Eastern', division_rank: 1,
+      league_rank: 1, w: 43, l: 29, made_playoffs: true }),
+    standing({ team_abbr: 'NYK', team_name: 'New York Knicks', division: 'Eastern', division_rank: 2,
+      league_rank: 4, w: 38, l: 34, made_playoffs: true }),
+    standing({ team_abbr: 'BLB', team_name: 'Baltimore Bullets', g: null, w: null, l: null, win_pct: null,
+      srs: null }),
+  ],
+}
+
+export const g7: GameSummary = {
+  game_id: '0041500407', season: 2016, season_type: 'playoffs', game_date: '2016-06-19',
+  home: { team_abbr: 'GSW', franchise_id: 10, pts: 89 }, away: { team_abbr: 'CLE', franchise_id: 20, pts: 93 },
+  series_id: '2016-R4-CLE-GSW', series_game_number: 7, game_label: 'NBA Finals',
+}
+
+export const regularGame: GameSummary = {
+  game_id: '0020700104', season: 2008, season_type: 'regular', game_date: '2007-11-14',
+  home: { team_abbr: 'TOR', franchise_id: 30, pts: 88 }, away: { team_abbr: 'UTA', franchise_id: 40, pts: 92 },
+  series_id: null, series_game_number: null, game_label: null,
+}
+
+export const day20071114: Page<GameSummary> = { total: 1, items: [regularGame] }
+export const days20071114: GameDays = { date: '2007-11-14', previous: '2007-11-13', next: '2007-11-15' }
+
+const box = (p: Partial<PlayerBox> & Pick<PlayerBox, 'nba_person_id' | 'player_name' | 'franchise_id'>): PlayerBox => ({
+  player_id: null, team_abbr: null, starter: null, minutes: 30, pts: 10, fg: 4, fga: 9, fg3: 1, fg3a: 3, ft: 1, fta: 2,
+  orb: 1, drb: 4, trb: 5, ast: 3, stl: 1, blk: 0, tov: 2, pf: 2, plus_minus: 0, ...p,
+})
+
+export const g7Detail: GameDetail = {
+  ...g7,
+  attendance: 19596,
+  teams: [
+    { team_abbr: 'CLE', franchise_id: 20, is_home: false, win: true, pts: 93, game_minutes: 48, fg: 33, fga: 82, fg3: 6,
+      fg3a: 25, ft: 21, fta: 26, orb: 9, drb: 39, trb: 48, ast: 17, stl: 7, blk: 5, tov: 10, pf: 17,
+      filled_from_players: [] },
+    { team_abbr: 'GSW', franchise_id: 10, is_home: true, win: false, pts: 89, game_minutes: 48, fg: 32, fga: 83,
+      fg3: 15, fg3a: 41, ft: 10, fta: 15, orb: 9, drb: 30, trb: 39, ast: 22, stl: 11, blk: 5, tov: 13, pf: 21,
+      filled_from_players: [] },
+  ],
+  players: [
+    box({ nba_person_id: 2544, player_id: 'jamesle01', player_name: 'LeBron James', team_abbr: 'CLE',
+      franchise_id: 20, starter: true, minutes: 46.95, pts: 27, plus_minus: 4 }),
+    box({ nba_person_id: 1, player_name: 'Sin Ficha', team_abbr: 'CLE', franchise_id: 20, minutes: 2, pts: 0,
+      plus_minus: -2 }),
+    box({ nba_person_id: 201939, player_id: 'curryst01', player_name: 'Stephen Curry', team_abbr: 'GSW',
+      franchise_id: 10, starter: true, minutes: 46, pts: 17, plus_minus: -4 }),
+  ],
+  absences: [
+    { player_id: 'bogutan01', nba_person_id: 101106, player_name: 'Andrew Bogut', team_abbr: 'GSW', franchise_id: 10,
+      status: 'inactive', category: 'injury_illness', reason: 'Left knee' },
+  ],
+}
+
+// partido de 1984 en el que la fuente no trae algunos totales de equipo (como 0028300718), con dos jugadores por
+// equipo (10 puntos cada uno: 4 TC, 1 triple y 1 TL; 1 + 4 rebotes; 2 pérdidas) que sí cuadran con el marcador. Así
+// llega de la API: los triples intentados y los rebotes ofensivos y defensivos son la suma de los jugadores; las
+// pérdidas no se completan (el total de equipo incluye las de equipo)
+const oldTeam: Omit<TeamBox, 'team_abbr' | 'franchise_id' | 'is_home' | 'win'> = {
+  game_minutes: 48, pts: 20, fg: 8, fga: 18, fg3: 2, fg3a: 6, ft: 2, fta: 4, orb: 2, drb: 8, trb: 10, ast: 6, stl: 2,
+  blk: 0, tov: null, pf: 4, filled_from_players: ['fg3a', 'orb', 'drb'],
+}
+export const oldGame: GameDetail = {
+  ...g7Detail, game_id: '0028300718', season: 1984, season_type: 'regular', series_id: null, series_game_number: null,
+  game_label: null, attendance: null,
+  teams: [
+    { ...oldTeam, team_abbr: 'CLE', franchise_id: 20, is_home: false, win: false },
+    { ...oldTeam, team_abbr: 'GSW', franchise_id: 10, is_home: true, win: false },
+  ],
+  players: [
+    box({ nba_person_id: 11, player_name: 'Uno Cle', team_abbr: 'CLE', franchise_id: 20 }),
+    box({ nba_person_id: 12, player_name: 'Dos Cle', team_abbr: 'CLE', franchise_id: 20 }),
+    box({ nba_person_id: 13, player_name: 'Uno Gsw', team_abbr: 'GSW', franchise_id: 10 }),
+    box({ nba_person_id: 14, player_name: 'Dos Gsw', team_abbr: 'GSW', franchise_id: 10 }),
+  ],
+  absences: [],
+}
+
+const seasonRow = (s: Partial<PlayerSeason> & Pick<PlayerSeason, 'season' | 'team_abbr'>): PlayerSeason => ({
+  season_type: 'regular', is_season_total: true, n_teams: 1, stint: 1, age: 34, pos: 'PF', g: 47, gs: 47,
+  mp: 1672, pts: 1366, trb: 314, ast: 235, stl: 33, blk: 64, tov: 157, mp_per_g: 35.6, pts_per_g: 29.1,
+  trb_per_g: 6.7, ast_per_g: 5, stl_per_g: 0.7, blk_per_g: 1.4, fg_pct: 0.56, fg3_pct: 0.404, ft_pct: 0.919,
+  efg_pct: 0.614, ts_pct: 0.677, per: 25.9, ws: 8.6, bpm: 6.5, vorp: 3.9, ...s,
+})
+
+// traspasado en 2023: la fila TOT y, debajo, sus equipos en el orden de BBRef (stint)
+export const durant: PlayerDetail = {
+  player_id: 'duranke01', player_name: 'Kevin Durant', nba_person_id: 201142, position: 'F', height_in: 83,
+  weight_lb: 240, birth_date: '1988-09-29', country: 'USA', colleges: 'Texas', from_season: 2008, to_season: 2027,
+  hall_of_fame: false, draft_year: 2007, draft_round: 1, draft_number: 2,
+  seasons: [
+    seasonRow({ season: 2023, team_abbr: 'TOT', n_teams: 2, stint: 0 }),
+    seasonRow({ season: 2023, team_abbr: 'BRK', is_season_total: false, n_teams: 2, stint: 1, g: 39 }),
+    seasonRow({ season: 2023, team_abbr: 'PHO', is_season_total: false, n_teams: 2, stint: 2, g: 8 }),
+    seasonRow({ season: 2023, team_abbr: 'PHO', season_type: 'playoffs', g: 11 }),
+  ],
+  awards: [
+    { season: 2014, award: 'mvp', award_share: 0.986, first_place_votes: 119, winner: true },
+    { season: 2016, award: 'mvp', award_share: 0.112, first_place_votes: 0, winner: false },
+  ],
+  all_league: [{ season: 2014, selection_type: 'All-NBA', team_number: 1 }],
+  all_star_seasons: [2010, 2011],
+}
+
+export const undrafted: PlayerDetail = {
+  ...durant, player_id: 'mccontj01', player_name: 'T.J. McConnell', draft_year: null, draft_round: null,
+  draft_number: null, seasons: [], awards: [], all_league: [], all_star_seasons: [],
+}
+
+const sgame = (n: number, date: string, home: string, hp: number, away: string, ap: number): SeriesGame => ({
+  game_id: `004150040${n}`, game_date: date, series_game_number: n,
+  home: { team_abbr: home, franchise_id: 1, pts: hp }, away: { team_abbr: away, franchise_id: 2, pts: ap },
+})
+
+export const finals2016: Series = {
+  series_id: '2016-R4-CLE-GSW', stage: 'knockout', round_num: 4, round_name: 'Finals', winner_abbr: 'CLE',
+  loser_abbr: 'GSW', winner_wins: 4, loser_wins: 3, series_result: '4-3', start_date: '2016-06-02',
+  end_date: '2016-06-19',
+  games: [
+    sgame(1, '2016-06-02', 'GSW', 104, 'CLE', 89), sgame(2, '2016-06-05', 'GSW', 110, 'CLE', 77),
+    sgame(3, '2016-06-08', 'CLE', 120, 'GSW', 90), sgame(4, '2016-06-10', 'CLE', 97, 'GSW', 108),
+    sgame(5, '2016-06-13', 'GSW', 97, 'CLE', 112), sgame(6, '2016-06-16', 'CLE', 115, 'GSW', 101),
+    sgame(7, '2016-06-19', 'GSW', 89, 'CLE', 93),
+  ],
+}
+
+const series = (s: Partial<Series> & Pick<Series, 'series_id' | 'round_num' | 'round_name' | 'winner_abbr' |
+  'loser_abbr'>): Series => ({
+  stage: 'knockout', winner_wins: 4, loser_wins: 1, series_result: '4-1', start_date: '2016-04-16',
+  end_date: '2016-04-27', games: [], ...s,
+})
+
+export const playoffs2016: PlayoffBracket = {
+  season: 2016, season_complete: true, champion_abbr: 'CLE',
+  series: [
+    series({ series_id: '2016-R1-GSW-HOU', round_num: 1, round_name: 'First Round', winner_abbr: 'GSW', loser_abbr: 'HOU' }),
+    series({ series_id: '2016-R3-GSW-OKC', round_num: 3, round_name: 'Conference Finals', winner_abbr: 'GSW',
+      loser_abbr: 'OKC', loser_wins: 3, series_result: '4-3' }),
+    finals2016,
+  ],
+}
+
+export const playoffs1954: PlayoffBracket = {
+  season: 1954, season_complete: true, champion_abbr: 'MNL',
+  series: [
+    series({ series_id: '1954-RR-BOS-NYK', stage: 'round_robin', round_num: 1, round_name: 'Round Robin',
+      winner_abbr: 'BOS', loser_abbr: 'NYK', winner_wins: 2, loser_wins: 0, series_result: '2-0' }),
+    series({ series_id: '1954-R3-MNL-SYR', round_num: 3, round_name: 'Finals', winner_abbr: 'MNL', loser_abbr: 'SYR',
+      loser_wins: 3, series_result: '4-3' }),
+  ],
+}
+
+export const gsw2016: TeamSeasonDetail = {
+  season: 2016, team_abbr: 'GSW', team_name: 'Golden State Warriors', franchise_id: 10, season_complete: true,
+  conference: 'West', division: 'Pacific', conference_rank: 1, division_rank: 1, league_rank: 1, made_playoffs: true,
+  played_play_in: false,
+  regular: { g: 82, w: 73, l: 9, win_pct: 0.89, mov: 10.76, srs: 10.38, off_rtg: 114.5, def_rtg: 103.8, net_rtg: 10.7,
+    pace: 99.3 },
+  playoffs: { g: 24, w: 15, l: 9, win_pct: 0.625, mov: 4.4, srs: null, off_rtg: 110.5, def_rtg: 106.1, net_rtg: 4.5,
+    pace: 97 },
+  roster: [
+    { player_id: 'thompkl01', player_name: 'Klay Thompson', season_type: 'regular', pos: 'SG', age: 25, g: 80, gs: 80,
+      mp_per_g: 33.3, pts_per_g: 22.1, trb_per_g: 3.8, ast_per_g: 2.1, per: 18.6, ws: 8.1 },
+    { player_id: 'curryst01', player_name: 'Stephen Curry', season_type: 'regular', pos: 'PG', age: 27, g: 79, gs: 79,
+      mp_per_g: 34.2, pts_per_g: 30.1, trb_per_g: 5.4, ast_per_g: 6.7, per: 31.5, ws: 17.9 },
+    { player_id: 'curryst01', player_name: 'Stephen Curry', season_type: 'playoffs', pos: 'PG', age: 27, g: 18, gs: 17,
+      mp_per_g: 34.1, pts_per_g: 25.1, trb_per_g: 5.5, ast_per_g: 5.2, per: 21.3, ws: 2.4 },
+  ],
+  series: [
+    { series_id: '2016-R1-GSW-HOU', stage: 'knockout', round_num: 1, round_name: 'First Round', opponent_abbr: 'HOU',
+      won: true, series_result: '4-1' },
+    { series_id: '2016-R4-CLE-GSW', stage: 'knockout', round_num: 4, round_name: 'Finals', opponent_abbr: 'CLE',
+      won: false, series_result: '4-3' },
+  ],
+}
+
+export const ptsLeaders2016: LeadersPage = {
+  season: 2016, season_type: 'regular', stat: 'pts', per: 'game', min_games: 58, min_minutes: null, total: 2,
+  items: [
+    { rank: 1, player_id: 'curryst01', player_name: 'Stephen Curry', teams: ['GSW'], g: 79, mp: 2700, value: 30.06 },
+    { rank: 2, player_id: 'hardeja01', player_name: 'James Harden', teams: ['HOU'], g: 82, mp: 3125, value: 29.02 },
+  ],
+}
+
+export const search: Page<PlayerSearchItem> = {
+  total: 2,
+  items: [
+    { player_id: 'curryst01', player_name: 'Stephen Curry', position: 'G', from_season: 2010, to_season: 2027,
+      hall_of_fame: false },
+    { player_id: 'curryde01', player_name: 'Dell Curry', position: 'G', from_season: 1987, to_season: 2002,
+      hall_of_fame: false },
+  ],
+}
+
+/** 422 con el formato de validación de FastAPI (el de toda la API). */
+export const validationError = (msg: string, field = 'stat') => ({
+  status: 422,
+  body: { detail: [{ type: 'value_error', loc: ['query', field], msg, input: null }] },
+})

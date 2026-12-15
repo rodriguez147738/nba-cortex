@@ -82,8 +82,13 @@ def build_playoffs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
                {', '.join(f'SUM(g.{c}) AS {c}' for c in BOX)},
                {', '.join(f'SUM(o.{c}) AS opp_{c}' for c in BOX)},
                -- un box score incompleto invalida la suma de esa columna, por separado para el equipo y el rival
-               -- (que IND 1994 tenga un partido dudoso no debe borrar las estadísticas completas de su rival ATL)
-               {', '.join(f'COUNT(g.{c}) = COUNT(*) AS _ok_{c}, COUNT(o.{c}) = COUNT(*) AS _ok_opp_{c}' for c in BOX)}
+               -- (que IND 1994 tenga un partido dudoso no debe borrar las estadísticas completas de su rival ATL).
+               -- Un total completado con sus jugadores (filled_from_players) cuenta como hueco: así lo rellena BBRef,
+               -- que manda, y no se suma a otro partido en el que la fuente no coincide con sus jugadores (LAL 1982:
+               -- 13 triples intentados en vez de los 12 de BBRef)
+               {', '.join(f"COUNT(*) FILTER (WHERE g.{c} IS NOT NULL AND NOT list_contains(g.filled_from_players, '{c}')) = COUNT(*) AS _ok_{c}, "
+                          f"COUNT(*) FILTER (WHERE o.{c} IS NOT NULL AND NOT list_contains(o.filled_from_players, '{c}')) = COUNT(*) AS _ok_opp_{c}"
+                          for c in BOX)}
         FROM silver_team_games g
         JOIN silver_team_games o ON o.game_id = g.game_id AND o.franchise_id = g.opp_franchise_id
         LEFT JOIN xref_teams x ON x.season = g.season AND x.franchise_id = g.franchise_id
@@ -133,9 +138,10 @@ REBOUNDS = ["orb", "drb", "trb"]
 FILL_GROUPS = [SHOOTING, REBOUNDS, ["ast"], ["pf"], ["stl"], ["blk"]]
 
 
-def _group_is_consistent(df: pd.DataFrame, group: list[str]) -> pd.Series:
-    """Las mismas invariantes que exige Gold: aciertos ≤ intentos, puntos = 2·FG + 3P + FT y orb + drb = trb.
-    Sin línea de triples (antes de 1980) un triple desconocido cuenta como 0."""
+def group_is_consistent(df: pd.DataFrame, group: list[str]) -> pd.Series:
+    """Las mismas invariantes que exige Gold (schemas.BOX_CONSISTENT): aciertos ≤ intentos, triples ≤ tiros de campo
+    (anotados e intentados), puntos = 2·FG + 3P + FT y orb + drb = trb. Sin línea de triples (antes de 1980) un triple
+    desconocido cuenta como 0. También la usa el relleno de los partidos de equipo (games.fill_from_players)."""
     def never(cond: pd.Series) -> pd.Series:   # con un dato desconocido la invariante no se puede incumplir
         return ~cond.fillna(False).astype(bool)
 
@@ -145,6 +151,7 @@ def _group_is_consistent(df: pd.DataFrame, group: list[str]) -> pd.Series:
         for made, att in (("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta")):
             ok &= never(df[made] > df[att])
         ok &= never(df["fg3"] > df["fg"])
+        ok &= never(df["fg3a"] > df["fga"])   # con fg desconocido, la regla de los tiros de 2 no lo ve
         ok &= never(df["fg"] - df["fg3"] > df["fga"] - df["fg3a"])
         ok &= never(2 * df["fg"] + fg3 + df["ft"] != df["pts"])
     elif group == REBOUNDS:
@@ -174,7 +181,7 @@ def fill_from_player_totals(df: pd.DataFrame, players: pd.DataFrame) -> pd.DataF
         candidate = df.copy()
         for c in group:
             candidate.loc[take & usable[c], c] = bbref.loc[take & usable[c], c]
-        take &= _group_is_consistent(candidate, group)
+        take &= group_is_consistent(candidate, group)
         df.loc[take, group] = candidate.loc[take, group]
     return df
 
