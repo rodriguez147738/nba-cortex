@@ -568,9 +568,10 @@ describe('draft', () => {
     expect(order).toHaveTextContent('no numera algunas elecciones de este draft: van al final de su ronda.')
     expect(order).toHaveTextContent('Las que no tienen ronda en Basketball-Reference van al final del draft.')
     const links = screen.getByText(/Cada equipo lleva/)
-    expect(links).toHaveTextContent('o a la del draft si ya no existía. Sin enlace, el que no está en los datos')
-    expect(links).toHaveTextContent('Van sin enlace los 2 jugadores sin ficha (no han jugado en la NBA ni en la BAA o, '
-      + 'si son novatos, aún no la tienen).')
+    expect(links).toHaveTextContent('o a la del draft si al año siguiente ya no existía o tenía otra abreviatura. Sin '
+      + 'enlace, el que no está en los datos')
+    expect(links).toHaveTextContent('Van sin enlace las 2 elecciones de jugadores sin ficha (no han jugado en la NBA ni '
+      + 'en la BAA o, si son novatos, aún no la tienen).')
     const pager = screen.getByRole('navigation', { name: 'Otros drafts' })
     expect(within(pager).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]))
       .toEqual([['← 2002', '/draft/2002']])

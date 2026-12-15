@@ -61,12 +61,14 @@ function DraftView({ draft }: { draft: Draft }) {
         {noRound && ' Las que no tienen ronda en Basketball-Reference van al final del draft.'}
       </p>
       <p className="section-note">
-        Cada equipo lleva a su temporada siguiente, la del debut de sus elegidos, o a la del draft si ya no existía.
+        Cada equipo lleva a su temporada siguiente, la del debut de sus elegidos, o a la del draft si al año siguiente
+        ya no existía o tenía otra abreviatura.
         {unlinkedTeam && ' Sin enlace, el que no está en los datos con esa abreviatura.'}
-        {noPage === 1 && ' Va sin enlace el único jugador sin ficha (no ha jugado en la NBA ni en la BAA o, si es '
-          + 'novato, aún no la tiene).'}
-        {noPage > 1 && ` Van sin enlace los ${noPage} jugadores sin ficha (no han jugado en la NBA ni en la BAA o, si `
-          + 'son novatos, aún no la tienen).'}
+        {/* se cuentan elecciones, no jugadores: Bill Voight fue elegido dos veces en 1969 */}
+        {noPage === 1 && ' Va sin enlace la única elección de un jugador sin ficha (no ha jugado en la NBA ni en la '
+          + 'BAA o, si es novato, aún no la tiene).'}
+        {noPage > 1 && ` Van sin enlace las ${noPage} elecciones de jugadores sin ficha (no han jugado en la NBA ni en `
+          + 'la BAA o, si son novatos, aún no la tienen).'}
       </p>
       <StatTable caption={`Elecciones del draft de ${draft.season}`} hideCaption columns={columns} rows={draft.picks}
         rowKey={(p) => `${p.round}-${p.overall_pick}-${p.team_abbr}-${p.player_name}`} />
