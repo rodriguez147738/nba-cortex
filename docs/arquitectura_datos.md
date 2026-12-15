@@ -42,12 +42,15 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
   0 pérdidas, o 0 rebotes ofensivos y defensivos a la vez se marca como nulo.
 - **Valores imposibles = no registrados** (equipos y jugadores). Antes de anular, se intenta saber qué dato falla:
   - Equipos: se comparan con la suma de sus jugadores. Si los jugadores corroboran el desglose de rebotes, se recalcula
-    el total; si las canastas de los jugadores cuadran con el marcador y las del equipo no, se toman de los jugadores;
-    0 triples intentados con intentos en sus jugadores (1982-85) = intento no registrado (los anotados se conservan:
-    cuadran con el marcador y con sus jugadores).
+    el total; 0 triples intentados con intentos en sus jugadores (1982-85) = intento no registrado (los anotados se
+    conservan: cuadran con el marcador y con sus jugadores). Ningún otro valor se toma aquí de los jugadores: lo que
+    no cuadra pasa a nulo y solo lo completa, comprobado y marcado, el relleno con sus jugadores (ver abajo).
   - Más aciertos que intentos (21 triples de 0 intentados, UTA 1984): el intento pasa a nulo. Más triples que canastas,
-    o más canastas de 2 que intentos de 2: el desglose de tiro pasa a nulo.
-  - Puntos ≠ 2·FG + 3P + FT sin forma de reconciliar: las canastas pasan a nulo (los puntos cuadran con el marcador).
+    más canastas de 2 que intentos de 2 o más triples intentados que tiros de campo intentados: el desglose de tiro
+    pasa a nulo.
+  - Puntos ≠ 2·FG + 3P + FT: las canastas pasan a nulo (los puntos cuadran con el marcador). En los equipos, antes de
+    las reglas anteriores, para que una canasta errónea no anule también su intento; antes de 1980 el 0 de triples se
+    conserva.
   - Rebotes 0 + 0 con total conocido: desglose no registrado. Total menor que el desglose (jugadores): el total es
     seguro erróneo, y se distingue
     - anomalía sistemática: una columna a 0 en todos los partidos de la temporada del jugador (≥ 5) = no registrada
@@ -62,9 +65,44 @@ del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, pa
     rellenan con la suma de los totales de jugador de BBRef. Cada grupo (tiro, rebotes) se toma entero de una sola
     fuente y solo si cuadra con el marcador oficial; si no, queda nulo. Robos y tapones salen siempre de BBRef (en
     1974-2026 coinciden equipo a equipo). Las pérdidas no se rellenan: el total de equipo incluye pérdidas no
-    atribuidas a ningún jugador.
-  - **Robos y tapones de 1982-85 a 0**: un 0 de equipo con robos o tapones en sus jugadores no se registró. Si el box
-    de jugadores está completo (sus puntos suman el marcador), el valor real es su suma; si no, nulo.
+    atribuidas a ningún jugador. Un total de partido completado con sus jugadores (ver abajo) cuenta aquí como hueco,
+    para que mande BBRef y no se sume a un partido en que la fuente no coincide con sus jugadores.
+  - **Ceros de equipo que sus jugadores contradicen** (robos y tapones de 1982-85; 201 partidos con 0 rebotes, 293
+    con 0 asistencias y 75 con 0 faltas en 1950-1985): no se registraron y pasan a nulo. Se comparan con los jugadores
+    tal como salen en el partido (ver abajo, `game_player_sums`), no con los que deja la corrección con la temporada
+    completa: si no, un partido posterior podía conservar un 0 de intentos que deshacía los anotados completados
+    (revisión de Codex). Si el 0 es de triples, los
+    tiros de campo y libres del equipo tampoco son fiables (SAS 1983: 39 + 0 + 27 cuadra con los 105 puntos, pero sus
+    jugadores meten 38 + 2 triples + 27) y también pasan a nulo. Los robos y tapones no se toman sin más de sus
+    jugadores: sus box de 1982-85 también tienen robos sin registrar (PHI 1982 suma 271 de los 856 de BBRef).
+  - **Totales de equipo por partido que la fuente no trae o que sus jugadores contradicen** (box ausente en unos
+    17.000 partidos antiguos, 34.000 filas de equipo; triples intentados o desglose de rebotes sin registrar; los ceros
+    del punto anterior) se completan con la suma de sus jugadores (`silver.player_games`) y la columna
+    `filled_from_players` dice cuáles. Antes lo hacía la web al vuelo; ahora, sin inventar nada:
+    - solo con el box de jugadores completo: sus puntos suman el marcador y todos tienen el dato;
+    - los anotados (tiros de campo, triples y libres), si 2·TC + 3P + TL de los jugadores da el marcador;
+    - el resto (intentos, rebotes, asistencias, robos, tapones y faltas), solo si la suma de todos los partidos de ese
+      equipo y temporada es exactamente la de los totales de temporada de BBRef de sus jugadores. Los box de jugador
+      antiguos también tienen ceros no registrados y su suma se quedaría corta: MNL 1958 suma el 23 % de sus rebotes
+      y BOS 1975, el 27 % de sus robos. Por eso se completan muchas menos columnas que tiros anotados;
+    - nunca las pérdidas (el total de equipo incluye las de equipo: en BBRef, de 20 a 37 por temporada más que la
+      suma de sus jugadores), ni los rebotes antes de 1968-69 (hasta entonces el total incluye los rebotes de equipo),
+      ni nada antes de su primera temporada registrada. Los triples antes de 1979-80 tampoco: donde la fuente no trae
+      el box siguen nulos (no se inventa la columna), aunque las comprobaciones de tiro los cuentan como 0;
+    - lo que trae la fuente no se toca, y si lo completado incumple una invariante con ella (más triples que
+      intentos, rebotes que no suman el total) se deshace el relleno de ese grupo. Primero los anotados y después el
+      resto: una contradicción del resto no deshace los anotados;
+    - los anotados (y todos los ceros contradichos) se comprueban con los jugadores tal como salen en el partido, antes
+      de `drop_contradicted_by_bbref`, que decide con la temporada completa qué jugadores cuentan (`game_player_sums`).
+      Solo cuentan las filas con algo registrado en el box: sin la evidencia de participación de los que no registran
+      nada (hoopR mira la temporada; esas filas no suman nada, pero un dato nulo dejaba incompleta la suma).
+      CLE 1976, con Elmore Smith en dos equipos el mismo día, no cuadra con el marcador y no se completa; CIN 1961, al
+      que la temporada le quita una fila de 0 puntos, sí. El resto de columnas se completa con `silver.player_games`,
+      que es lo que cuadra con los totales de temporada de BBRef;
+    - **para el ML**: los anotados completados y todo lo que no se completa (lo que trae la fuente, los nulos y los
+      ceros anulados) dependen solo de su partido. Las demás columnas completadas (`SEASON_CHECKED` en
+      `src/silver/games.py`) dependen de la temporada completa: un modelo que predice antes de que acabe la temporada
+      (o los playoffs) no debe usar esos valores completados (`list_contains(filled_from_players, '<col>')`).
   - **Estadísticas que aún no se contaban** (box scores partido a partido): las fuentes las guardan como 0, así que
     antes de su primera temporada registrada en estas fuentes son nulas (los cortes son de disponibilidad en los box
     scores de Eoin y Wyatt, no de la historia oficial: la BAA ya contaba asistencias en 1946-47): asistencias antes de 1948, rebotes antes de 1951; rebotes

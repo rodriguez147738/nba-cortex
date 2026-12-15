@@ -294,6 +294,7 @@ export interface TeamBox {
   blk: number | null;
   tov: number | null;
   pf: number | null;
+  filled_from_players: ("fg" | "fga" | "fg3" | "fg3a" | "ft" | "fta" | "orb" | "drb" | "trb" | "ast" | "stl" | "blk" | "pf")[];
 }
 
 export interface TeamRecord {

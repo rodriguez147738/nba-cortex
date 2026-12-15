@@ -386,24 +386,26 @@ describe('navegación', () => {
 })
 
 describe('partido: totales y accesibilidad', () => {
-  it('los totales de equipo que no trae la fuente se suman de los jugadores', async () => {
+  it('los totales de equipo completados con los jugadores llevan una nota', async () => {
     mockApi({ '/games/0028300718': oldGame })
     renderAt('/partido/0028300718')
     const cle = await screen.findByRole('table', { name: 'Box score · CLE' })
-    // CLE: triples 2 del equipo y 3 + 3 intentados de sus dos jugadores; rebotes 1 + 1 y 4 + 4; pérdidas 2 + 2
+    // CLE: triples intentados (3 + 3) y rebotes ofensivos y defensivos (1 + 1, 4 + 4) completados; pérdidas, no
     expect(cells(within(cle).getAllByRole('row').at(-1)!)).toEqual(
-      ['Total del equipo', '', '20', '8-18', '2-6', '2-4', '2', '8', '10', '6', '2', '0', '4', '4', ''])
-    expect(screen.getByText(/se calculan/)).toHaveTextContent(
-      '(triples intentados, rebotes ofensivos, rebotes defensivos, pérdidas): se calculan sumando a los jugadores. '
-      + 'Las pérdidas no incluyen las de equipo.')
+      ['Total del equipo', '', '20', '8-18', '2-6', '2-4', '2', '8', '10', '6', '2', '0', '—', '4', ''])
+    expect(screen.getByText(/la suma de sus jugadores/)).toHaveTextContent(
+      'Algunos totales de equipo faltan en la fuente o no son fiables (triples intentados, rebotes ofensivos, '
+      + 'rebotes defensivos): son la suma de sus jugadores, comprobada con el marcador o con sus totales de la temporada.')
   })
 
-  it('con el box score incompleto, los totales que faltan se quedan en raya', async () => {
-    mockApi({ '/games/0028300718': { ...oldGame, teams: oldGame.teams.map((t) => ({ ...t, pts: 125 })) } })
+  it('la web no suma nada por su cuenta: lo que no completan los datos se queda en raya', async () => {
+    // jugadores completos, pero sin totales completados: la web no los inventa
+    const teams = oldGame.teams.map((t) => ({ ...t, fg3a: null, orb: null, drb: null, filled_from_players: [] }))
+    mockApi({ '/games/0028300718': { ...oldGame, teams } })
     renderAt('/partido/0028300718')
     const cle = await screen.findByRole('table', { name: 'Box score · CLE' })
-    expect(cells(within(cle).getAllByRole('row').at(-1)!).slice(3, 6)).toEqual(['8-18', '2-—', '2-4'])
-    expect(screen.queryByText(/se calculan/)).toBeNull()
+    expect(cells(within(cle).getAllByRole('row').at(-1)!).slice(3, 8)).toEqual(['8-18', '2-—', '2-4', '—', '—'])
+    expect(screen.queryByText(/la suma de sus jugadores/)).toBeNull()
   })
 
   it('titular anunciado y tablas que se desplazan enfocables con el teclado', async () => {
@@ -412,7 +414,7 @@ describe('partido: totales y accesibilidad', () => {
     const cle = await screen.findByRole('table', { name: 'Box score · CLE' })
     expect(within(bodyRows(cle)[0]).getByText('(titular)')).toHaveClass('visually-hidden')
     expect(screen.getByRole('region', { name: 'Box score · CLE' })).toHaveAttribute('tabindex', '0')
-    expect(screen.queryByText(/se calculan/)).toBeNull()  // con todos los totales, sin nota
+    expect(screen.queryByText(/la suma de sus jugadores/)).toBeNull()  // con todos los totales, sin nota
   })
 })
 

@@ -67,7 +67,8 @@ def game_detail(game_id: Annotated[str, Path(pattern=r"^\d{10}$", description="I
     """Partido con el box score de los dos equipos y de cada jugador, y las ausencias (desde 1997)."""
     game = one(db, f"SELECT {GAME_COLUMNS}, g.attendance FROM fact_game g WHERE g.game_id = ?", [game_id],
                not_found=f"No existe el partido {game_id}")
-    teams = rows(db, f"""SELECT team_abbr, franchise_id, is_home, win, pts, game_minutes, {", ".join(BOX)}
+    teams = rows(db, f"""SELECT team_abbr, franchise_id, is_home, win, pts, game_minutes, {", ".join(BOX)},
+                                filled_from_players
                          FROM fact_team_game WHERE game_id = ? ORDER BY is_home""", [game_id])
     players = rows(db, f"""
         SELECT player_id, nba_person_id, player_name, team_abbr, franchise_id, starter, minutes, pts,

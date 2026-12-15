@@ -7,7 +7,7 @@ import { Async, ErrorView } from '../components/Async'
 import { PlayerLink, SeasonLink, TeamLink } from '../components/links'
 import { StatTable, type Column } from '../components/StatTable'
 import { clock, day, int, longDay, pct, signed } from '../lib/format'
-import { BOX_STATS, ratio, shots, winnerSide, withPlayerTotals } from '../lib/games'
+import { FILLED_STAT_LABELS, filledStats, ratio, shots, winnerSide } from '../lib/games'
 import { absenceCategoryLabel, absenceStatusLabel, seasonTypeLabel } from '../lib/labels'
 import { isGameId, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
@@ -126,10 +126,8 @@ function Scoreboard({ g }: { g: GameDetail }) {
 
 function GameView({ g }: { g: GameDetail }) {
   const sides = [g.away, g.home]
-  const completed = g.teams.map((t) =>
-    withPlayerTotals(t, g.players.filter((p) => p.franchise_id === t.franchise_id), g.season))
-  const teams = completed.map((c) => c.team)
-  const filled = [...new Set(completed.flatMap((c) => c.filled))]
+  const teams = g.teams
+  const filled = filledStats(teams)
   return (
     <>
       <header className="page-header">
@@ -155,8 +153,9 @@ function GameView({ g }: { g: GameDetail }) {
       )}
       {filled.length > 0 && (
         <p className="section-note">
-          La fuente no trae algunos totales de equipo ({filled.map((k) => BOX_STATS[k]).join(', ')}): se calculan
-          sumando a los jugadores.{filled.includes('tov') && ' Las pérdidas no incluyen las de equipo.'}
+          Algunos totales de equipo faltan en la fuente o no son fiables
+          ({filled.map((k) => FILLED_STAT_LABELS[k]).join(', ')}): son la suma de sus jugadores, comprobada con el
+          marcador o con sus totales de la temporada.
         </p>
       )}
       {g.players.length === 0 && <p className="status empty">No hay estadísticas de jugadores de este partido.</p>}

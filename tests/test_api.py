@@ -30,7 +30,7 @@ SCHEMA = {
                  "home_team_abbr VARCHAR, away_franchise_id BIGINT, away_team_abbr VARCHAR, home_pts BIGINT, "
                  "away_pts BIGINT, game_label VARCHAR, series_game_number BIGINT, attendance BIGINT, series_id VARCHAR",
     "fact_team_game": f"game_id VARCHAR, franchise_id BIGINT, team_abbr VARCHAR, is_home BOOLEAN, win BOOLEAN, "
-                      f"pts BIGINT, game_minutes DOUBLE, {BOX}",
+                      f"pts BIGINT, game_minutes DOUBLE, {BOX}, filled_from_players VARCHAR[]",
     "fact_player_game": f"game_id VARCHAR, season BIGINT, season_type VARCHAR, game_date TIMESTAMP, "
                         f"nba_person_id BIGINT, player_id VARCHAR, player_name VARCHAR, "
                         f"franchise_id BIGINT, team_abbr VARCHAR, is_home BOOLEAN, starter BOOLEAN, minutes DOUBLE, "
@@ -135,8 +135,11 @@ DATA = {
          "home_pts": 110, "away_pts": 100, "game_label": "Play-In Tournament"},
     ],
     "fact_team_game": [
-        {"game_id": G7, "franchise_id": GSW, "team_abbr": "GSW", "is_home": True, "win": False, "pts": 89},
-        {"game_id": G7, "franchise_id": CLE, "team_abbr": "CLE", "is_home": False, "win": True, "pts": 93},
+        {"game_id": G7, "franchise_id": GSW, "team_abbr": "GSW", "is_home": True, "win": False, "pts": 89,
+         "filled_from_players": []},
+        # sintético: en 2016 la fuente trae todos los totales
+        {"game_id": G7, "franchise_id": CLE, "team_abbr": "CLE", "is_home": False, "win": True, "pts": 93,
+         "filled_from_players": ["stl", "blk"]},
     ],
     "fact_player_game": [
         _g7_player(201939, "curryst01", "Stephen Curry", "GSW", GSW, True, True, 46.0, 17),
@@ -384,6 +387,7 @@ def test_games_on_date_nests_home_and_away(client):
 def test_game_detail_box_scores_and_absences(client):
     body = get(client, f"/games/{G7}")
     assert [t["team_abbr"] for t in body["teams"]] == ["CLE", "GSW"]  # visitante primero
+    assert [t["filled_from_players"] for t in body["teams"]] == [["stl", "blk"], []]
     assert [p["player_name"] for p in body["players"]] == ["LeBron James", "Sin Ficha", "Stephen Curry"]
     assert body["players"][1]["player_id"] is None  # jugador sin ficha en BBRef
     assert body["absences"] == [{"player_id": "bogutan01", "nba_person_id": 2, "player_name": "Andrew Bogut",
@@ -391,6 +395,16 @@ def test_game_detail_box_scores_and_absences(client):
                                  "category": "injury_illness", "reason": "Knee"}]
     get(client, "/games/0000000000", 404)
     get(client, "/games/abc", 422)
+
+
+def test_filled_stats_of_the_api_are_the_ones_silver_can_fill():
+    """El tipo cerrado de `filled_from_players` (web incluida) sigue a games.FILL_FROM_PLAYERS_SINCE."""
+    from typing import get_args
+
+    from src.api.schemas import FilledStat
+    from src.silver.games import FILL_FROM_PLAYERS_SINCE
+
+    assert get_args(FilledStat) == tuple(FILL_FROM_PLAYERS_SINCE)
 
 
 def test_game_detail_without_box_score(client):
