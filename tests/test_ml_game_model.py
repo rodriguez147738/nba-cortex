@@ -434,3 +434,56 @@ def test_matchups_cutoff_covers_both_teams_and_model(schedule):
         for phase in ("regular", "play_in", "playoffs"):
             assert old.probability("B", "A", phase) == new.probability("B", "A", phase)
     assert before.at(2001, "2001-01-04").probability("A", "B") != after.at(2001, "2001-01-04").probability("A", "B")
+
+
+def test_expected_rotation_rest_injury_trade_and_cutoff(roster):
+    from src.ml.matchups import COLUMN
+    from src.ml.playoff_rosters import PlayoffHistory, expected_rosters
+    from src.ml.playoff_series import forecast
+
+    # 109 pasó desde A a B. No aparece en la última lista antes de los playoffs.
+    roster.execute("""
+        ALTER TABLE fact_team_game ADD COLUMN team_abbr VARCHAR;
+        UPDATE fact_team_game SET team_abbr = IF(is_home, 'A', 'B');
+        DELETE FROM fact_player_game WHERE game_id = '2001-3' AND nba_person_id = 109
+    """)
+    history = PlayoffHistory.load(roster)
+    day = np.datetime64("2001-01-04")
+    cut = history.at(2001, day)
+    rotation = COLUMN["rotation"]
+    assert cut.current.state[1, rotation] == 36
+    assert cut.expected.state[0, rotation] == 44  # El antiguo equipo ya no suma al traspasado.
+    assert cut.expected.state[1, rotation] == pytest.approx(35 + 410 / 12)
+    result = forecast(cut, "A", "B", 1)
+    assert result.probabilities[0] == pytest.approx(cut.current.probability("A", "B"), abs=1e-12)
+    np.testing.assert_allclose(result.probabilities[1], 1 / (1 + np.exp(-cut.expected.logits(rest=False)[0, 1])))
+
+    # Una baja que se registra en el propio J1 no puede aparecer antes de ese partido.
+    roster.execute("""
+        DELETE FROM fact_player_game WHERE game_id = '2001-4' AND nba_person_id = 109;
+        INSERT INTO fact_player_game_absence VALUES (2001, '2001-4', 2, 'injury_illness', 'inactive', 109)
+    """)
+    changed = expected_rosters(roster)
+    assert changed[2001, day] == history.rosters[2001, day]
+    assert changed[2001, day + 1]["B"] == (36, 1)
+    roster.execute("""
+        INSERT INTO fact_player_game_absence VALUES (2001, '2001-3', 2, 'injury_illness', 'inactive', 109)
+    """)
+    assert expected_rosters(roster)[2001, day]["B"] == (36, 1)
+
+
+def test_expected_rotation_only_keeps_the_last_five_lists(schedule):
+    from src.ml.playoff_rosters import expected_rosters
+
+    schedule.execute("""
+        ALTER TABLE fact_team_game ADD COLUMN team_abbr VARCHAR;
+        UPDATE fact_team_game SET team_abbr = IF(is_home, 'A', 'B');
+        INSERT INTO fact_game SELECT * REPLACE ('2001-7' AS game_id, DATE '2001-01-07' AS game_date)
+        FROM fact_game WHERE game_id = '2001-6';
+        INSERT INTO fact_player_game_absence VALUES
+            (2001, '2001-1', 1, 'injury_illness', 'inactive', 901),
+            (2001, '2001-2', 1, 'injury_illness', 'inactive', 902)
+    """)
+    rosters = expected_rosters(schedule)
+    assert rosters[2001, np.datetime64("2001-01-04")]["A"][1] == 2
+    assert rosters[2001, np.datetime64("2001-01-07")]["A"][1] == 1

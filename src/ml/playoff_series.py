@@ -1,17 +1,42 @@
 """Formatos, probabilidades y simulación de una eliminatoria al mejor de 3, 5 o 7."""
 
+import csv
 from dataclasses import dataclass
+from functools import cache
 
 import numpy as np
 from scipy.special import expit
 
-from src.ml.matchups import Matchup
+from src.common import paths
+from src.ml.playoff_rosters import PlayoffCut
 
 N_SIMS = 10_000
 
 
-def venues(season: int, depth: int, *, bye_1948: bool = False) -> tuple[bool, ...]:
-    """True si juega en casa quien abre la serie. La profundidad se cuenta desde la Final."""
+@cache
+def _patterns():
+    patterns = {}
+    with (paths.REFERENCE_DIR / "playoff_venues.csv").open(encoding="utf-8", newline="") as file:
+        for row in csv.DictReader(file):
+            key = int(row["season"]), int(row["depth_from_finals"])
+            patterns.setdefault(key, {})[row["branch_team"]] = tuple(v == "L" for v in row["pattern"])
+    return patterns
+
+
+def venues(season: int, depth: int, *, teams=(), bye_1948=False) -> tuple[bool, ...]:
+    """Secuencia completa del cuadro, sin consultar qué encuentros llegaron a disputarse."""
+    rules = _patterns().get((season, depth))
+    if rules is None:
+        if season > 2026:
+            return standard_venues(season, depth)
+        raise ValueError(f"Falta el patrón para {season}, profundidad {depth}")
+    if bye_1948 and season == 1948 and depth == 1:
+        return rules["STB"]
+    return next((rules[t] for t in teams if t in rules), rules[""])
+
+
+def standard_venues(season: int, depth: int, *, bye_1948=False) -> tuple[bool, ...]:
+    """Supuesto de v1 para medir el efecto de las sedes históricas."""
     if depth == 3:
         length = 3 if season < 1984 else 5 if season < 2003 else 7
     elif depth == 2:
@@ -82,15 +107,18 @@ def game_probabilities(schedule, home, away, first, later, played, next_at_home=
 
 
 def forecast(
-    state: Matchup, home: str, away: str, depth: int, wins=0, losses=0, *,
-    bye_1948=False, freeze_rest=False, next_at_home=None,
+    cut: PlayoffCut, home: str, away: str, depth: int, wins=0, losses=0, *,
+    bye_1948=False, freeze_rest=False, next_at_home=None, legacy=False,
 ):
     """Corte al inicio o con marcador conocido, desde la perspectiva del local de J1."""
-    schedule = venues(state.season, depth, bye_1948=bye_1948)
+    state = cut.current
+    schedule = (standard_venues(state.season, depth, bye_1948=bye_1948) if legacy else
+                venues(state.season, depth, teams=(home, away), bye_1948=bye_1948))
     if min(wins, losses) < 0 or max(wins, losses) > len(schedule) // 2:
         raise ValueError("El marcador debe corresponder a una serie abierta.")
     a, b = state.teams.index(home), state.teams.index(away)
     first = expit(state.logits())
-    later = first if freeze_rest else expit(state.logits(rest=False))
+    later_state = state if legacy else cut.expected
+    later = first if freeze_rest else expit(later_state.logits(rest=False))
     probabilities = game_probabilities(schedule, a, b, first, later, wins + losses, next_at_home)
     return SeriesForecast(home, away, wins, losses, probabilities)

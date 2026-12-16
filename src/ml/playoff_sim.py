@@ -12,8 +12,8 @@ from scipy.special import expit
 
 from src.common import paths
 from src.ml.game_model import SEED
-from src.ml.matchups import Matchup, Matchups
-from src.ml.playoff_series import N_SIMS, draw_series, forecast, game_probabilities, venues
+from src.ml.playoff_rosters import PlayoffCut, PlayoffHistory
+from src.ml.playoff_series import N_SIMS, draw_series, forecast, game_probabilities, standard_venues, venues
 from src.ml.schemas import PLAYOFF_ODDS, SIM_VERSION
 
 OUTPUT = paths.DATA_DIR / "ml" / "playoff_sim" / "odds.parquet"
@@ -65,16 +65,17 @@ def load_draws(con):
     return {year: [Series(key[0], tuple(games)) for key, games in draw.items()] for year, draw in draws.items()}
 
 
-def series_at(matchups, year, series, from_game_id=None, *, freeze_rest=False):
+def series_at(history, year, series, from_game_id=None, *, freeze_rest=False, legacy=False):
     """start en J1 o from_game antes del partido solicitado, con las victorias previas fijadas."""
     game = series.first
     if from_game_id is not None:
         game = next((g for g in series.games if g.game_id == from_game_id), None)
         if game is None:
             raise ValueError("El partido no pertenece a la serie.")
-    state = matchups.at(year, game.day)
-    return forecast(state, series.first.home, series.first.away, series.depth, *series.score(game.day),
-                    bye_1948=series.bye_1948, freeze_rest=freeze_rest, next_at_home=game.home == series.first.home)
+    cut = history.at(year, game.day)
+    return forecast(cut, series.first.home, series.first.away, series.depth, *series.score(game.day),
+                    bye_1948=series.bye_1948, freeze_rest=freeze_rest, legacy=legacy,
+                    next_at_home=game.home == series.first.home)
 
 
 @dataclass(frozen=True)
@@ -140,10 +141,11 @@ def _round_robin(group, games, state, priority, rng):
     return np.asarray(ids)[ranking[:2]]
 
 
-def _play(slot, left, right, state, priority, first, later, rng, *, known):
+def _play(slot, left, right, state, priority, first, later, rng, *, known, legacy):
     """Juega todas las parejas posibles de esta rama a la vez."""
     tie = slot.series
-    schedule = venues(state.season, tie.depth, bye_1948=tie.bye_1948)
+    schedule = (standard_venues(state.season, tie.depth, bye_1948=tie.bye_1948) if legacy else
+                venues(state.season, tie.depth, teams=slot.teams, bye_1948=tie.bye_1948))
     target = len(schedule) // 2 + 1
     wins, losses = tie.score(state.date)
     if max(wins, losses) >= target:
@@ -171,13 +173,14 @@ def _play(slot, left, right, state, priority, first, later, rng, *, known):
     return np.where(draw_series(probabilities, rng, wins, losses), home, away), False
 
 
-def simulate(state: Matchup, series: list[Series], priority: np.ndarray) -> pd.DataFrame:
+def simulate(cut: PlayoffCut, series: list[Series], priority: np.ndarray, *, legacy=False) -> pd.DataFrame:
     """Cuadro completo con el estado del corte, único punto de entrada para ajustes futuros."""
+    state = cut.current
     rng = np.random.default_rng(SEED)
     values = {}
     decided = set()
     first = expit(state.logits())
-    later = expit(state.logits(rest=False))
+    later = expit((state if legacy else cut.expected).logits(rest=False))
     rounds = np.zeros((4, len(state.teams)))
     entry = {}
     knockout = series
@@ -205,7 +208,7 @@ def simulate(state: Matchup, series: list[Series], priority: np.ndarray) -> pd.D
                     values[child] = np.full(N_SIMS, state.teams.index(team))
             known = slot.left in decided and slot.right in decided
             left, right = values[slot.left], values[slot.right]
-        winners, finished = _play(slot, left, right, state, priority, first, later, rng, known=known)
+        winners, finished = _play(slot, left, right, state, priority, first, later, rng, known=known, legacy=legacy)
         if finished:
             decided.add(slot.teams)
         values[slot.teams] = winners
@@ -220,9 +223,9 @@ def simulate(state: Matchup, series: list[Series], priority: np.ndarray) -> pd.D
     return pd.DataFrame(rows, columns=["team_abbr", "p_round1", "p_round2", "p_conf_finals", "p_finals", "p_champion"])
 
 
-def odds(matchups, draws):
+def odds(history, draws):
     frames = []
-    years = matchups.evaluation.games.groupby("season")
+    years = history.matchups.evaluation.games.groupby("season")
     for year, series in draws.items():
         by_day = {}
         for tie in series:
@@ -232,12 +235,12 @@ def odds(matchups, draws):
         last_regular = games.loc[games.season_type.eq("regular"), "game_date"].max().to_datetime64()
         priority_date = None
         for day in sorted(by_day):
-            state = matchups.at(year, day)
+            cut = history.at(year, day)
             regular_cutoff = min(day, last_regular + np.timedelta64(1, "D"))
             if priority_date != regular_cutoff:
-                priority = _priority(games, state.teams, day)
+                priority = _priority(games, cut.current.teams, day)
                 priority_date = regular_cutoff
-            table = simulate(state, series, priority)
+            table = simulate(cut, series, priority)
             if day == min(by_day):
                 frames.append(table.assign(season=year, mode="start", from_game_id=None))
             # Todos los partidos del día comparten el mismo corte y las mismas simulaciones.
@@ -249,9 +252,9 @@ def odds(matchups, draws):
 
 def run():
     with duckdb.connect(str(paths.GOLD_DB), read_only=True) as con:
-        matchups = Matchups.load(con)
+        history = PlayoffHistory.load(con)
         draws = load_draws(con)
-    result = odds(matchups, draws)
+    result = odds(history, draws)
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=OUTPUT.parent, delete=False) as file:
         temporary = Path(file.name)

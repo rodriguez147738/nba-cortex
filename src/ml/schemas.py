@@ -24,7 +24,7 @@ GAME_PREDICTIONS = pa.DataFrameSchema(
     ordered=True,
 )
 
-SIM_VERSION = "playoff-sim-v1+" + MODEL_VERSION
+SIM_VERSION = "playoff-sim-v2+" + MODEL_VERSION
 
 
 def _probability(nullable=False):

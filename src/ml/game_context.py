@@ -66,7 +66,7 @@ def schedule_strength(games: pd.DataFrame) -> pd.DataFrame:
 
 # La lista observada al cierre de un partido solo se usa en el siguiente.
 # Un traspaso cambia el equipo de la lista, pero el historial sigue al jugador.
-_ROTATION = """
+PLAYER_VALUES = """
 WITH production AS (
     SELECT p.season, p.game_id, p.franchise_id, p.nba_person_id, d.era, d.season_complete,
            CASE WHEN p.season_type = 'regular' THEN
@@ -87,7 +87,7 @@ WITH production AS (
     FROM fact_player_game_absence a JOIN dim_season d USING (season)
     WHERE d.era >= 3
 ), contributions AS (
-    SELECT r.game_id, r.franchise_id, r.missing,
+    SELECT r.season, r.game_id, r.franchise_id, r.nba_person_id, r.missing,
            (coalesce(sum(eff) OVER w, 0) + 10 * coalesce(prior_eff, 0))
              / (count(eff) OVER w + 10) AS value
     FROM roster r LEFT JOIN previous USING (season, nba_person_id)
@@ -95,6 +95,9 @@ WITH production AS (
     WINDOW w AS (PARTITION BY r.season, r.nba_person_id ORDER BY g.game_date::DATE
                  RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
 )
+"""
+
+_ROTATION = PLAYER_VALUES + """
 SELECT game_id, franchise_id, list_sum(max(value, 8) FILTER (WHERE NOT missing)) AS rotation
 FROM contributions GROUP BY game_id, franchise_id
 """
