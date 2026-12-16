@@ -26,7 +26,9 @@ memoria y revisiones) · entrega final el 28-01-2027.
 |---|---|---|---|---|---|
 | T-10 | Variables por época (`src/ml/features.py`: fuerza de equipo, impacto, defensa) | F1-F3 | Codex | Claude | hecha (PR #5) |
 | T-11 | Modelo de probabilidad de victoria por partido (LogReg/XGBoost + Brier por época, validación temporal) | F1 | Codex | Claude | hecha (PR #5) |
+| T-11b | Modelo de partido v5 y comparación temporal con v4 en partidos, series y títulos | F1 | Codex | Claude | en curso (Codex) |
 | T-12 | Simulador Montecarlo de playoffs partido a partido (10.000 simulaciones vectorizadas, formato de serie por época) | F1 | Codex | Claude | hecha (PR #11) |
+| T-12b | Simulador v3 con tratamiento de bajas durante los playoffs y desempates de localía | F1, F6 | Codex | Claude | pendiente |
 | T-13 | API FastAPI de solo lectura: partidos, día, jugador, equipo, playoffs (`docs/contratos_api.md`) | F4 | Claude | Codex | hecha (PR #6) |
 | T-14 | Web (React + Vite + TypeScript) sobre la API: día, partido, jugador, equipo-temporada, cuadro de playoffs | F4 | Claude | Codex | hecha (PR #7) |
 | T-36 | Draft de cada año y campeones y premios (MVP, mejor defensor, novato, sexto hombre, más mejorado, Clutch): API (`/draft/{season}`, `/award-winners`) y web | F4 | Claude | Codex | hecha (PR #9) |
