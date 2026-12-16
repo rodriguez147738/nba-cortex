@@ -130,6 +130,83 @@ reestimaron los interceptos con la misma validación temporal que v4.
 IC95 percentil con 2.000 remuestreos pareados por temporada, semilla 42. Cada partido pesa igual.
 Los tres intervalos incluyen cero. El simulador utiliza las nueve variables de v4.
 
+### `data/ml/game_model_v5/predictions.parquet` (T-11b, candidato de F1)
+
+Regeneración con `python -m src.ml.game_model_v5`. El contrato Pandera `GAME_PREDICTIONS_V5`
+mantiene las siete columnas, claves y reglas de 1947 de v4 y exige `game-logit-v5` para el resto.
+Se genera por separado. El modelo publicado de F1 y el Parquet de cuotas siguen en v4 y
+`playoff-sim-v2+game-logit-v4`. Los ajustes de cada año, la calibración y las métricas excluyen
+la temporada en curso. El notebook [ml_modelo_partido_v5](../notebooks/ml_modelo_partido_v5.ipynb)
+recalcula ambos modelos desde Gold sin depender de ninguno de los archivos de predicciones.
+
+#### Datos disponibles al inicio de cada día
+
+Se mantienen las nueve diferencias de v4. `rest` vale cero en playoffs y se conserva
+`back_to_back` para el próximo partido. La última lista se desempata por fecha e ID.
+Las variables siguientes son diferencias local menos visitante, salvo la señal de último resultado.
+
+| Señal | Disponibilidad | Definición |
+|---|---|---|
+| `elo` | E0–E3 | Fuerza de la franquicia antes de la jornada. Actualiza con cada partido de cualquier fase y conserva el 75 % del valor al cambiar de campaña completa. Una franquicia nueva empieza en cero. |
+| `previous_series` | Playoffs | Series ganadas por la franquicia en la temporada inmediatamente anterior y completa, según `obt_team_season`. Cero fuera de playoffs o sin historia. |
+| `zigzag` | Playoffs | +1 si el local perdió el último enfrentamiento, −1 si ganó. Solo se activa si ese fue el último partido de playoffs de ambos en la temporada. Cero al cambiar de rival. Se calcula sin `series_id`. |
+| `on_off` | E3 | Media del on/off por 100 posesiones de la liga anterior, ponderada por la EFF suavizada positiva de los ocho disponibles con mayor EFF. |
+| `star_score` | E3 | Suma de los dos mejores Game Scores medios suavizados de esos ocho. |
+| `star_bpm` | E3 | Mayor BPM de la liga anterior entre esos ocho. |
+
+Para Elo, sea `d = (Elo_local − Elo_visitante) × ln(10) / 400 + logit(home_rate)`. La victoria
+esperada es `sigmoid(d)`. Si el margen del local es `m`, el multiplicador es
+`(|m| + 3)^0,8 / max(1, 7,5 + 0,006 × d × 400 / ln(10) × signo(m))`.
+El local suma 20 veces el multiplicador por el resultado menos la victoria esperada y el visitante
+resta esa cantidad. Los partidos del mismo día comparten los valores previos. Se acumulan sus
+cambios solo al cierre.
+
+Las señales de jugadores usan la última lista observada, con el mismo criterio de bajas que v4.
+Un empate en EFF se ordena por `nba_person_id`. Sin dos listas se anula la diferencia. BPM y
+on/off proceden de la fila de temporada regular completa anterior (`is_season_total`, incluida
+`TOT`) y se multiplican por `minutos / (minutos + 500)`. El on/off usa
+`fact_player_season_pbp.net_plus_minus_per_100_poss`. Ausencia de referencia equivale a cero.
+Game Score se calcula como `PTS + 0,4 FG − 0,7 FGA − 0,4 (FTA − FT) + 0,7 ORB + 0,3 DRB + STL
++ 0,7 AST + 0,7 BLK − 0,4 PF − TOV`. Se suaviza con diez partidos de la media de la regular
+anterior, igual que la EFF. Se acumula únicamente la producción de regular conocida al corte.
+
+#### Entrenamiento y calibración
+
+- Regresión logística con `logit(home_rate)` fijo al entrenar, L2 en escala estandarizada con
+  la varianza del entrenamiento y peso `2^(-edad / 15)`. La temporada completa inmediatamente
+  anterior tiene edad cero. La tasa incluye el tratamiento neutral de 2020 de v4.
+- Antes de cada temporada, pendiente común ajustada por regresión logística sobre los logits
+  crudos **fuera de muestra** de los 15 años completos anteriores, excluida la burbuja. Se usa
+  1 si hay menos de 500 partidos, una sola clase o logits constantes. Se recalculan los
+  interceptos de fase de v4 sobre los logits escalados de las 20 temporadas completas anteriores.
+  El play-in hereda el intercepto de la regular. En la burbuja se omite la localía y el intercepto.
+- `HistoryV5.at` combina el estado de v4 y las nuevas variables al mismo corte. La serie aislada
+  usa recursión exacta por marcador y resultado anterior. El cuadro simula 10.000 veces con
+  semilla 42. A partir del siguiente encuentro se mantienen fijos Elo y márgenes, se usa la lista
+  esperada de cinco partidos de v2 y se actualiza `zigzag` con el ganador de cada simulación.
+  En una nueva eliminatoria se borra esa señal. V4 conserva coeficiente cero para ella.
+
+#### Alcance de la comparación
+
+El notebook mide cambios individuales, combinaciones y una referencia basada solo en SRS,
+localía y ajustes de fase. Las diferencias usan 2.000 remuestreos pareados por temporada y
+semilla 42. La elección de variables es retrospectiva. Los IC95 no corrigen la selección ni
+las comparaciones múltiples. Las temporadas de 2022–2026 se examinaron antes de elegir v5.
+
+- En 4.587 partidos de playoffs, el Brier baja de 0,210991 a 0,207950 (Δ −0,003040,
+  IC95 de −0,004838 a −0,001282). En E3 el cambio es −0,001494 y el intervalo incluye cero.
+- En 450 series de E3, el Brier exacto pasa de 0,168142 a 0,165243. En sus 30 cuadros,
+  el log-loss del título pasa de 1,672594 a 1,588798, frente a 1,656265 con solo SRS.
+  Ambos intervalos de cambio frente a v4 incluyen cero. El título empeora en E0 y en la
+  ventana 2022–2026, donde el log-loss sube de 1,715640 a 2,002884 (Δ +0,287244, IC95
+  de +0,111192 a +0,463297). Solo hay cinco temporadas y su selección fue retrospectiva.
+- Se descartó `inactive`, suma de la EFF positiva de los inactivos con categoría desconocida
+  de la rotación. Proyectarla en todo el cuadro elevó el log-loss del campeón de E3 a 1,928.
+  El registro de esas bajas cambia mucho entre años. Sigue pendiente en T-12b separar
+  descansos de fin de liga, suspensiones y ausencias omitidas en playoffs. Por ejemplo, al
+  corte de J6 de BOS–NYK de 2025, Tatum faltó en J5 sin figurar en la tabla de ausencias
+  y la lista esperada aún lo recupera. Tampoco se conoce la hora de anuncio de las bajas.
+
 ### `data/ml/playoff_sim/odds.parquet` (F1, F6)
 `season, scenario_id, mode, from_game_id, team_abbr, p_round1, p_round2, p_conf_finals, p_finals, p_champion, n_sims, model_version`
 — `scenario_id = 'base'` para la simulación normal; los *what-if* usan otro `scenario_id` (ver `scenarios.parquet`).
