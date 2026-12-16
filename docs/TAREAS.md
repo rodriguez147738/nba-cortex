@@ -30,7 +30,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-13 | API FastAPI de solo lectura: partidos, día, jugador, equipo, playoffs (`docs/contratos_api.md`) | F4 | Claude | Codex | hecha (PR #6) |
 | T-14 | Web (React + Vite + TypeScript) sobre la API: día, partido, jugador, equipo-temporada, cuadro de playoffs | F4 | Claude | Codex | hecha (PR #7) |
 | T-36 | Draft de cada año y campeones y premios (MVP, mejor defensor, novato, sexto hombre, más mejorado, Clutch): API (`/draft/{season}`, `/award-winners`) y web | F4 | Claude | Codex | hecha (PR #9) |
-| T-37 | MVP de las Finales (BBRef, desde 1969): Bronze, `silver.finals_mvp`, `gold.fact_finals_mvp`, `/award-winners` y `/players/{id}`; en la web, en premios, campeones, temporada y palmarés | F4 | Claude | Codex | en revisión (Codex + Antigravity) |
+| T-37 | MVP de las Finales (BBRef, desde 1969): Bronze, `silver.finals_mvp`, `gold.fact_finals_mvp`, `/award-winners` y `/players/{id}`; en la web, en premios, campeones, temporada y palmarés | F4 | Claude | Codex | hecha (PR #10) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |
@@ -41,6 +41,8 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-23 | Servidor MCP (FastMCP) con las herramientas de `docs/contratos_api.md` | F5 | Claude | Codex | pendiente |
 | T-24 | Agente LLM (proveedor por decidir) + RAG del glosario y las notas de datos | F5 | Claude | Codex | pendiente |
 | T-25 | Web: premios con deslizador de pesos, importancia por serie, chat del agente | F2, F3, F5, F8 | Claude | Codex | pendiente |
+| T-38 | Quintetos en pista desde 1997 (1996-97): reconstruir del jugada a jugada de Bronze quién está en pista en cada tramo de cada partido (Eoin Moore como fuente principal; Wyatt y hoopR de respaldo). `silver.lineup_stints` y `gold.fact_lineup_stint`: partido, 5 + 5 jugadores, duración, posesiones y puntos a favor y en contra. Los titulares de cada periodo se deducen de quién aparece antes de ser sustituido; se valida contra los minutos y el +/- del box score. Cobertura comprobada: 38.374 de los 38.378 partidos de Gold desde 1997 tienen sustituciones y un marcador final que cuadra; fallan `0029600070`, `0029600332`, `0029600370` y `0020300778` | F7, F8 | Claude | Codex | pendiente |
+| T-39 | RAPM por temporada desde 1997: regresión ridge sobre `fact_lineup_stint`, en `data/ml/rapm/`; señal adicional para la importancia por serie y los jugadores similares | F7, F8 | Codex | Claude | pendiente |
 
 ## Fase 3 — What-if, similares y entrega (15 – 28 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |
