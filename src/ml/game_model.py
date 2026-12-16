@@ -12,7 +12,7 @@ from scipy.optimize import brentq
 from scipy.special import expit, logit
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, log_loss
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import StandardScaler
 from threadpoolctl import threadpool_limits
 
@@ -45,7 +45,7 @@ FEATURES = {
 # RANGE excluye el día entero, incluso si hay dos partidos en la misma
 # fecha. Las bajas y el descanso siguen el calendario entre fases. Las
 # estadísticas de juego se acumulan por separado para regular y playoffs.
-_HISTORY = """
+_TEAM_CONTEXT = """
 WITH absent AS (
     SELECT game_id, franchise_id, count(*) AS missing
     FROM fact_player_game_absence
@@ -56,7 +56,10 @@ WITH absent AS (
     FROM fact_team_game JOIN dim_season USING (season)
     WHERE season_complete AND season_type = 'regular'
     GROUP BY season, franchise_id
-), box AS (
+)
+"""
+
+_HISTORY = _TEAM_CONTEXT + """, box AS (
     SELECT t.game_id, t.season, t.game_date::DATE AS game_date, t.franchise_id,
            t.is_home, d.era, d.season_complete, p.last_margin,
            CASE WHEN d.era >= 3 THEN coalesce(a.missing, 0) ELSE 0 END AS missing,
@@ -100,7 +103,7 @@ def _home_rate(games: pd.DataFrame) -> pd.Series:
     return pd.Series(rates.reindex(dates).to_numpy(dtype=float), index=games.index).mask(games.neutral, 0.5)
 
 
-def game_features(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+def game_features(con: duckdb.DuckDBPyConnection, *, rotations: pd.DataFrame | None = None) -> pd.DataFrame:
     """Construye una fila prepartido con información anterior al día del encuentro.
 
     Diez partidos de referencia suavizan el margen y el balance al inicio
@@ -113,7 +116,9 @@ def game_features(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         FROM fact_game ORDER BY season, game_date, game_id
     """).df().set_index("game_id")
     history = con.execute(_HISTORY, [ABSENCES]).df()
-    snapshots = rotation_snapshots(con).rename(columns={"game_id": "previous_game_id"})
+    if rotations is None:
+        rotations = rotation_snapshots(con)
+    snapshots = rotations.rename(columns={"game_id": "previous_game_id"})
     history = history.merge(
         snapshots, on=["previous_game_id", "franchise_id"], how="left", validate="many_to_one"
     ).set_index("game_id")
@@ -151,11 +156,21 @@ def _predict(model, differences: np.ndarray, home_rate: np.ndarray) -> np.ndarra
     return (margin(differences) - margin(-differences)) / 2 + logit(home_rate)
 
 
+@dataclass(frozen=True)
+class SeasonFit:
+    """Ajuste de v4 disponible antes del primer partido de la temporada."""
+
+    model: Pipeline
+    regular_delta: float
+    playoff_delta: float
+
+
 @dataclass
 class Evaluation:
     games: pd.DataFrame
     importance: pd.DataFrame
     importance_season: int
+    fits: dict[int, SeasonFit]
 
     @property
     def scored(self) -> pd.DataFrame:
@@ -217,6 +232,7 @@ def _walk_forward(games: pd.DataFrame, features: list[str], compare: bool) -> Ev
     neutral = games.neutral.to_numpy()
     # Guardar los logits originales evita volver a calibrar un pronóstico ya corregido.
     raw = {name: np.full(len(games), np.nan) for name in models}
+    fits = {}
     importance_season = None
     with threadpool_limits(limits=1, user_api="blas"):
         for season, train, test in _folds(games):
@@ -241,6 +257,7 @@ def _walk_forward(games: pd.DataFrame, features: list[str], compare: bool) -> Ev
                 if name == MODELS[0]:
                     results.loc[test, "base_logit"] = logits[test]
                     results.loc[test, "delta"] = delta
+                    fits[season] = SeasonFit(model, regular_delta, playoff_delta)
                     coefficients[name] = model[-1].coef_[0]
                 else:
                     coefficients[name] = model.feature_importances_
@@ -249,7 +266,7 @@ def _walk_forward(games: pd.DataFrame, features: list[str], compare: bool) -> Ev
                 importance = pd.DataFrame(coefficients, index=[FEATURES[key] for key in features])
     if importance_season is None:
         raise ValueError("Se necesitan dos temporadas completas para la validación temporal.")
-    return Evaluation(results, importance, importance_season)
+    return Evaluation(results, importance, importance_season, fits)
 
 
 def evaluate(games: pd.DataFrame, *, compare: bool = False) -> Evaluation:

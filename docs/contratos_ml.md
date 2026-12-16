@@ -108,12 +108,137 @@ La probabilidad es `sigmoid(fuerza + logit(home_rate) + δ_fase)`.
 - La burbuja (temporada 2020 desde el 30 de julio de 2020) se excluye de la tasa y del ajuste
   de los interceptos. En esos partidos se fija `home_rate = 0,5` y `δ = 0`.
 
+#### Experimentos de rotación en playoffs
+
+En los 2.440 partidos de playoffs de E3 (1997–2026) se probaron dos diferencias adicionales
+local menos visitante, activas solo en playoffs. En cada corte se reentrenó la logística y se
+reestimaron los interceptos con la misma validación temporal que v4.
+
+- **Concentración**. Entre los ocho disponibles con mayor valor de la lista anterior, se divide
+  la suma de las dos mejores EFF suavizadas por la suma de las ocho. Para esta proporción se
+  truncan a cero los valores negativos. Si falta un denominador válido, la diferencia vale cero.
+- **Experiencia**. Suma de minutos de playoffs de esos ocho jugadores en todas las temporadas
+  completas anteriores, por `nba_person_id`. Sin minutos registrados se asigna cero.
+
+| Variante | Brier | Δ Brier frente a v4 | IC95 de Δ Brier |
+|---|---:|---:|---:|
+| v4 | 0,212818 | 0 | — |
+| Concentración | 0,212857 | +0,000039 | [−0,000728, +0,000901] |
+| Experiencia | 0,212913 | +0,000095 | [−0,000799, +0,000994] |
+| Ambas | 0,213028 | +0,000210 | [−0,001080, +0,001681] |
+
+IC95 percentil con 2.000 remuestreos pareados por temporada, semilla 42. Cada partido pesa igual.
+Los tres intervalos incluyen cero. El simulador utiliza las nueve variables de v4.
+
 ### `data/ml/playoff_sim/odds.parquet` (F1, F6)
 `season, scenario_id, mode, from_game_id, team_abbr, p_round1, p_round2, p_conf_finals, p_finals, p_champion, n_sims, model_version`
 — `scenario_id = 'base'` para la simulación normal; los *what-if* usan otro `scenario_id` (ver `scenarios.parquet`).
 `mode ∈ {start, from_game}`; `from_game_id` solo en el modo `from_game`. Las rondas que no existían esa temporada
 (cuadros de 2 o 3 rondas antes de 1984, byes) tienen probabilidad nula, no 0; `p_round1` es la probabilidad de
 superar la primera ronda que juegue el equipo.
+
+Se regenera con `python -m src.ml.playoff_sim`. Versión `playoff-sim-v2+game-logit-v4`, escenario
+`base`, 10.000 simulaciones vectorizadas por corte, semilla 42. Se incluyen 1948–2026. A 1947 le
+falta un ajuste anterior y a 2027 un cuadro. T-30 añadirá las variantes de plantilla.
+
+#### Cortes y campos
+
+- `start` toma el inicio de los playoffs, con `from_game_id` nulo. `from_game` genera una fila por
+  equipo del cuadro para cada partido real, incluidos los equipos ya eliminados. Fija las victorias
+  de fechas estrictamente anteriores. Todos los encuentros del mismo día comparten corte.
+- `p_round1` mide la probabilidad de superar la primera fase que el equipo disputa. `p_round2`
+  mide la de ganar también la segunda ronda previa a la final de conferencia. Se deja nula si el
+  equipo entra directamente en semifinales de conferencia o más tarde.
+- **API y web**. En cuadros modernos, `p_round2` repite `p_conf_finals`. Ambas miden el acceso
+  a la final de conferencia. Mostradlo como un solo hito. Al entrar en semifinales de conferencia
+  por exención, `p_conf_finals` coincide con `p_round1`. Si el equipo entra directamente en la final
+  de conferencia o división, `p_conf_finals` es nula aunque la plaza esté garantizada. El nulo
+  indica que se omitió la ronda y debe conservarse al servir o presentar los datos.
+  `p_finals` mide el acceso a la Final y `p_champion` la probabilidad de título. Por corte suman
+  dos y uno, respectivamente.
+- Para una **serie aislada** se usa `series_at` con la serie elegida y el inicio de J1 o el ID
+  del partido de corte. El notebook muestra ambos horizontes. En el Oeste de 2018, J6
+  (`0041700316`) empieza con HOU 3–2 GSW. **Para T-30** el escenario `base` incluye a Chris Paul.
+  Gold registra su baja en J6 y carece de la hora del anuncio. Antes de J6 se conoce la lista de
+  J5 y la baja solo entra en el corte de J7. El escenario «real» de F6 debe excluir explícitamente
+  a Paul en el corte de J6.
+
+#### Modelo y cuadro
+
+`Matchups.load(con).at(season, cutoff)` devuelve el ajuste de esa temporada, el estado de todos
+los equipos y `probability(local, visitante, fase)`. Acepta abreviaturas de esa temporada. La fase
+por defecto es `playoffs`. La logística usa el escalador, coeficientes e interceptos por fase del
+mismo ajuste de v4. Para 2020 desde el 30 de julio la tasa es 0,5 y se omite el intercepto de localía.
+
+Los cruces del cuadro histórico determinan las ramas, las exenciones y la ronda. Cada plaza
+posterior se sustituye por todos los equipos que podrían llegar a ella. Los resultados reales
+solo fijan partidos anteriores al corte. El orden de los identificadores de serie, su duración
+y el ganador final quedan fuera de las variables del modelo.
+
+#### Transiciones y listas de v2
+
+`PlayoffHistory.load(con).at(season, cutoff)` prepara dos estados para cada fecha de partido de
+playoffs. La serie aislada y el cuadro completo usan las mismas reglas.
+
+1. En el próximo partido de un cruce ya determinado se usa `current`, la lista de v4. Solo se
+   ajusta el descanso a la fecha programada si el partido es posterior al corte. La sede es la
+   anunciada para ese encuentro.
+2. En los partidos siguientes y los cruces hipotéticos se usa `expected`. Desde E3 se reúnen
+   quienes jugaron o figuraron como ausentes en las **cinco últimas listas del equipo** antes
+   del corte. Se toma el valor más reciente de cada jugador, con la misma fórmula de v4.
+   Se retira a quien ya apareció con otra franquicia antes del corte. Una baja de `ABSENCES`
+   en la última aparición excluye al jugador de la rotación e incrementa `absences`.
+   `rotation` suma los ocho mayores valores disponibles. Las épocas sin listas mantienen v4.
+3. En ese segundo estado las diferencias de descanso y `back_to_back` valen cero. El simulador
+   mantiene fijos el margen de playoffs, la fuerza y la lista esperada. Las victorias simuladas
+   cambian el marcador, los clasificados y las sedes. Un nuevo corte incorpora los partidos
+   reales de fechas anteriores. En cruces hipotéticos abre el equipo con mejor porcentaje de
+   victorias de regular al corte, con desempate por abreviatura como aproximación.
+
+#### Sedes y cuadros históricos
+
+[playoff_venues.csv](../data/reference/playoff_venues.csv) fija una secuencia completa por
+temporada y distancia a la Final (0 para la Final). `L` indica la cancha del local de J1 y
+`V` la del rival. La fila sin `branch_team` es el patrón general. Una abreviatura distingue una
+rama que tiene otro calendario. En el cuadro se busca entre todas las hojas de la rama para
+evitar depender de la identidad del futuro ganador. La simulación nunca construye el patrón
+a partir de los partidos de la serie ni de cuántos se disputaron.
+
+La tabla se preparó una vez con los calendarios de Basketball Reference enlazados en `source`.
+Incluye la alternancia partido a partido, el 2–3–2 de las Finales de
+[1954](https://www.basketball-reference.com/playoffs/NBA_1954.html) y
+[1955](https://www.basketball-reference.com/playoffs/NBA_1955.html), el
+[1–2–2–1–1 de 1975](https://www.nba.com/news/history-finals-moments-rick-barry-underdog-warriors-sweep-bullets)
+y el [cambio del 2–3–2 al 2–2–1–1–1 en 2014](https://pr.nba.com/nba-finals-format-change-2014/).
+Cuando falta evidencia de encuentros hipotéticos se prolonga el patrón como aproximación,
+por ejemplo en J6 y J7 de la rama de SFW en 1971. Se conserva el formato de
+[1948](https://www.basketball-reference.com/playoffs/BAA_1948.html). La única excepción
+de sede al contrastar las eliminatorias con Gold es J2 de BOS–CHS (`0044701022`), en Boston
+aunque el patrón LVL indica Chicago. Al cortar en ese partido se usa su sede conocida.
+
+Los cuadros de 1948 y 1950 tienen ramas asimétricas. En 1954 se simulan dos grupos de tres a
+ida y vuelta y pasan los dos primeros por victorias, con el orden de regular como desempate.
+Se completa por simulación la vuelta ROC–MNL ausente de Gold. Los once encuentros registrados
+se fijan al superar sus fechas.
+
+#### Validación
+
+- Las 903 eliminatorias se evalúan desde J1. La liguilla de 1954 solo entra en el cuadro.
+  La tasa de referencia acumula las victorias del local de J1 en series de temporadas completas
+  anteriores desde 1948. Las cinco de 1948 carecen de referencia. El sesgo es prevista menos
+  real en puntos porcentuales. El estadístico z usa la suma de resultados menos probabilidades
+  dividida por la raíz de la suma de p(1−p). Los contrastes por ronda son exploratorios.
+- Para reproducir la referencia de 420 series de E3 (1997–2025 salvo la burbuja) se congela
+  todo el estado de J1. La evaluación completa incluye las 450 series de E3, identificando J1
+  por fecha e ID para incorporar 2026.
+- El pronóstico de campeón en `start` se compara con el reparto uniforme entre los participantes.
+  El log-loss es −ln(p del campeón) y el Brier multiclase suma los errores cuadrados de todos
+  los equipos. Cada temporada pesa igual. La comparación pareada de v2 y v1 aísla las sedes
+  en E0 y E1 y la lista esperada en E3. Los IC95 usan 2.000 remuestreos por temporadas, semilla
+  42. Para una probabilidad individual de título, el IC95 de Wilson mide solo ruido Montecarlo.
+- En los 507 partidos de playoffs de 2021–2026, el sesgo local de v4 es +2,13 pp. Con diez
+  temporadas para δ de playoffs baja a +0,87 pp. En E3 el cambio de Brier es +0,000052
+  (IC95 de −0,000422 a +0,000508). La ventana de producción sigue siendo de veinte temporadas.
 
 ### `data/ml/playoff_sim/scenarios.parquet` (F6)
 `scenario_id, season, description, changes_json, available, unavailable_reason, model_version` — p. ej.
