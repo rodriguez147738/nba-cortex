@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import cache
 
 import numpy as np
-from scipy.special import expit
+from scipy.special import expit, logit
 
 from src.common import paths
 from src.ml.playoff_rosters import PlayoffCut
@@ -52,26 +52,36 @@ def standard_venues(season: int, depth: int, *, bye_1948=False) -> tuple[bool, .
     return (True, True, False, False, True, False, True)[:length]
 
 
-def exact(probabilities, wins=0, losses=0) -> float:
-    """Probabilidad de ganar la serie por recursión hacia atrás, sin muestreo."""
+def _conditional(p, previous_win, rebound):
+    """La primera probabilidad ya incorpora el resultado real anterior al corte."""
+    if not rebound or previous_win is None:
+        return p
+    return expit(logit(p) + np.where(previous_win, -rebound, rebound))
+
+
+def exact(probabilities, wins=0, losses=0, *, rebound=0.0) -> float:
+    """Recursión por marcador y resultado anterior dentro de la misma serie."""
     target = len(probabilities) // 2 + 1
-    table = np.zeros((target + 1, target + 1))
-    table[target] = 1
-    for i in reversed(range(wins, target)):
-        for j in reversed(range(losses, target)):
-            p = probabilities[i + j]
-            table[i, j] = p * table[i + 1, j] + (1 - p) * table[i, j + 1]
-    return float(table[wins, losses])
+
+    @cache
+    def solve(i, j, previous_win):
+        if i == target or j == target:
+            return float(i == target)
+        p = _conditional(probabilities[i + j], previous_win, rebound)
+        return p * solve(i + 1, j, True) + (1 - p) * solve(i, j + 1, False)
+
+    return float(solve(wins, losses, None))
 
 
-def draw_series(probabilities, rng, wins=0, losses=0, n_sims=N_SIMS):
+def draw_series(probabilities, rng, wins=0, losses=0, n_sims=N_SIMS, *, rebound=0.0):
     """Una columna por simulación. Cada partido solo cuenta en series abiertas."""
     target = len(probabilities) // 2 + 1
     a = np.full(n_sims, wins, dtype=np.int8)
     b = np.full(n_sims, losses, dtype=np.int8)
+    won = None
     for p in probabilities[wins + losses:]:
         active = (a < target) & (b < target)
-        won = rng.random(n_sims) < p
+        won = rng.random(n_sims) < _conditional(p, won, rebound)
         a += active & won
         b += active & ~won
     return a == target
@@ -84,13 +94,14 @@ class SeriesForecast:
     wins: int
     losses: int
     probabilities: tuple[float, ...]
+    rebound: float = 0.0
 
     @property
     def closed_form(self):
-        return exact(self.probabilities, self.wins, self.losses)
+        return exact(self.probabilities, self.wins, self.losses, rebound=self.rebound)
 
     def simulate(self, rng):
-        return draw_series(self.probabilities, rng, self.wins, self.losses).mean()
+        return draw_series(self.probabilities, rng, self.wins, self.losses, rebound=self.rebound).mean()
 
 
 def game_probabilities(schedule, home, away, first, later, played, next_at_home=None):
@@ -121,4 +132,4 @@ def forecast(
     later_state = state if legacy else cut.expected
     later = first if freeze_rest else expit(later_state.logits(rest=False))
     probabilities = game_probabilities(schedule, a, b, first, later, wins + losses, next_at_home)
-    return SeriesForecast(home, away, wins, losses, probabilities)
+    return SeriesForecast(home, away, wins, losses, probabilities, state.rebound)

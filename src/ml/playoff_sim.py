@@ -170,7 +170,8 @@ def _play(slot, left, right, state, priority, first, later, rng, *, known, legac
         at_home = schedule[0]
         initial = later
     probabilities = game_probabilities(schedule, home, away, initial, later, wins + losses, at_home)
-    return np.where(draw_series(probabilities, rng, wins, losses), home, away), False
+    won = draw_series(probabilities, rng, wins, losses, rebound=state.rebound)
+    return np.where(won, home, away), False
 
 
 def simulate(cut: PlayoffCut, series: list[Series], priority: np.ndarray, *, legacy=False) -> pd.DataFrame:

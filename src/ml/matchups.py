@@ -34,12 +34,23 @@ class Matchup:
     home_rate: float
     neutral: bool
 
+    @property
+    def rebound(self) -> float:
+        """En v4 el resultado simulado anterior no altera la probabilidad."""
+        return 0.0
+
     def logits(self, phase: str = "playoffs", *, rest: bool = True, scheduled=None) -> np.ndarray:
         """Matriz [local, visitante]. La semidiferencia de v4 cancela centro e intercepto."""
         if phase not in ("regular", "play_in", "playoffs"):
             raise ValueError(phase)
         scaler, regression = self.fit.model
         weights = regression.coef_[0] / scaler.scale_
+        pair = self.strength(weights, phase, rest, scheduled)
+        delta = self.fit.playoff_delta if phase == "playoffs" else self.fit.regular_delta
+        return pair if self.neutral else pair + logit(self.home_rate) + delta
+
+    def strength(self, weights, phase, rest, scheduled):
+        """Diferencias de las nueve variables comunes en unidades originales."""
         values = self.state.copy()
         if phase != "regular":
             values[:, COLUMN["recent_margin"]] = 0
@@ -57,8 +68,7 @@ class Matchup:
         strength = values @ weights
         pair = strength[:, None] - strength[None, :]
         pair += (production[:, None] - production[None, :]) * np.logical_and.outer(available, available)
-        delta = self.fit.playoff_delta if phase == "playoffs" else self.fit.regular_delta
-        return pair if self.neutral else pair + logit(self.home_rate) + delta
+        return pair
 
     def probability(self, home: str, away: str, phase: str = "playoffs") -> float:
         if home == away:

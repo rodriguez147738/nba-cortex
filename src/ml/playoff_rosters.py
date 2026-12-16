@@ -5,12 +5,12 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from src.ml.game_context import ABSENCES, PLAYER_VALUES
-from src.ml.matchups import COLUMN, Matchup, Matchups
+from src.ml.matchups import COLUMN, Matchups
 
 # Cada jornada de playoffs es un corte común, incluso cuando un equipo no juega.
 # Primero elegimos las cinco listas por franquicia. La aparición más reciente del
 # jugador entre TODAS las franquicias decide tanto su equipo como su disponibilidad.
-_EXPECTED = PLAYER_VALUES + """,
+RECENT_LISTS = """,
 cuts AS (
     SELECT DISTINCT season, game_date::DATE AS cutoff
     FROM fact_game JOIN dim_season USING (season)
@@ -28,11 +28,14 @@ cuts AS (
     ) AS next_day
     FROM contributions c JOIN fact_game g USING (game_id)
 ), latest AS (
-    SELECT season, cutoff, team_abbr, value, missing
+    SELECT season, cutoff, team_abbr, game_id, franchise_id, nba_person_id, value, missing
     FROM recent JOIN appearances USING (season, game_id, franchise_id)
     -- La aparición sigue vigente hasta el día de la siguiente, incluido el corte.
     WHERE next_day IS NULL OR next_day >= cutoff
 )
+"""
+
+_EXPECTED = PLAYER_VALUES + RECENT_LISTS + """
 SELECT season, cutoff, team_abbr,
        coalesce(list_sum(max(value, 8) FILTER (WHERE NOT missing)), 0) AS rotation,
        count(*) FILTER (WHERE missing) AS absences
@@ -41,9 +44,9 @@ FROM latest GROUP BY season, cutoff, team_abbr
 
 
 @dataclass(frozen=True)
-class PlayoffCut:
-    current: Matchup
-    expected: Matchup
+class PlayoffCut[State]:
+    current: State
+    expected: State
 
 
 def expected_rosters(con):

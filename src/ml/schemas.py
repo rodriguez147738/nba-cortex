@@ -3,6 +3,7 @@
 import pandera.pandas as pa
 
 MODEL_VERSION = "game-logit-v4"
+MODEL_VERSION_V5 = "game-logit-v5"
 NO_HISTORY = "neutral-sin-historia"
 
 GAME_PREDICTIONS = pa.DataFrameSchema(
@@ -22,6 +23,10 @@ GAME_PREDICTIONS = pa.DataFrameSchema(
     ],
     strict=True,
     ordered=True,
+)
+
+GAME_PREDICTIONS_V5 = GAME_PREDICTIONS.update_column(
+    "model_version", checks=pa.Check.isin([MODEL_VERSION_V5, NO_HISTORY])
 )
 
 SIM_VERSION = "playoff-sim-v2+" + MODEL_VERSION
