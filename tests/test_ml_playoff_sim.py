@@ -93,7 +93,7 @@ def test_only_next_game_uses_current_rotation_rest_and_back_to_back():
     np.testing.assert_allclose(series.probabilities[1:], 1 / (1 + np.exp(1)))
     draw = [_series(0, "A", "B", "A", "2018-06-01")]
     result = simulate(cut, draw, np.arange(4))
-    assert result.p_champion.iloc[0] == pytest.approx(series.closed_form, abs=0.02)
+    assert result.p_champion.iloc[0] == pytest.approx(series.closed_form, abs=0.005)
 
 
 def test_neutral_is_symmetric_even_with_nonzero_delta():
