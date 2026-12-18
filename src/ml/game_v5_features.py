@@ -16,7 +16,7 @@ ELO_SCALE = 400 / np.log(10)
 # El Game Score acumula solo la regular. La fila total evita contar dos veces a
 # los traspasados. En las tasas de la campaña anterior reducimos las muestras
 # pequeñas hacia cero con 500 minutos de referencia.
-_PLAYERS = PLAYER_VALUES + RECENT_LISTS + """,
+PLAYER_LISTS = PLAYER_VALUES + RECENT_LISTS + """,
 prior AS (
     SELECT s.season + 1 AS season, d.nba_person_id,
            s.bpm * s.mp / (s.mp + 500) AS bpm,
@@ -25,6 +25,7 @@ prior AS (
     JOIN dim_player d USING (player_id)
     LEFT JOIN fact_player_season_pbp p USING (season, player_id, team_abbr)
     WHERE season_complete AND s.season_type = 'regular' AND s.is_season_total
+      AND d.nba_person_id IS NOT NULL
 ), scores AS (
     SELECT game_id, season, nba_person_id,
            pts + .4*fg - .7*fga - .4*(fta-ft) + .7*orb + .3*drb
@@ -52,7 +53,10 @@ prior AS (
     UNION ALL
     SELECT season, cutoff, team_abbr, franchise_id, game_id, nba_person_id, value
     FROM latest WHERE NOT missing
-), rotation AS (
+)
+"""
+
+_PLAYERS = PLAYER_LISTS + """, rotation AS (
     SELECT * FROM lists
     QUALIFY row_number() OVER (
         PARTITION BY season, cutoff, list_id, franchise_id ORDER BY value DESC, nba_person_id

@@ -1,6 +1,6 @@
 """Cruces de v5 al corte para evaluar series y cuadros sin sustituir el simulador publicado."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.special import expit, logit
@@ -35,6 +35,15 @@ class MatchupV5:
     def rebound(self):
         return self.fit.slope * self.fit.weights[INDEX["zigzag"]]
 
+    @property
+    def simulated_rebound(self):
+        # La pendiente del partido real se aprendió con Elo y margen actualizados.
+        # Solo la réplica de v5 la arrastra cuando ambos quedan congelados.
+        return self.rebound if self.fit.original else 0.0
+
+    def without_previous(self):
+        return replace(self, previous=np.zeros_like(self.previous))
+
     def logits(self, phase="playoffs", *, rest=True, scheduled=None):
         if phase not in ("regular", "play_in", "playoffs"):
             raise ValueError(phase)
@@ -44,11 +53,14 @@ class MatchupV5:
         for i, name in enumerate(EXTRA):
             column = self.extra[:, i]
             pair += np.nan_to_num(column[:, None] - column[None, :]) * w[INDEX[name]]
-        pair += self.previous * w[INDEX["zigzag"]]
+        strength = self.fit.slope * pair
+        if phase == "playoffs":
+            strength += self.previous * self.rebound
         if self.base.neutral:
-            return self.fit.slope * pair
+            return strength
         delta = self.fit.playoff_delta if phase == "playoffs" else self.fit.regular_delta
-        return self.fit.slope * (pair + logit(self.base.home_rate)) + delta
+        venue = logit(self.base.home_rate)
+        return strength + (self.fit.slope * venue if self.fit.original else venue) + delta
 
     def probability(self, home, away, phase="playoffs"):
         if home == away:
@@ -69,8 +81,7 @@ class HistoryV5:
         future = values.copy()
         for team, signals in self.context.expected.get((year, base.current.date), {}).items():
             future[base.current.teams.index(team), -len(PLAYER):] = signals
-        # Solo el próximo partido hereda el resultado real. En los siguientes
-        # draw_series y exact lo sustituyen por el último resultado simulado.
+        # Solo el próximo partido hereda el resultado real.
         return PlayoffCut(
             MatchupV5(base.current, fit, values, previous),
             MatchupV5(base.expected, fit, future, np.zeros_like(previous)),

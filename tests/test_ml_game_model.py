@@ -527,6 +527,10 @@ def test_v5_player_signals_only_use_older_games_and_closed_player_totals(roster)
         UPDATE fact_game SET home_pts = 500 WHERE game_id >= '2001-3'
     """)
     after = inputs()
+    # Una mutación que lea los triunfos de la misma campaña filtraría el cuadro.
+    by_id = after.games.set_index("game_id")
+    assert by_id.loc["2001-4", "previous_series"] == 2
+    assert by_id.loc["2002-4", "previous_series"] == 4
     at = before.games.game_date.le(pd.Timestamp("2001-01-03"))
     p1, p2 = (predict(context.games).probability for context in (before, after))
     np.testing.assert_allclose(p1[at], p2[at], equal_nan=True)

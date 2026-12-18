@@ -8,28 +8,31 @@ import pandas as pd
 from scipy.special import logit
 
 from src.common import paths
-from src.ml.game_model import FEATURES, MODELS
-from src.ml.game_model_v5 import ALL_SIGNALS, CORE, SRS, V5, Variant, _slope, predict
-from src.ml.game_v5_features import EXTRA, GameContext
+from src.ml.game_model import MODELS
+from src.ml.game_model_v5 import CORRECTED, SRS, V5, V51, _slope, predict
+from src.ml.game_v5_features import GameContext
+from src.ml.game_v5_sensitivity import sample_lists, sensitivity
 from src.ml.matchups_v5 import HistoryV5
 from src.ml.playoff_report import _interval
 from src.ml.playoff_rosters import PlayoffHistory
+from src.ml.playoff_series import lengths
 from src.ml.playoff_sim import _priority, load_draws, series_at, simulate
+
+
+def _without(*features):
+    return replace(V51, features=tuple(k for k in V51.features if k not in features))
+
 
 COMBINATIONS = {
     "Solo SRS": SRS,
-    "Equipo": CORE,
-    "Todas": ALL_SIGNALS,
-    "Inactivos solo liga": replace(ALL_SIGNALS, regular_only=("inactive",)),
     "v5": V5,
-}
-GAME_TRIALS = {
-    "Peso temporal": Variant(decay=True),
-    "Localía fija al ajustar": Variant(offset=True),
-    "Pendiente": Variant(platt=True),
-    "Sin descanso en PO": Variant(no_playoff_rest=True),
-    **{key: Variant((*FEATURES, key)) for key in (*EXTRA, "zigzag")},
-    "Elo e inactivos solo liga": replace(ALL_SIGNALS, regular_only=("elo", "inactive")),
+    "Ajuste corregido": CORRECTED,
+    "v5.1": V51,
+    "Sin forma reciente": _without("recent_margin"),
+    "Sin Game Score": _without("star_score"),
+    "Sin Elo": _without("elo"),
+    "Sin series previas": _without("previous_series"),
+    "Sin Elo ni series previas": _without("elo", "previous_series"),
 }
 
 
@@ -38,6 +41,7 @@ class Study:
     games: pd.DataFrame
     series: pd.DataFrame
     titles: pd.DataFrame
+    sensitivity: pd.DataFrame
 
 
 def _losses(frame, name, actual, p):
@@ -67,10 +71,12 @@ def _playoffs(games, draws, champions, models):
             if year == 1954 and tie.depth == 2:
                 continue
             outcome = sum(g.winner == tie.first.home for g in tie.games) > len(tie.games) / 2
-            row = {**season, "depth": tie.depth}
+            row = {**season, "depth": tie.depth, "played": len(tie.games)}
             for name, history in models.items():
-                p = series_at(history, year, tie).closed_form
-                _losses(row, name, outcome, p)
+                series = series_at(history, year, tie)
+                _losses(row, name, outcome, series.closed_form)
+                if year >= 1997 and len(series.probabilities) == 7 and name in ("v4", "v5", "v5.1"):
+                    row[name] = lengths(series.probabilities, rebound=series.rebound)
             ties.append(row)
     return pd.DataFrame(ties), pd.DataFrame(titles)
 
@@ -82,48 +88,77 @@ def study():
         draws = load_draws(con)
         champions = dict(con.execute("SELECT season, champion_abbr FROM dim_season WHERE season_complete").fetchall())
         ctx = GameContext.load(con, history.matchups.evaluation.games)
+        cases, lists = sample_lists(con, draws)
     games = ctx.games
     frame = games[["game_id", "season", "season_type", "era", "home_win"]].copy()
     frame["v4"] = games[MODELS[0]]
     _losses(frame, "v4", games.home_win, frame.v4)
     models = {"v4": history}
-    for name, variant in (GAME_TRIALS | COMBINATIONS).items():
+    for name, variant in COMBINATIONS.items():
         result = predict(games, variant)
         frame[name] = result.probability
         _losses(frame, name, games.home_win, result.probability)
-        if name in COMBINATIONS:
-            models[name] = HistoryV5(history, ctx, result)
+        models[name] = HistoryV5(history, ctx, result)
     scored = frame.loc[games.season_complete & frame.v4.notna()]
     series, titles = _playoffs(games, draws, champions, models)
-    return Study(scored, series, titles)
+    selected = {name: models[name] for name in ("v5", "v5.1", "Sin Game Score", "Sin Elo")}
+    return Study(scored, series, titles, sensitivity(cases, lists, selected))
 
 
-def _comparison(sample, name):
+def _comparison(sample, name, reference="v4"):
     row = {"N": len(sample)}
     for metric in ("Brier", "Log-loss"):
         loss = sample[f"{metric} {name}"]
-        delta = loss - sample[f"{metric} v4"]
+        delta = loss - sample[f"{metric} {reference}"]
         low, high = _interval(sample.season, delta)
         row[metric] = loss.mean()
         row[f"Δ {metric}"] = delta.mean()
-        row[f"IC95 Δ {metric}"] = f"[{low:+.6f}, {high:+.6f}]" if name != "v4" else "—"
+        row[f"IC95 Δ {metric}"] = f"[{low:+.6f}, {high:+.6f}]" if name != reference else "—"
     return row
 
 
-def variants(games):
-    """Efecto individual y conjunto en partidos. Menor Brier es mejor."""
+def variants(results):
+    """Los modelos se reentrenan sin las columnas retiradas, en todas las temporadas."""
     rows = []
+    games = results.games
     po = games.season_type.eq("playoffs")
-    for name in (*GAME_TRIALS, *COMBINATIONS):
-        row = {"Cambio": name}
-        for label, sample in [("todos", games), ("playoffs", games[po]), ("PO E3", games[po & games.era.eq(3)])]:
-            diff = sample[f"Brier {name}"] - sample["Brier v4"]
-            row[f"Δ {label}"] = diff.mean()
-            if label != "PO E3":
-                low, high = _interval(sample.season, diff)
-                row[f"IC95 {label}"] = f"[{low:+.6f}, {high:+.6f}]"
+    for name in ("v4", *COMBINATIONS):
+        row = {"Modelo": name}
+        for label, sample in [("Todos", games), ("Playoffs", games[po]), ("PO E3", games[po & games.era.eq(3)]),
+                              ("Series E3", results.series.query("era == 3"))]:
+            row[f"Brier {label}"] = sample[f"Brier {name}"].mean()
+        for start in (1948, 1984, 1997, 2022):
+            titles = results.titles.loc[results.titles.season.ge(start)]
+            row[f"LL título ≥{start}"] = titles[f"Log-loss {name}"].mean()
         rows.append(row)
-    return pd.DataFrame(rows).set_index("Cambio").round(6)
+    return pd.DataFrame(rows).set_index("Modelo").round(6)
+
+
+def duration_table(series):
+    """Frecuencias exactas al mejor de siete en E3. χ² es un diagnóstico descriptivo."""
+    sample = series.dropna(subset=["v4", "v5", "v5.1"])
+    actual = sample.played.value_counts().reindex(range(4, 8), fill_value=0)
+    rows = {"Real": actual}
+    for model in ("v4", "v5", "v5.1"):
+        rows[model] = np.stack(sample[model]).sum(axis=0)
+    result = pd.DataFrame(rows, index=actual.index).T
+    result["χ²"] = ((result - actual) ** 2 / result).sum(axis=1)
+    return result.round(2)
+
+
+def paired_changes(results):
+    """Cambios respecto a la candidata v5.1, en las mismas temporadas."""
+    rows = []
+    for label, sample in [
+        ("Liga E3", results.games.query("era == 3 and season_type == 'regular'")),
+        ("Playoffs E3", results.games.query("era == 3 and season_type == 'playoffs'")),
+        ("Series E3", results.series.query("era == 3")),
+        ("Campeón E3", results.titles.query("era == 3")),
+        ("Campeón 1984–26", results.titles.query("season >= 1984")),
+    ]:
+        for name in ("v5", "Sin Elo", "Sin Game Score", "Sin forma reciente"):
+            rows.append({"Muestra": label, "Modelo": name, **_comparison(sample, name, "v5.1")})
+    return pd.DataFrame(rows).set_index(["Muestra", "Modelo"]).round(6)
 
 
 def comparison(results, *, since=1948):
@@ -132,7 +167,7 @@ def comparison(results, *, since=1948):
     playoffs = results.games.query("season_type == 'playoffs'")
     for label, frame in [("Partido PO", playoffs), ("Serie", results.series), ("Campeón", results.titles)]:
         sample = frame.loc[frame.season.ge(since)]
-        for model in ("v4", *COMBINATIONS):
+        for model in ("v4", "Solo SRS", "v5", "v5.1"):
             rows.append({"Objetivo": label, "Modelo": model, **_comparison(sample, model)})
     return pd.DataFrame(rows).set_index(["Objetivo", "Modelo"]).round(6)
 
@@ -144,7 +179,7 @@ def by_era(results):
         ("Series", results.series), ("Campeón", results.titles),
     ]:
         for era, sample in frame.groupby("era"):
-            rows.append({"Objetivo": label, "Época": f"E{era}", **_comparison(sample, "v5")})
+            rows.append({"Objetivo": label, "Época": f"E{era}", **_comparison(sample, "v5.1")})
     return pd.DataFrame(rows).set_index(["Objetivo", "Época"]).round(6)
 
 
@@ -157,7 +192,7 @@ def calibration(games):
         ("Playoffs E3", games.query("season_type == 'playoffs' and era == 3")),
         ("Playoffs 2021–26", games.query("season_type == 'playoffs' and season >= 2021")),
     ]:
-        for name in ("v4", "v5"):
+        for name in ("v4", "v5", "v5.1"):
             y, p = sample.home_win.to_numpy(float), sample[name].to_numpy()
             rows.append({"Muestra": label, "Modelo": name, "Pendiente": _slope(logit(p), y),
                          "Sesgo local (pp)": 100 * (p - y).mean(), **_comparison(sample, name)})
@@ -165,7 +200,7 @@ def calibration(games):
 
 
 def champions_table(titles):
-    return titles.query("season >= 2017").set_index(["season", "Campeón"])[["Solo SRS", "v4", "v5"]]
+    return titles.query("season >= 2017").set_index(["season", "Campeón"])[["Solo SRS", "v4", "v5", "v5.1"]]
 
 
 def playoff_calibration(games):
@@ -178,7 +213,7 @@ def playoff_calibration(games):
     for ax, start in zip(axes, (1948, 1997), strict=True):
         sample = playoffs.loc[playoffs.season.ge(start)]
         ax.plot([0, 1], [0, 1], linestyle="--", color="#94a3b8", label="Ideal")
-        for model, color in (("v4", "#075985"), ("v5", "#c2410c")):
+        for model, color in (("v4", "#075985"), ("v5.1", "#c2410c")):
             bins = pd.qcut(sample[model], 10, duplicates="drop")
             grouped = sample.groupby(bins, observed=True)[[model, "home_win"]].mean()
             ax.plot(grouped[model], grouped.home_win, "o-", color=color, label=model)

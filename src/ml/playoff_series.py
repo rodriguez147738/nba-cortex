@@ -59,6 +59,25 @@ def _conditional(p, previous_win, rebound):
     return expit(logit(p) + np.where(previous_win, -rebound, rebound))
 
 
+def lengths(probabilities, *, rebound=0.0):
+    """Distribución exacta del número de partidos desde J1, por longitud creciente."""
+    target = len(probabilities) // 2 + 1
+    mass = np.zeros(target)
+    states = {(0, 0, None): 1.0}
+    for p in probabilities:
+        following = {}
+        for (i, j, prev), weight in states.items():
+            q = _conditional(p, prev, rebound)
+            for a, b, won, part in ((i + 1, j, True, q), (i, j + 1, False, 1 - q)):
+                if max(a, b) == target:
+                    mass[a + b - target] += part * weight
+                else:
+                    key = (a, b, won)
+                    following[key] = following.get(key, 0) + part * weight
+        states = following
+    return mass
+
+
 def exact(probabilities, wins=0, losses=0, *, rebound=0.0) -> float:
     """Recursión por marcador y resultado anterior dentro de la misma serie."""
     target = len(probabilities) // 2 + 1
@@ -129,7 +148,7 @@ def forecast(
         raise ValueError("El marcador debe corresponder a una serie abierta.")
     a, b = state.teams.index(home), state.teams.index(away)
     first = expit(state.logits())
-    later_state = state if legacy else cut.expected
-    later = first if freeze_rest else expit(later_state.logits(rest=False))
+    later_state = state.without_previous() if legacy or freeze_rest else cut.expected
+    later = expit(later_state.logits(rest=freeze_rest))
     probabilities = game_probabilities(schedule, a, b, first, later, wins + losses, next_at_home)
-    return SeriesForecast(home, away, wins, losses, probabilities, state.rebound)
+    return SeriesForecast(home, away, wins, losses, probabilities, state.simulated_rebound)

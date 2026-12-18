@@ -35,9 +35,12 @@ class Matchup:
     neutral: bool
 
     @property
-    def rebound(self) -> float:
+    def simulated_rebound(self) -> float:
         """En v4 el resultado simulado anterior no altera la probabilidad."""
         return 0.0
+
+    def without_previous(self):
+        return self  # v4 no usa el resultado del último cruce.
 
     def logits(self, phase: str = "playoffs", *, rest: bool = True, scheduled=None) -> np.ndarray:
         """Matriz [local, visitante]. La semidiferencia de v4 cancela centro e intercepto."""
