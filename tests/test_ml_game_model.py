@@ -487,3 +487,52 @@ def test_expected_rotation_only_keeps_the_last_five_lists(schedule):
     rosters = expected_rosters(schedule)
     assert rosters[2001, np.datetime64("2001-01-04")]["A"][1] == 2
     assert rosters[2001, np.datetime64("2001-01-07")]["A"][1] == 1
+
+
+def test_v5_player_signals_only_use_older_games_and_closed_player_totals(roster):
+    from src.ml.game_model_v5 import predict
+    from src.ml.game_v5_features import GameContext
+
+    roster.execute("""
+        ALTER TABLE fact_team_game ADD COLUMN team_abbr VARCHAR;
+        UPDATE fact_team_game SET team_abbr = IF(is_home, 'A', 'B');
+        ALTER TABLE fact_player_game ADD COLUMN pf INT DEFAULT 0;
+        ALTER TABLE fact_player_game ADD COLUMN orb INT DEFAULT 0;
+        ALTER TABLE fact_player_game ADD COLUMN drb INT DEFAULT 0;
+        CREATE TABLE dim_player AS SELECT 109 AS nba_person_id, 'p109' AS player_id;
+        CREATE TABLE fact_player_season AS
+            SELECT season, 'p109' AS player_id, 'regular' AS season_type, 'TOT' AS team_abbr,
+                   true AS is_season_total, 500 AS mp, 6 AS bpm FROM dim_season;
+        CREATE TABLE fact_player_season_pbp AS
+            SELECT season, 'p109' AS player_id, 'TOT' AS team_abbr, 5 AS net_plus_minus_per_100_poss
+            FROM dim_season;
+        CREATE TABLE obt_team_season AS
+            SELECT season, season_complete, 1 AS franchise_id, 2 AS playoff_series_won FROM dim_season
+    """)
+
+    def inputs():
+        return GameContext.load(roster, game_features(roster))
+
+    before = inputs()
+    played = before.games.set_index("game_id")
+    assert played.loc["2001-2", "star_bpm"] == 3
+    assert played.loc["2001-3", "star_bpm"] == -3  # Traspasado, conserva su historial de jugador.
+    assert played.loc["2001-3", "on_off"] < 0
+    assert played.loc["2001-4", "previous_series"] == 2
+    roster.execute("""
+        UPDATE fact_player_season SET bpm = 100 WHERE season >= 2001;
+        UPDATE fact_player_season_pbp SET net_plus_minus_per_100_poss = 99 WHERE season >= 2001;
+        UPDATE obt_team_season SET playoff_series_won = 4 WHERE season >= 2001;
+        UPDATE fact_player_game SET pts = 1000 WHERE game_id >= '2001-3' AND nba_person_id = 109;
+        UPDATE fact_game SET home_pts = 500 WHERE game_id >= '2001-3'
+    """)
+    after = inputs()
+    # Una mutación que lea los triunfos de la misma campaña filtraría el cuadro.
+    by_id = after.games.set_index("game_id")
+    assert by_id.loc["2001-4", "previous_series"] == 2
+    assert by_id.loc["2002-4", "previous_series"] == 4
+    at = before.games.game_date.le(pd.Timestamp("2001-01-03"))
+    p1, p2 = (predict(context.games).probability for context in (before, after))
+    np.testing.assert_allclose(p1[at], p2[at], equal_nan=True)
+    assert p1[~at][0] != p2[~at][0]
+    assert before.expected[2001, np.datetime64("2001-01-04")] != after.expected[2001, np.datetime64("2001-01-04")]

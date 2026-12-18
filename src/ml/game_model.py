@@ -70,12 +70,12 @@ _HISTORY = _TEAM_CONTEXT + """, box AS (
     LEFT JOIN previous p USING (season, franchise_id)
 )
 SELECT game_id, franchise_id, is_home, era, season_complete,
-       last_value(game_id) OVER w AS previous_game_id,
+       last_value(game_id ORDER BY game_date, game_id) OVER w AS previous_game_id,
        sum(won) OVER w / (count(won) OVER w + 10) AS balance,
        last_margin * 10 / (count(won) OVER w + 10) AS prior,
        sum(po_diff) OVER w / (count(po_diff) OVER w + 10) AS po_margin,
        date_diff('day', max(game_date) OVER w, game_date) AS days,
-       last_value(missing) OVER w AS absences
+       last_value(missing ORDER BY game_date, game_id) OVER w AS absences
 FROM box
 WINDOW w AS (PARTITION BY season, franchise_id ORDER BY game_date
              RANGE BETWEEN UNBOUNDED PRECEDING AND INTERVAL 1 DAY PRECEDING)
