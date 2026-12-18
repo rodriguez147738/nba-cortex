@@ -141,7 +141,7 @@ def _round_robin(group, games, state, priority, rng):
     return np.asarray(ids)[ranking[:2]]
 
 
-def _play(slot, left, right, state, priority, first, later, rng, *, known, legacy):
+def _play(slot, left, right, state, priority, first, later, rng, *, known, legacy, engine=None):
     """Juega todas las parejas posibles de esta rama a la vez."""
     tie = slot.series
     schedule = (standard_venues(state.season, tie.depth, bye_1948=tie.bye_1948) if legacy else
@@ -165,16 +165,21 @@ def _play(slot, left, right, state, priority, first, later, rng, *, known, legac
             # Solo el descanso cambia entre el corte y el próximo partido programado.
             initial = expit(state.logits(scheduled=next_game.day))
     else:
-        take_left = priority[left] < priority[right]
+        take_left = priority[left, right] if priority.ndim == 2 else priority[left] < priority[right]
         home, away = np.where(take_left, left, right), np.where(take_left, right, left)
         at_home = schedule[0]
         initial = later
     probabilities = game_probabilities(schedule, home, away, initial, later, wins + losses, at_home)
-    won = draw_series(probabilities, rng, wins, losses, rebound=state.simulated_rebound)
+    if engine is None:
+        won = draw_series(probabilities, rng, wins, losses, rebound=state.simulated_rebound)
+    else:
+        scheduled = list(schedule)
+        scheduled[wins + losses] = at_home
+        won = engine.draw(home, away, scheduled, probabilities, rng, wins, losses).won
     return np.where(won, home, away), False
 
 
-def simulate(cut: PlayoffCut, series: list[Series], priority: np.ndarray, *, legacy=False) -> pd.DataFrame:
+def simulate(cut: PlayoffCut, series: list[Series], priority: np.ndarray, *, legacy=False, engine=None) -> pd.DataFrame:
     """Cuadro completo con el estado del corte, único punto de entrada para ajustes futuros."""
     state = cut.current
     rng = np.random.default_rng(SEED)
@@ -209,7 +214,8 @@ def simulate(cut: PlayoffCut, series: list[Series], priority: np.ndarray, *, leg
                     values[child] = np.full(N_SIMS, state.teams.index(team))
             known = slot.left in decided and slot.right in decided
             left, right = values[slot.left], values[slot.right]
-        winners, finished = _play(slot, left, right, state, priority, first, later, rng, known=known, legacy=legacy)
+        winners, finished = _play(slot, left, right, state, priority, first, later, rng,
+                                  known=known, legacy=legacy, engine=engine)
         if finished:
             decided.add(slot.teams)
         values[slot.teams] = winners

@@ -64,3 +64,13 @@ PLAYOFF_ODDS = pa.DataFrameSchema(
     strict=True,
     ordered=True,
 )
+
+# Experimento de E3, aislado de los dos contratos consumidos por la API.
+IMPACT_VERSION = "game-impact-v1"
+SIM_VERSION_V3 = "playoff-sim-v3+" + IMPACT_VERSION
+IMPACT_PREDICTIONS = GAME_PREDICTIONS.update_column(
+    "model_version", checks=pa.Check.eq(IMPACT_VERSION)
+).update_column("season", checks=pa.Check.ge(1997))
+PLAYOFF_ODDS_V3 = PLAYOFF_ODDS.update_column(
+    "model_version", checks=pa.Check.eq(SIM_VERSION_V3)
+).update_column("season", checks=pa.Check.ge(1997))
