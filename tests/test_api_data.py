@@ -258,6 +258,26 @@ def test_series_players_old_zeros_are_not_data(client):
     assert lal["team_abbr"] == "LAL" and lal["players"][0]["player_name"] == "Jerry West"
 
 
+def test_series_players_keep_old_data_beside_the_zeros(client):
+    """Lo que sí consta junto a los ceros sin registrar se promedia: las canastas de Joe Fulks (1947) y los tiros
+    libres de los dos equipos en 1955 sin sus intentos, los robos de Indiana en la final del Este de 1995 (0 en el sexto
+    partido: un dato, desde 1983) y el desglose de rebotes de Tom McMillen en 1976 (su equipo, 0 de defensa)."""
+    def player(series_id, name):
+        return next(p for t in get(client, f"/playoffs/series/{series_id}/players")["teams"] for p in t["players"]
+                    if p["player_name"] == name)
+
+    fulks = player("1947-R2-PHW-NYK", "Joe Fulks")
+    assert (fulks["fg_per_g"], fulks["ft_per_g"], fulks["fga_per_g"], fulks["fg_pct"]) == (7.0, 6.0, None, None)
+    cousy, gallatin = player("1955-R1-BOS-NYK", "Bob Cousy"), player("1955-R1-BOS-NYK", "Harry Gallatin")
+    assert [round(p["ft_per_g"], 2) for p in (cousy, gallatin)] == [6.67, 5.67]
+    assert cousy["ft_pct"] is gallatin["ft_pct"] is None and round(gallatin["fg_per_g"], 2) == 6.33
+    ind = get(client, "/playoffs/series/1995-R3-ORL-IND/players")["teams"][1]
+    assert ind["team_abbr"] == "IND" and all(p["stl_per_g"] is not None for p in ind["players"])
+    assert next(p for p in ind["players"] if p["player_name"] == "Reggie Miller")["stl_per_g"] == 1.0
+    mcmillen = player("1976-R1-BUF-PHI", "Tom McMillen")
+    assert (mcmillen["orb_per_g"], mcmillen["drb_per_g"], mcmillen["trb_per_g"]) == (1.0, 0.0, 1.0)
+
+
 def test_series_players_add_up_to_the_team_points(client, gold):
     """Desde 1997, los puntos por partido de los jugadores de cada equipo suman sus puntos en la serie."""
     team_pts = {(s, f): pts for s, f, pts in gold.execute("""

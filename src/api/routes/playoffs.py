@@ -15,18 +15,23 @@ router = APIRouter(tags=["playoffs"])
 SERIES_ID = Path(pattern=r"^\d{4}-(R\d|RR)-[A-Z0-9]{2,4}-[A-Z0-9]{2,4}$",
                  description="ID de la serie: temporada, ronda (RR, la liguilla de 1954) y los dos equipos "
                              "(2016-R4-CLE-GSW)")
-# Desde 1997 los box scores están completos y un 0 es un dato (0 minutos: unos segundos en pista; «Participación» en
-# docs/arquitectura_datos.md). Antes, la fuente pone 0 en lo que no se registró: los minutos (Jerry West, 49 puntos
-# «en 0 minutos» en los playoffs de 1965) o un equipo entero en un partido (George Mikan, 0 rebotes en tres partidos
-# de la serie de 1951 contra Rochester)
-COMPLETE_BOX_SINCE = 1997
-# Antes de COMPLETE_BOX_SINCE, columna → totales del equipo en el partido que, si son todos 0, dicen que no se
-# registró. Ningún equipo acaba un partido con 0 tiros intentados, rebotes, asistencias, robos, pérdidas o faltas; con
-# 0 tapones sí (tantas veces como desde 1997), pero no con 0 tapones y 0 robos. Un 0 en triples intentados también es
-# real (en los 80 había equipos que no tiraban ninguno)
+# Desde 1997 un 0 en minutos es un dato (unos segundos en pista; «Participación» en docs/arquitectura_datos.md).
+# Antes, es que no constan: Jerry West, 49 puntos «en 0 minutos» en los playoffs de 1965
+MINUTES_ZERO_IS_DATA_SINCE = 1997
+# Hasta 1982 la fuente pone 0 a un equipo entero en un partido en lo que no registró (George Mikan, 0 rebotes en tres
+# partidos de la serie de 1951 contra Rochester). Desde 1983 un 0 de equipo es un dato: Indiana, 0 robos en el sexto
+# partido de la final del Este de 1995 (sus robos de esos playoffs cuadran con Basketball-Reference)
+TEAM_ZERO_IS_DATA_SINCE = 1983
+# Hasta entonces, columna → totales del equipo en el partido que, si son todos 0, dicen que no se registró: 0 tiros
+# intentados, rebotes, asistencias, robos, pérdidas o faltas de todo un equipo no se da (0 robos, en 5 partidos de
+# playoffs desde 1983); 0 tapones sí, pero no con 0 robos. Los anotados no se tocan: sin los intentos, la fuente deja
+# 0 intentos a quien no anotó, pero las canastas constan (Joe Fulks, 1947). Los rebotes de ataque y de defensa siguen
+# al total: Silver ya anula los que no lo suman, y el resto son datos (Tom McMillen, 1976: 1 de ataque, 0 de defensa,
+# en un partido en el que su equipo suma 0 de defensa). Un 0 en triples intentados también es real (en los 80 había
+# equipos que no tiraban ninguno)
 NOT_RECORDED_IF_TEAM_ZERO = {
-    "fg": ["fga"], "fga": ["fga"], "ft": ["fta"], "fta": ["fta"], "orb": ["drb"], "drb": ["drb"], "trb": ["trb"],
-    "ast": ["ast"], "stl": ["stl"], "blk": ["stl", "blk"], "tov": ["tov"], "pf": ["pf"],
+    "fga": ["fga"], "fta": ["fta"], "orb": ["trb"], "drb": ["trb"], "trb": ["trb"], "ast": ["ast"], "stl": ["stl"],
+    "blk": ["stl", "blk"], "tov": ["tov"], "pf": ["pf"],
 }
 PER_GAME = ["pts", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf", "fg", "fga", "fg3", "fg3a", "ft", "fta",
             "plus_minus"]
@@ -46,13 +51,14 @@ def series_pct(made: str, att: str) -> str:
 
 def recorded(col: str, totals: list[str]) -> str:
     zero = " AND ".join(f"sum(p.{t}) OVER team = 0" for t in totals)
-    return f"CASE WHEN p.season < {COMPLETE_BOX_SINCE} AND {zero} THEN NULL ELSE p.{col} END AS {col}"
+    return f"CASE WHEN p.season < {TEAM_ZERO_IS_DATA_SINCE} AND {zero} THEN NULL ELSE p.{col} END AS {col}"
 
 
 # Box score de los jugadores de los dos equipos en la serie, con null en lo que la fuente no registró
 SERIES_BOX = f"""
     SELECT p.game_id, p.game_date, p.franchise_id, p.nba_person_id, p.player_id, p.player_name, p.pts, p.plus_minus,
-           CASE WHEN p.minutes > 0 OR (p.minutes = 0 AND p.season >= {COMPLETE_BOX_SINCE}) THEN p.minutes END
+           p.fg, p.ft,
+           CASE WHEN p.minutes > 0 OR (p.minutes = 0 AND p.season >= {MINUTES_ZERO_IS_DATA_SINCE}) THEN p.minutes END
                AS minutes,
            {", ".join(recorded(c, t) for c, t in NOT_RECORDED_IF_TEAM_ZERO.items())},
            -- sin línea de tres (antes de 1980) el 0 de la fuente no es un dato: no había triples

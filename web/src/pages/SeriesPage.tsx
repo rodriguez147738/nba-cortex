@@ -14,6 +14,10 @@ import { parseSeason, to } from '../lib/routes'
 import { isEmptyValue } from '../lib/text'
 import { useTitle } from '../lib/useTitle'
 
+// La frontera de la API (TEAM_ZERO_IS_DATA_SINCE en src/api/routes/playoffs.py): antes, la fuente pone a veces 0 en
+// lo que no registró, y la API solo lo detecta cuando es todo un equipo en un partido
+const TEAM_ZERO_IS_DATA_SINCE = 1983
+
 function columns(season: number): Column<SeriesRow>[] {
   const team = (abbr: string | null, won: boolean) => (
     <span className={won ? 'strong' : undefined}><TeamLink abbr={abbr} season={season} /></span>
@@ -74,8 +78,9 @@ const playerColumns: Column<SeriesPlayer>[] = [
 function PlayerAverages({ data, season }: { data: SeriesPlayers; season: number }) {
   const withBox = data.teams.filter((t) => t.players.length > 0)
   if (withBox.length === 0) return <p className="status empty">No hay estadísticas de jugadores de esta serie.</p>
-  // equipos con box score de solo una parte de la serie (o de ninguno de sus partidos)
-  const partial = data.teams.filter((t) => t.games_with_box < data.games)
+  // equipos con box score de solo una parte de la serie, y el que no tiene de ninguno de sus partidos
+  const partial = data.teams.filter((t) => t.games_with_box > 0 && t.games_with_box < data.games)
+  const missing = data.teams.filter((t) => t.games_with_box === 0)
   // las mismas columnas en las dos tablas: las que tienen algún dato en cualquiera de los dos equipos
   const players = withBox.flatMap((t) => t.players)
   const columns = playerColumns.filter((c) => players.some((p) => !isEmptyValue(c.value(p))))
@@ -84,8 +89,11 @@ function PlayerAverages({ data, season }: { data: SeriesPlayers; season: number 
       <p className="section-note">
         Promedios por partido jugado; los porcentajes, sobre el total de la serie. Una raya: el dato no consta en
         alguno de sus partidos o, en los porcentajes, no hubo intentos.
+        {data.season < TEAM_ZERO_IS_DATA_SINCE &&
+          <> Antes de 1983 la fuente a veces pone 0 en lo que no registró: algún 0 puede ser un dato que falta.</>}
         {partial.length > 0 && <> Solo hay estadísticas de jugadores {partial.map((t) =>
           `de ${t.team_abbr} en ${t.games_with_box} de los ${data.games} partidos`).join(' y ')}.</>}
+        {missing.length > 0 && <> No hay estadísticas de jugadores de {missing.map((t) => t.team_abbr).join(' ni de ')}.</>}
       </p>
       {withBox.map((t) => (
         <StatTable key={t.franchise_id} caption={<>Promedios · <TeamLink abbr={t.team_abbr} season={season} /></>}

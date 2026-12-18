@@ -185,6 +185,20 @@ describe('playoffs', () => {
     expect(within(garbage).getByText('Sin Ficha').closest('a')).toBeNull()
     expect(cells(garbage)).toEqual(expect.arrayContaining(['0,0', '0,0-0,0', '—']))
     expect(screen.getByText(/Solo hay estadísticas de jugadores de GSW en 6 de los 7 partidos/)).toBeInTheDocument()
+    expect(screen.queryByText(/Antes de 1983/)).toBeNull()
+  })
+
+  it('serie antigua con estadísticas de un solo equipo', async () => {
+    // con un equipo sin ningún partido no dice «en 0 de los 7»; antes de 1983, avisa de los ceros dudosos
+    const oneTeam = { ...finalsPlayers2016, season: 1976,
+      teams: finalsPlayers2016.teams.map((t) => t.team_abbr === 'GSW' ? { ...t, games_with_box: 0, players: [] } : t) }
+    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/series/2016-R4-CLE-GSW/players': oneTeam })
+    renderAt('/playoffs/2016/2016-R4-CLE-GSW')
+    expect(await screen.findByRole('table', { name: 'Promedios · CLE' })).toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Promedios · GSW' })).toBeNull()
+    expect(screen.getByText(/No hay estadísticas de jugadores de GSW\./)).toBeInTheDocument()
+    expect(screen.getByText(/Antes de 1983 la fuente a veces pone 0/)).toBeInTheDocument()
+    expect(screen.queryByText(/Solo hay estadísticas|en 0 de los/)).toBeNull()
   })
 
   it('serie sin estadísticas de jugadores', async () => {
