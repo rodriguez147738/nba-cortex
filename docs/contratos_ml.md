@@ -230,9 +230,104 @@ los partidos de la estrella y no se estiman la redistribución de minutos ni un 
 Estos ejemplos no deben mostrarse como efectos reales de lesiones en F6.
 
 La categoría `inactive/unknown` sigue fuera de la candidata por su cobertura irregular.
-En T-12b queda separar descansos de fin de liga, suspensiones y ausencias omitidas en playoffs.
+T-12b estudia por separado descansos de fin de liga, suspensiones y ausencias omitidas en playoffs.
 Por ejemplo, Tatum faltó en J5 de BOS–NYK de 2025 sin figurar en la tabla de ausencias.
 Al corte de J6 la lista esperada aún lo recupera. Tampoco se sabe cuándo se anunció cada baja.
+
+### `data/ml/playoff_sim_v3/` (T-12b, experimento de E3)
+
+Ejecutar `python -m src.ml.playoff_sim_v3`. Los Parquet de este directorio están separados
+de los que consume la API. Se conservan las columnas y reglas de los contratos de partidos y
+cuadro, con dos versiones específicas y alcance desde 1997.
+
+| Archivo | Versión | Contenido |
+|---|---|---|
+| `predictions.parquet` | `game-impact-v1` | Un pronóstico por partido de E3. Una campaña incompleta solo recibe predicciones. |
+| `odds.parquet` | `playoff-sim-v3+game-impact-v1` | Cuadros completos de E3 en modos `start` y `from_game`, escenario `base`, 10.000 simulaciones, semilla 42. |
+
+#### Participación prevista
+
+El panel se actualiza al cierre de un partido según `fact_player_game` y
+`fact_player_game_absence`. Cada observación se mantiene durante un máximo de 20 partidos de
+equipo, hasta que el jugador aparece en otro equipo o se registra otra ficha. Una omisión se
+distingue de una lesión confirmada, un descanso, una decisión técnica y una sanción. La
+estimación de participación complementa las **bajas conocidas** definidas al principio de
+este documento. No convierte los motivos desconocidos en lesiones.
+
+- Se predice jugar el siguiente encuentro y, por separado, el cuarto a partir del corte.
+  La segunda probabilidad aproxima todos los partidos posteriores al primero. La muestra
+  del cuarto incluye solo equipos que llegan a jugarlo, con posible sesgo de supervivencia.
+  No se simulan fechas exactas de retorno ni nuevas lesiones.
+- Se acumulan éxitos y oportunidades solo al cerrar cada temporada completa. Se distingue liga,
+  transición a postemporada y postemporada en curso, incluido el play-in. La primera agrupación
+  separa rol de al menos 20 minutos y rachas de 0, 1, 2, 3–5 o 6+ partidos sin jugar.
+  La segunda añade el motivo. La tercera desglosa minutos por aparición (cortes 10, 20 y 30)
+  y participación con el equipo desde la primera ficha (corte del 65 %).
+  Cada nivel añade diez observaciones ficticias con la probabilidad del anterior. Se parte
+  de 0,90 si jugó el anterior y 0,35 si faltó.
+- `next_id`, `fourth_id` y las apariciones posteriores sirven para alinear filas y construir
+  etiquetas. La fase del partido objetivo se conoce antes de jugar. Las proyecciones del
+  cuadro se calculan siempre para playoffs, sin consultar si ese equipo llegó a la ronda.
+  La referencia «v5.1 + sim3» conserva el próximo pronóstico de v5.1 y selecciona después
+  los ocho por EFF con participación prevista ≥ 0,5 o decisión técnica.
+
+#### Impacto de la rotación
+
+Cada equipo reparte 240 minutos en proporción a los minutos por aparición (con cinco partidos
+de referencia de la liga anterior) multiplicados por la probabilidad de jugar. El tope es
+42 minutos multiplicados por esa probabilidad. El exceso se reparte entre los demás. Si falta
+capacidad, los minutos residuales reciben contribución cero. El reparto habitual usa los
+minutos por partido desde la primera ficha con ese equipo, limitado en conjunto a 240.
+
+Se calculan seis sumas por equipo, ponderadas por minutos previstos / 48, y otras seis usando
+el cambio de minutos frente al reparto habitual. Se usan BPM y on/off de v5.1, Game Score,
+asistencias y robos más tapones por 36 minutos, y el +/- por 48 minutos una vez descontado
+el margen del equipo en proporción al tiempo jugado. Las cuatro últimas usan solo regular
+hasta el corte, centradas en 10, 3, 2 y 0 respectivamente y suavizadas con 500 minutos.
+Se añade el máximo de Game Score suavizado por partido multiplicado por la probabilidad
+individual de jugar. El +/- residual sigue mezclando la contribución de compañeros y rivales.
+
+La logística aprende las 13 diferencias local menos visitante con el logit de v5.1 fuera de
+muestra como término fijo, retirando antes `rotation`, `absences`, `on_off`, `star_score` y
+`star_bpm`. Mantiene la localía de v5.1. Usa la semivida de 15 temporadas y una penalización
+L2 de 100 en escala estandarizada. Las tres primeras temporadas de E3 y los partidos sin
+dos listas previas conservan el pronóstico de v5.1. La simulación sigue con la lista probable
+durante el arranque. No se recalculan Elo ni SRS históricos al retirar un jugador.
+
+#### Evolución en la serie
+
+Para cruces hipotéticos se desempata el porcentaje de victorias por enfrentamientos directos,
+SRS al corte y por último orden estable. Es una aproximación. Cuando se conoce el cruce se
+respeta la sede programada. Dentro de cada serie, el margen simulado es la desviación histórica
+multiplicada por la suma de la normal inversa de la probabilidad y un ruido normal estándar.
+Se redondea conservando el signo y un mínimo de un punto. La desviación se estima sobre los
+residuos del margen frente al probit de v5.1 en playoffs completos anteriores.
+
+El resultado y el margen actualizan Elo, `po_margin` y `zigzag` antes de simular el partido
+siguiente. Al cambiar de rival se recuperan Elo y margen del corte y se borra el resultado
+previo. El cuadro mantiene los resultados reales anteriores a la jornada en `from_game`.
+El descanso solo cuenta en el próximo partido programado. La burbuja conserva sede neutral.
+
+#### Evaluación y siguientes datos
+
+`notebooks/ml_playoffs_impacto.ipynb` compara v4, v5.1, v5.1 con simulador v3 y la rotación
+nueva con v3. Como controles se congela la fuerza sin rebote simulado o se comparte un 5 %
+de la varianza del ruido entre los partidos de una serie. Se remuestrean temporadas completas
+por parejas (2.000 réplicas, semilla 42). La elección de variables es retrospectiva.
+
+El referente es el jugador de mayor Game Score suavizado entre los de al menos 20 minutos
+estimados por aparición, con Game Score ≥ 15. Se evalúan por separado las ausencias previas
+identificables al corte y las bajas efectivas, que solo pueden etiquetarse después. En los
+203 partidos de playoffs con baja repetida el Brier baja de 0,209027 a 0,198209. En las
+47 bajas nuevas sube de 0,243308 a 0,246208. El log-loss medio del campeón pasa de 1,593511
+a 1,716839. Se mantiene la versión experimental fuera de producción. Las retiradas de
+jugadores son pruebas de sensibilidad y carecen de interpretación causal.
+
+Cuando estén disponibles los quintetos de T-38 y el RAPM de T-39, repetir la comparación
+con las mismas fechas y muestras. Para playoffs se puede utilizar el RAPM de regular ya
+cerrada. Para un partido de liga hacen falta tramos estrictamente anteriores al corte o el
+RAPM del año anterior. Conviene registrar qué partidos carecen de quintetos válidos y separar
+el efecto de perder cobertura del efecto de introducir la variable.
 
 ### `data/ml/playoff_sim/odds.parquet` (F1, F6)
 `season, scenario_id, mode, from_game_id, team_abbr, p_round1, p_round2, p_conf_finals, p_finals, p_champion, n_sims, model_version`
