@@ -1,7 +1,8 @@
 // Respuestas de la API para los tests, tipadas con el contrato (types.gen.ts): si la API cambia, no compilan.
 import type {
   AwardWinner, Draft, GameDays, GameDetail, GameSummary, LeadersPage, Page, PlayerBox, PlayerDetail, PlayerSearchItem,
-  PlayerSeason, PlayoffBracket, Season, SeasonDetail, Series, SeriesGame, Standing, TeamBox, TeamSeasonDetail,
+  PlayerSeason, PlayoffBracket, Season, SeasonDetail, Series, SeriesGame, SeriesPlayer, SeriesPlayers, Standing,
+  TeamBox, TeamSeasonDetail,
 } from '../api/types.gen'
 
 export const seasons: Page<Season> = {
@@ -164,6 +165,35 @@ export const finals2016: Series = {
     sgame(3, '2016-06-08', 'CLE', 120, 'GSW', 90), sgame(4, '2016-06-10', 'CLE', 97, 'GSW', 108),
     sgame(5, '2016-06-13', 'GSW', 97, 'CLE', 112), sgame(6, '2016-06-16', 'CLE', 115, 'GSW', 101),
     sgame(7, '2016-06-19', 'GSW', 89, 'CLE', 93),
+  ],
+}
+
+const seriesPlayer = (p: Partial<SeriesPlayer> & Pick<SeriesPlayer, 'nba_person_id' | 'player_name' | 'g'>):
+  SeriesPlayer => ({
+  player_id: null, mp_per_g: null, pts_per_g: null, orb_per_g: null, drb_per_g: null, trb_per_g: null,
+  ast_per_g: null, stl_per_g: null, blk_per_g: null, tov_per_g: null, pf_per_g: null, fg_per_g: null, fga_per_g: null,
+  fg3_per_g: null, fg3a_per_g: null, ft_per_g: null, fta_per_g: null, fg_pct: null, fg3_pct: null, ft_pct: null,
+  plus_minus_per_g: null, ...p,
+})
+
+// sintético: a GSW le falta el box score de un partido
+export const finalsPlayers2016: SeriesPlayers = {
+  series_id: '2016-R4-CLE-GSW', season: 2016, games: 7,
+  teams: [
+    { team_abbr: 'CLE', franchise_id: 2, won: true, games_with_box: 7, players: [
+      seriesPlayer({ player_id: 'jamesle01', nba_person_id: 2544, player_name: 'LeBron James', g: 7,
+        mp_per_g: 41.142857, pts_per_g: 29.714286, fg_per_g: 11.714286, fga_per_g: 23.714286, fg_pct: 0.493976,
+        fg3_per_g: 1.857143, fg3a_per_g: 5, fg3_pct: 0.371429, ft_per_g: 4.428571, fta_per_g: 6.142857,
+        ft_pct: 0.72093, trb_per_g: 11.285714, ast_per_g: 8.857143, stl_per_g: 2.571429, blk_per_g: 2.285714,
+        tov_per_g: 4.428571, pf_per_g: 2.285714, plus_minus_per_g: 3.714286 }),
+      // unos segundos en pista: 0 minutos, sin intentos (sin porcentaje) y sin ficha en Basketball-Reference
+      seriesPlayer({ nba_person_id: 1, player_name: 'Sin Ficha', g: 1, mp_per_g: 0, pts_per_g: 0, fg_per_g: 0,
+        fga_per_g: 0, fg3_per_g: 0, fg3a_per_g: 0, ft_per_g: 0, fta_per_g: 0, plus_minus_per_g: 0 }),
+    ] },
+    { team_abbr: 'GSW', franchise_id: 1, won: false, games_with_box: 6, players: [
+      seriesPlayer({ player_id: 'curryst01', nba_person_id: 201939, player_name: 'Stephen Curry', g: 6,
+        mp_per_g: 42.5, pts_per_g: 22.6, plus_minus_per_g: -1.5 }),
+    ] },
   ],
 }
 

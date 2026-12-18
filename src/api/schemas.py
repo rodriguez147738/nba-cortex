@@ -366,6 +366,53 @@ class PlayoffBracket(BaseModel):
     series: list[Series]
 
 
+class SeriesPlayer(BaseModel):
+    """Promedios por partido de un jugador en una serie. Cada promedio es null si el dato falta en alguno de sus
+    partidos: rebotes ofensivos y defensivos, robos y tapones antes de 1974, pérdidas antes de 1978, triples antes de
+    1980, +/- antes de 1997 y, antes de 1997, lo que la fuente pone a 0 sin haberlo registrado (un 0 en minutos, o un
+    equipo entero a 0 en un partido en rebotes, asistencias, robos…)."""
+    player_id: str | None  # nulo si el jugador aún no tiene ficha en Basketball-Reference
+    nba_person_id: int
+    player_name: str
+    g: int  # partidos que jugó en la serie
+    mp_per_g: float | None
+    pts_per_g: float | None
+    orb_per_g: float | None
+    drb_per_g: float | None
+    trb_per_g: float | None
+    ast_per_g: float | None
+    stl_per_g: float | None
+    blk_per_g: float | None
+    tov_per_g: float | None
+    pf_per_g: float | None
+    fg_per_g: float | None
+    fga_per_g: float | None
+    fg3_per_g: float | None
+    fg3a_per_g: float | None
+    ft_per_g: float | None
+    fta_per_g: float | None
+    # sobre el total de la serie (no la media de cada partido); null sin intentos
+    fg_pct: float | None
+    fg3_pct: float | None
+    ft_pct: float | None
+    plus_minus_per_g: float | None
+
+
+class SeriesTeamPlayers(BaseModel):
+    team_abbr: str
+    franchise_id: int
+    won: bool  # ganó la serie (en la liguilla de 1954, el enfrentamiento)
+    games_with_box: int  # partidos de la serie con estadísticas de sus jugadores
+    players: list[SeriesPlayer]  # por minutos si constan los de todos; si no, por puntos
+
+
+class SeriesPlayers(BaseModel):
+    series_id: str
+    season: int
+    games: int  # partidos de la serie
+    teams: list[SeriesTeamPlayers]  # el ganador primero
+
+
 # --- líderes --------------------------------------------------------------------------------------------------------
 class Leader(BaseModel):
     rank: int

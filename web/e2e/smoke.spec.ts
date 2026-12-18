@@ -66,6 +66,11 @@ test('playoffs: cuadro de 2016 y la serie de la final', async ({ page }) => {
   const rows = page.getByRole('table', { name: 'Partidos de la serie' }).getByRole('row')
   await expect(rows).toHaveCount(8)
   await expect(rows.last()).toContainText('CLE 4-3')
+  // promedios de la serie: LeBron, el que más minutos jugó de CLE (29,7 puntos en 7 partidos)
+  const lebron = page.getByRole('table', { name: 'Promedios · CLE' }).getByRole('row').nth(1)
+  await expect(lebron).toContainText('LeBron James')
+  await expect(lebron).toContainText('29,7')
+  await expect(page.getByRole('table', { name: 'Promedios · GSW' })).toContainText('Stephen Curry')
 })
 
 test('temporada 1954-55: divisiones y Baltimore sin balance', async ({ page }) => {

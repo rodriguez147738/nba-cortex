@@ -282,6 +282,48 @@ export interface SeriesGame {
   away: TeamScore;
 }
 
+export interface SeriesPlayer {
+  player_id: string | null;
+  nba_person_id: number;
+  player_name: string;
+  g: number;
+  mp_per_g: number | null;
+  pts_per_g: number | null;
+  orb_per_g: number | null;
+  drb_per_g: number | null;
+  trb_per_g: number | null;
+  ast_per_g: number | null;
+  stl_per_g: number | null;
+  blk_per_g: number | null;
+  tov_per_g: number | null;
+  pf_per_g: number | null;
+  fg_per_g: number | null;
+  fga_per_g: number | null;
+  fg3_per_g: number | null;
+  fg3a_per_g: number | null;
+  ft_per_g: number | null;
+  fta_per_g: number | null;
+  fg_pct: number | null;
+  fg3_pct: number | null;
+  ft_pct: number | null;
+  plus_minus_per_g: number | null;
+}
+
+export interface SeriesPlayers {
+  series_id: string;
+  season: number;
+  games: number;
+  teams: SeriesTeamPlayers[];
+}
+
+export interface SeriesTeamPlayers {
+  team_abbr: string;
+  franchise_id: number;
+  won: boolean;
+  games_with_box: number;
+  players: SeriesPlayer[];
+}
+
 export interface Standing {
   team_abbr: string;
   team_name: string;

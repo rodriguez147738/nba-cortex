@@ -5,7 +5,7 @@ import {
   season2016, undrafted,
 } from '../test/fixtures'
 import { AWARD_CODES, AWARD_SHORT, readAwardsView, winnersBySeason } from './awards'
-import { filledStats, gameTag, ratio, shots, winnerSide } from './games'
+import { filledStats, gameTag, ratio, shots, shotsPerGame, winnerSide } from './games'
 import { awardLabel, isStat, selectionLabel } from './labels'
 import { leadersQueryString, leaderValue, readLeadersQuery } from './leaders'
 import { draftText, honours, isTradedPart, isTradedTotal } from './players'
@@ -47,6 +47,10 @@ describe('partidos', () => {
     expect(shots(8, 17)).toBe('8-17')
     expect(shots(null, null)).toBe('—')
     expect(shots(5, null)).toBe('5-—')
+    expect(shotsPerGame(11.714286, 23.714286)).toBe('11,7-23,7')
+    expect(shotsPerGame(0, 0)).toBe('0,0-0,0')
+    expect(shotsPerGame(null, null)).toBe('—')
+    expect(shotsPerGame(4, null)).toBe('4,0-—')
     expect(ratio(5, 0)).toBeNull()
     expect(ratio(null, 10)).toBeNull()
     expect(ratio(5, 10)).toBe(0.5)

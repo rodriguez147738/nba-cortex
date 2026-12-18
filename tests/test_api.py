@@ -19,7 +19,8 @@ BOX = "fg BIGINT, fga BIGINT, fg3 BIGINT, fg3a BIGINT, ft BIGINT, fta BIGINT, or
       "ast BIGINT, stl BIGINT, blk BIGINT, tov BIGINT, pf BIGINT"
 SCHEMA = {
     "dim_season": "season BIGINT, league VARCHAR, era INTEGER, era_name VARCHAR, season_complete BOOLEAN, "
-                  "n_teams BIGINT, champion_abbr VARCHAR, runner_up_abbr VARCHAR, finals_result VARCHAR",
+                  "n_teams BIGINT, champion_abbr VARCHAR, runner_up_abbr VARCHAR, finals_result VARCHAR, "
+                  "has_three_point_line BOOLEAN",
     "dim_player": "player_id VARCHAR, player_name VARCHAR, nba_person_id BIGINT, position VARCHAR, height_in BIGINT, "
                   "weight_lb BIGINT, birth_date TIMESTAMP, country VARCHAR, colleges VARCHAR, from_season BIGINT, "
                   "to_season BIGINT, hall_of_fame BOOLEAN, draft_year BIGINT, draft_round BIGINT, draft_number BIGINT",
@@ -49,8 +50,9 @@ SCHEMA = {
                         "win_pct DOUBLE, mov DOUBLE, srs DOUBLE, off_rtg DOUBLE, def_rtg DOUBLE, net_rtg DOUBLE, "
                         "pace DOUBLE",
     "fact_playoff_series": "series_id VARCHAR, season BIGINT, stage VARCHAR, round_num BIGINT, round_name VARCHAR, "
-                           "winner_abbr VARCHAR, loser_abbr VARCHAR, winner_wins BIGINT, loser_wins BIGINT, "
-                           "series_result VARCHAR, start_date TIMESTAMP, end_date TIMESTAMP",
+                           "winner_abbr VARCHAR, loser_abbr VARCHAR, winner_franchise_id BIGINT, "
+                           "loser_franchise_id BIGINT, winner_wins BIGINT, loser_wins BIGINT, "
+                           "series_result VARCHAR, games BIGINT, start_date TIMESTAMP, end_date TIMESTAMP",
     "fact_award_vote": "season BIGINT, award VARCHAR, player_id VARCHAR, player_name VARCHAR, first_place_votes DOUBLE, "
                        "award_share DOUBLE, winner BOOLEAN",
     "fact_finals_mvp": "season BIGINT, player_id VARCHAR, player_name VARCHAR, team_abbr VARCHAR",
@@ -80,9 +82,11 @@ def _g7_player(nba_person_id, player_id, name, team, franchise_id, is_home, star
 DATA = {
     "dim_season": [
         {"season": 2016, "league": "NBA", "era": 3, "era_name": "E3", "season_complete": True, "n_teams": 30,
-         "champion_abbr": "CLE", "runner_up_abbr": "GSW", "finals_result": "4-3"},
-        {"season": 2027, "league": "NBA", "era": 3, "era_name": "E3", "season_complete": False, "n_teams": 30},
-        {"season": 1960, "league": "NBA", "era": 0, "era_name": "E0", "season_complete": True, "n_teams": 8},
+         "champion_abbr": "CLE", "runner_up_abbr": "GSW", "finals_result": "4-3", "has_three_point_line": True},
+        {"season": 2027, "league": "NBA", "era": 3, "era_name": "E3", "season_complete": False, "n_teams": 30,
+         "has_three_point_line": True},
+        {"season": 1960, "league": "NBA", "era": 0, "era_name": "E0", "season_complete": True, "n_teams": 8,
+         "has_three_point_line": False},
     ],
     "dim_player": [
         {"player_id": "curryst01", "player_name": "Stephen Curry", "nba_person_id": 201939, "from_season": 2010,
@@ -176,7 +180,8 @@ DATA = {
     ],
     "fact_playoff_series": [
         {"series_id": "2016-R4-CLE-GSW", "season": 2016, "stage": "knockout", "round_num": 4, "round_name": "Finals",
-         "winner_abbr": "CLE", "loser_abbr": "GSW", "winner_wins": 4, "loser_wins": 3, "series_result": "4-3",
+         "winner_abbr": "CLE", "loser_abbr": "GSW", "winner_franchise_id": CLE, "loser_franchise_id": GSW,
+         "winner_wins": 4, "loser_wins": 3, "series_result": "4-3", "games": 7,
          "start_date": dt.datetime(2016, 6, 2), "end_date": dt.datetime(2016, 6, 19)},
     ],
     "fact_award_vote": [
@@ -303,7 +308,7 @@ def test_openapi_declares_the_error_formats(client):
     assert schemas["HTTPValidationError"]["properties"]["detail"]["type"] == "array"
     assert schemas["ErrorMessage"]["properties"]["detail"]["type"] == "string"
     for path in ("/seasons/{season}", "/games/{game_id}", "/players/{player_id}", "/teams/{team_abbr}/{season}",
-                 "/playoffs/{season}", "/leaders/{season}"):
+                 "/playoffs/{season}", "/playoffs/series/{series_id}/players", "/leaders/{season}"):
         responses = spec["paths"][V1 + path]["get"]["responses"]
         assert responses["404"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorMessage"), path
         assert "422" in responses, path
@@ -603,6 +608,99 @@ def test_playoff_bracket_groups_games_by_series(client):
     assert series["start_date"] == "2016-06-02" and [g["game_id"] for g in series["games"]] == [G7]
     assert get(client, "/playoffs/2027")["series"] == []  # temporada en curso sin playoffs todavía
     get(client, "/playoffs/2000", 404)
+
+
+def _series_box(game_id, nba_person_id, player_id, name, team, franchise_id, minutes, pts, season=2016, **box):
+    return {"game_id": game_id, "season": season, "season_type": "playoffs", "game_date": dt.datetime(season, 6, 1),
+            "nba_person_id": nba_person_id, "player_id": player_id, "player_name": name, "franchise_id": franchise_id,
+            "team_abbr": team, "minutes": minutes, "pts": pts, **box}
+
+
+def test_series_players_average_each_player_over_the_games_he_played(tmp_path):
+    """Sintético: dos partidos (el 1 y el 7) de la final de 2016, de 7, y una serie de 1960 en la que los minutos, los
+    triples y las asistencias no constan. Un promedio solo sale si el dato está en todos los partidos del jugador; los
+    porcentajes, sobre el total de la serie."""
+    g1, old, det = "0041500401", "0045900101", 1610612765
+    data = {**DATA,
+            "fact_game": [*DATA["fact_game"],
+                          {**DATA["fact_game"][0], "game_id": g1, "series_game_number": 1},
+                          {"game_id": old, "season": 1960, "season_type": "playoffs",
+                           "game_date": dt.datetime(1960, 3, 12), "home_franchise_id": LAL, "home_team_abbr": "MNL",
+                           "away_franchise_id": det, "away_team_abbr": "DET", "home_pts": 113, "away_pts": 112,
+                           "series_id": "1960-R1-DET-MNL"}],
+            "fact_playoff_series": [*DATA["fact_playoff_series"],
+                                    {"series_id": "1960-R1-DET-MNL", "season": 1960, "round_num": 1,
+                                     "winner_abbr": "MNL", "loser_abbr": "DET", "winner_franchise_id": LAL,
+                                     "loser_franchise_id": det, "games": 1}],
+            "fact_player_game": [
+                _series_box(g1, 2544, "jamesle01", "LeBron James", "CLE", CLE, 40.0, 25, fg=10, fga=20, fg3=1,
+                            fg3a=4, ft=4, fta=6, stl=2, plus_minus=-15),
+                # sin robos en un partido: su promedio de robos sale nulo, no 2 en 2 partidos
+                _series_box(G7, 2544, "jamesle01", "LeBron James", "CLE", CLE, 47.0, 27, fg=9, fga=24, fg3=1,
+                            fg3a=2, ft=8, fta=10, plus_minus=4),
+                # desde 1997, 0 minutos son unos segundos en pista: cuentan, y sin intentos no hay porcentaje
+                _series_box(G7, 1, None, "Sin Ficha", "CLE", CLE, 0.0, 0, fg=0, fga=0, fg3=0, fg3a=0, ft=0, fta=0),
+                # desde 1997 un equipo con 0 robos y 0 tapones en un partido es un dato
+                _series_box(g1, 201939, "curryst01", "Stephen Curry", "GSW", GSW, 38.0, 11, fg=4, fga=15, stl=0,
+                            blk=0),
+                # 1960: «0 minutos» con 30 puntos son minutos sin registrar, el 0 en triples no es un dato y un equipo
+                # sin asistencias tampoco; 0 tapones con algún robo, sí
+                _series_box(old, 76127, "bayloel01", "Elgin Baylor", "MNL", LAL, 0.0, 30, season=1960, fg=12,
+                            fga=25, fg3=0, fg3a=0, trb=15, ast=0, stl=2, blk=0),
+                _series_box(old, 76003, "mikkeve01", "Vern Mikkelsen", "MNL", LAL, 30.0, 8, season=1960, fg=3,
+                            fga=9, fg3=0, fg3a=0, trb=10, ast=0, stl=0, blk=0),
+            ]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        final = get(c, "/playoffs/series/2016-R4-CLE-GSW/players")
+        old_series = get(c, "/playoffs/series/1960-R1-DET-MNL/players")
+        get(c, "/playoffs/series/2016-R1-CLE-DET/players", 404)
+        errors(c, "/playoffs/series/2016-finals/players")
+    assert final["games"] == 7 and final["season"] == 2016
+    assert [(t["team_abbr"], t["won"], t["games_with_box"]) for t in final["teams"]] == \
+        [("CLE", True, 2), ("GSW", False, 1)]
+    cle, gsw = (t["players"] for t in final["teams"])
+    assert [p["player_name"] for p in cle] == ["LeBron James", "Sin Ficha"]
+    lebron, garbage = cle
+    assert lebron["g"] == 2 and lebron["player_id"] == "jamesle01"
+    assert (lebron["mp_per_g"], lebron["pts_per_g"], lebron["plus_minus_per_g"]) == (43.5, 26.0, -5.5)
+    assert lebron["fg_pct"] == pytest.approx(19 / 44) and lebron["fg3_pct"] == pytest.approx(2 / 6)
+    assert lebron["ft_pct"] == pytest.approx(12 / 16) and lebron["stl_per_g"] is None
+    assert (garbage["player_id"], garbage["mp_per_g"], garbage["fg_pct"]) == (None, 0.0, None)
+    [curry] = gsw
+    assert (curry["g"], curry["pts_per_g"], curry["stl_per_g"], curry["blk_per_g"]) == (1, 11.0, 0.0, 0.0)
+    # 1960: a Baylor le falta el dato de minutos, así que el equipo va por puntos (no Mikkelsen primero por tenerlos)
+    mnl, det_team = old_series["teams"]
+    assert [p["player_name"] for p in mnl["players"]] == ["Elgin Baylor", "Vern Mikkelsen"]
+    baylor = mnl["players"][0]
+    assert baylor["mp_per_g"] is None and baylor["pts_per_g"] == 30.0 and baylor["fg_pct"] == pytest.approx(12 / 25)
+    assert baylor["fg3_per_g"] is None and baylor["fg3a_per_g"] is None and baylor["fg3_pct"] is None
+    assert (baylor["trb_per_g"], baylor["ast_per_g"], baylor["stl_per_g"], baylor["blk_per_g"]) == \
+        (15.0, None, 2.0, 0.0)
+    assert (det_team["team_abbr"], det_team["games_with_box"], det_team["players"]) == ("DET", 0, [])
+
+
+def test_series_players_drop_blocks_only_with_no_steals_either(tmp_path):
+    """Sintético, 1985: un equipo con 0 tapones y 0 robos en un partido no los registró; con algún robo, el 0 en
+    tapones es un dato. Desde 1997, nunca se anulan."""
+    game, mil = "0048400101", 1610612749
+    data = {**DATA,
+            "dim_season": [*DATA["dim_season"], {"season": 1985, "has_three_point_line": True}],
+            "fact_game": [*DATA["fact_game"],
+                          {"game_id": game, "season": 1985, "season_type": "playoffs", "home_franchise_id": mil,
+                           "home_team_abbr": "MIL", "away_franchise_id": CLE, "away_team_abbr": "CLE",
+                           "series_id": "1985-R1-CLE-MIL"}],
+            "fact_playoff_series": [{"series_id": "1985-R1-CLE-MIL", "season": 1985, "winner_abbr": "MIL",
+                                     "loser_abbr": "CLE", "winner_franchise_id": mil, "loser_franchise_id": CLE,
+                                     "games": 1}],
+            "fact_player_game": [
+                _series_box(game, 10, "a", "Con Robos", "MIL", mil, 30.0, 20, season=1985, stl=1, blk=0, tov=3),
+                _series_box(game, 11, "b", "Sin Nada", "CLE", CLE, 30.0, 20, season=1985, stl=0, blk=0, tov=0),
+            ]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        teams = get(c, "/playoffs/series/1985-R1-CLE-MIL/players")["teams"]
+    [mil_player], [cle_player] = (t["players"] for t in teams)
+    assert (mil_player["stl_per_g"], mil_player["blk_per_g"], mil_player["tov_per_g"]) == (1.0, 0.0, 3.0)
+    assert (cle_player["stl_per_g"], cle_player["blk_per_g"], cle_player["tov_per_g"]) == (None, None, None)
 
 
 def test_leaders_per_game_apply_minimum_games(client):

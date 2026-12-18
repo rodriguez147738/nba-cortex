@@ -31,6 +31,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-14 | Web (React + Vite + TypeScript) sobre la API: día, partido, jugador, equipo-temporada, cuadro de playoffs | F4 | Claude | Codex | hecha (PR #7) |
 | T-36 | Draft de cada año y campeones y premios (MVP, mejor defensor, novato, sexto hombre, más mejorado, Clutch): API (`/draft/{season}`, `/award-winners`) y web | F4 | Claude | Codex | hecha (PR #9) |
 | T-37 | MVP de las Finales (BBRef, desde 1969): Bronze, `silver.finals_mvp`, `gold.fact_finals_mvp`, `/award-winners` y `/players/{id}`; en la web, en premios, campeones, temporada y palmarés | F4 | Claude | Codex | en revisión (Codex + Antigravity) |
+| T-40 | Promedios por partido de cada jugador de los dos equipos en una serie de playoffs: API (`/playoffs/series/{series_id}/players`) y página de la serie | F4 | Claude | Codex | en revisión (Codex + Antigravity) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |
@@ -55,3 +56,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 ## Pendientes de datos
 - Seguimientos de Codex: discrepancias de robos y tapones en 1982-83; LAL con 15 robos frente a 11 pérdidas de PHI.
 - Ausencias: en 2021-22 faltan los DNP por decisión técnica en origen; en 2001, 593 partidos sin ausencias.
+- Ceros sin registrar en box scores anteriores a 1997: un equipo entero a 0 en un partido en rebotes, asistencias,
+  robos, pérdidas o tiros intentados (Mikan, 0 rebotes en tres partidos de 1951; casi todo antes de 1983). T-40 los
+  trata como nulos en los promedios de las series (`src/api/routes/playoffs.py`); falta llevar la regla a Silver para
+  que el box score de cada partido y `fact_team_game` dejen de mostrarlos como datos.
