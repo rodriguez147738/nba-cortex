@@ -59,13 +59,21 @@ test('equipo: los Warriors del 73-9', async ({ page }) => {
 
 test('playoffs: cuadro de 2016 y la serie de la final', async ({ page }) => {
   await page.goto('/playoffs/2016')
-  await expect(page.getByRole('heading', { level: 2 })).toHaveText([
+  await expect(page.getByRole('region', { name: 'Cuadro de playoffs' }).getByRole('heading', { level: 2 })).toHaveText([
     'Primera ronda', 'Semifinales de conferencia', 'Final de conferencia', 'Final',
   ])
+  // simulador: los Warriors del 73-9, favoritos al empezar; antes del séptimo de la Final, solo quedan dos
+  const odds = page.getByRole('table', { name: 'Probabilidad de superar cada ronda' })
+  await expect(odds.getByRole('row').nth(1)).toContainText('GSW')
+  await page.getByRole('combobox', { name: 'Simular desde' }).selectOption({ label: 'el 19 jun 2016, con lo jugado antes' })
+  await expect(page).toHaveURL(/desde=0041500407/)
+  await expect(odds.getByRole('row').nth(3).getByRole('cell').last()).toHaveText(/^0\s%$/)
   await page.getByRole('link', { name: 'Serie CLE-GSW: partidos' }).click()
   const rows = page.getByRole('table', { name: 'Partidos de la serie' }).getByRole('row')
   await expect(rows).toHaveCount(8)
   await expect(rows.last()).toContainText('CLE 4-3')
+  await expect(page.getByRole('columnheader', { name: 'Prob. CLE' })).toBeVisible()
+  await expect(rows.nth(5)).toContainText('%')
   // promedios de la serie: LeBron, el que más minutos jugó de CLE (29,7 puntos en 7 partidos)
   const lebron = page.getByRole('table', { name: 'Promedios · CLE' }).getByRole('row').nth(1)
   await expect(lebron).toContainText('LeBron James')

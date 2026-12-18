@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  ageOn, clock, day, DASH, height, int, isIsoDay, longDay, num, ordinal, pct, record, seasonLabel, signed, today, votes,
-  weight,
+  ageOn, clock, day, DASH, height, int, isIsoDay, longDay, num, ordinal, pct, prob, record, seasonLabel, signed, today,
+  votes, weight,
 } from './format'
 
 describe('números', () => {
   it('un dato que no existe es una raya, nunca un cero', () => {
-    for (const f of [num, int, pct, signed, clock, ordinal, height, weight, votes]) expect(f(null)).toBe(DASH)
+    for (const f of [num, int, pct, prob, signed, clock, ordinal, height, weight, votes]) expect(f(null)).toBe(DASH)
     expect(num(Number.NaN)).toBe(DASH)
     expect(record(null, 9)).toBe(DASH)
   })
@@ -22,6 +22,15 @@ describe('números', () => {
     expect(signed(0)).toBe('0,0')
     expect(record(73, 9)).toBe('73-9')
     expect(ordinal(1)).toBe('1.º')
+  })
+
+  it('probabilidades: lo seguro sin decimales y lo casi seguro sin redondear hasta ahí', () => {
+    expect(prob(0.5691)).toBe('56,9 %')
+    expect(prob(1)).toBe('100 %')
+    expect(prob(0)).toBe('0 %')
+    expect(prob(0.0001)).toBe('<0,1 %')
+    expect(prob(0.9999)).toBe('>99,9 %')
+    expect(prob(0.0005)).toBe('0,1 %')
   })
 
   it('votos: enteros sin decimales y los repartidos con el suyo, sin redondear', () => {

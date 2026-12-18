@@ -39,6 +39,17 @@ export function pct(x: Maybe): string {
   return isNumber(x) ? num(x * 100, 1) : DASH
 }
 
+/**
+ * Probabilidad de 0-1 con su signo (57,3 %). Lo seguro, sin decimales (100 %, 0 %: ronda ya ganada o eliminado); lo que
+ * no llega a una décima del todo o de nada no se redondea hasta ahí (<0,1 %, >99,9 %).
+ */
+export function prob(x: Maybe): string {
+  if (!isNumber(x)) return DASH
+  if (x > 0 && x < 0.0005) return '<0,1 %'
+  if (x < 1 && x > 0.9995) return '>99,9 %'
+  return `${num(x * 100, x === 0 || x === 1 ? 0 : 1)} %`
+}
+
 /** Con signo: +10,7 / −3,2 (diferencial, SRS, +/-). */
 export function signed(x: Maybe, digits = 1): string {
   if (!isNumber(x)) return DASH

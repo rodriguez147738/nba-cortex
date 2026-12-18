@@ -7,14 +7,18 @@ la API arrancada). Este documento fija las rutas, las reglas y el contenido. Cam
 una PR revisada por Codex.
 
 Arranque local: `uvicorn src.api.main:app --reload` → http://127.0.0.1:8000/docs. Variables opcionales:
-`NBA_CORTEX_GOLD_DB` (ruta de Gold) y `NBA_CORTEX_CORS_ORIGINS` (por defecto, el servidor de Vite en el puerto 5173).
+`NBA_CORTEX_GOLD_DB` (ruta de Gold), `NBA_CORTEX_ML_DIR` (salidas de los modelos, por defecto `data/ml`) y
+`NBA_CORTEX_CORS_ORIGINS` (por defecto, el servidor de Vite en el puerto 5173).
 La API mantiene Gold abierto en solo lectura: para reconstruirlo con el pipeline, párala antes y arráncala después.
+Las salidas de los modelos (parquet) se leen en cada petición: si falta una, sus rutas responden `503` con el comando
+que la genera, y el resto de la API sigue funcionando.
 
 **Implementado en T-13** (solo Gold): `/seasons`, `/games`, `/games/{game_id}`, `/players`, `/players/{player_id}`,
 `/teams/{team_abbr}/{season}`, `/playoffs/{season}` y `/leaders/{season}`, más `GET /health`. **En T-14**, para la
 web: `/seasons/{season}` (clasificación) y `/games/adjacent-days` (navegar entre días con partidos). **En T-36**:
 `/draft/{season}` y `/award-winners` (páginas del draft y de campeones y premios). **En T-40**:
-`/playoffs/series/{series_id}/players` (promedios de los jugadores en una serie). El resto de rutas dependen de las
+`/playoffs/series/{series_id}/players` (promedios de los jugadores en una serie). **En T-41**, sobre la salida del
+simulador (T-12): `/playoffs/{season}/odds` y `/playoffs/series/{series_id}/odds`. El resto de rutas dependen de las
 salidas de ML o del agente y llegan con sus tareas (T-12, T-20 a T-25, T-30 a T-32).
 
 **Tipos de la web**: `web/src/api/types.gen.ts` se genera desde estos esquemas con `python -m src.api.typescript`;
@@ -56,7 +60,8 @@ declara en `web/src/api/client.ts`.
 | `GET /players/{player_id}/similar?season=2016` | F7 | 10 vecinos con `similarity` |
 | `GET /teams/{team_abbr}/{season}` | F4 | balance, conferencia, puesto, plantilla con sus estadísticas, series de playoffs |
 | `GET /playoffs/{season}` | F1, F4 | cuadro: series con ronda, equipos, resultado y partidos |
-| `GET /playoffs/{season}/odds?scenario=base&from_game=0041700306` | F1, F6 | probabilidades por ronda de cada equipo. Sin `from_game`, desde el inicio; con él, desde ese partido. Rondas que no existían esa temporada: `null`. Escenario no disponible (`available = false`): `200` con `available: false`, `unavailable_reason` y sin probabilidades |
+| `GET /playoffs/{season}/odds?scenario=base&from_game=0041700316` | F1, F6 | probabilidad de cada equipo de superar cada ronda del cuadro real de esa temporada (`rounds[]`, de la primera a la Final, con su `depth_from_finals`) y el título: `teams[].p_win`, en el orden de `rounds` (la última es el título), de más a menos probable campeón. `null` en las rondas que el equipo no juega porque entró exento en una posterior. Se obtiene de los hitos del simulador (`docs/contratos_ml.md`): título = `p_champion`, final de conferencia = `p_finals`, semifinales = `p_conf_finals`, primera ronda = `p_round1` si el equipo la juega (`p_round2` no nula). Sin `from_game`, desde el inicio de los playoffs; con él, con lo jugado hasta el día anterior (`cutoff_date`; los partidos del mismo día comparten corte). `cutoffs[]`: cada día con partidos y su primer partido, para elegir desde cuándo simular. `scenario`: por ahora solo `base` (los *what-if* llegarán con F6, con `available: false` y `unavailable_reason` cuando no se puedan simular). Temporada sin simulación (1946-47, la temporada en curso) o partido sin corte → `404`; sin la salida del simulador → `503` |
+| `GET /playoffs/series/{series_id}/odds` | F1 | antes de cada partido de la serie (`games[]`), la probabilidad que daba el simulador de que la ganara quien la acabó ganando (`p_winner`), con lo jugado hasta el día anterior. La liguilla de 1954 → `404` (el simulador da la probabilidad de pasar de fase, en `/playoffs/1954/odds`) |
 | `GET /playoffs/series/{series_id}/players` | F4 | promedios por partido de cada jugador de los dos equipos en la serie (`teams[]`, el ganador primero): partidos jugados, minutos, puntos, tiros anotados e intentados, rebotes, asistencias, robos, tapones, pérdidas, faltas y +/-; porcentajes de tiro sobre el total de la serie. Un promedio es `null` si el dato falta en alguno de los partidos del jugador: rebotes ofensivos y defensivos, robos y tapones antes de 1974, pérdidas antes de 1978, triples antes de 1980 (la fuente pone 0), +/- antes de 1997 y lo que la fuente pone a 0 sin haberlo registrado: antes de 1997, un 0 en minutos (Jerry West, 49 puntos «en 0 minutos» en 1965); hasta 1982, un equipo entero a 0 en un partido en tiros intentados, rebotes (y su desglose), asistencias, robos, pérdidas o faltas, y en tapones si tampoco tiene robos (Mikan, 0 rebotes en tres partidos de 1951). Lo que consta junto a esos ceros se conserva: los tiros anotados sin sus intentos (Joe Fulks, 1947) y el desglose de rebotes que suma el total (Tom McMillen, 1976). Desde 1983 un 0 de equipo es un dato (Indiana, 0 robos en un partido de 1995) y desde 1997 también los minutos. Antes de 1983 quedan ceros que no se detectan: un dato anotado solo al líder del equipo (rebotes de Detroit en 1958) o un partido sin tapones con robos (Phoenix, 1979). Jugadores por minutos si constan los de todo el equipo; si no, por puntos. `games`: partidos de la serie; `games_with_box`: los que tienen estadísticas de los jugadores de ese equipo (sin ninguno, `players: []`, como en 25 series antiguas). Serie que no existe → `404` |
 | `GET /playoffs/series/{series_id}/importance` | F8 | importancia de cada jugador en la serie y dificultad |
 | `GET /playoffs/{season}/title-run` | F8 | jugadores más determinantes del campeón |

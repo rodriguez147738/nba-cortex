@@ -1,4 +1,4 @@
-import type { Series, SeriesGame } from '../api/types.gen'
+import type { OddsCutoff, OddsRound, Series, SeriesGame } from '../api/types.gen'
 import { winnerSide } from './games'
 import { roundLabel } from './labels'
 
@@ -38,6 +38,21 @@ export function bracketOrder(list: Round[]): Round[] {
     ordered[r] = { ...list[r], series: [...placed, ...pool] }
   }
   return ordered
+}
+
+/**
+ * Días desde los que se puede simular, sin el primero: sin nada jugado antes, es lo mismo que simular desde el inicio
+ * de los playoffs.
+ */
+export function laterCutoffs(cutoffs: OddsCutoff[]): OddsCutoff[] {
+  return cutoffs.slice(1)
+}
+
+/** Cabecera de la probabilidad de superar una ronda del simulador (la liguilla de 1954, pasar de ella); la Final es el título. */
+export function oddsHeader(round: OddsRound): { label: string; title: string } {
+  if (round.depth_from_finals === 0) return { label: 'Título', title: 'Probabilidad de ganar el título' }
+  const name = roundLabel(round.round_name)
+  return { label: name, title: `Probabilidad de superar la ronda: ${name.toLowerCase()}` }
 }
 
 export type SeriesRow = SeriesGame & { number: number; winner: string | null; standing: string }

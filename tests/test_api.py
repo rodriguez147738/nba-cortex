@@ -50,7 +50,8 @@ SCHEMA = {
                         "win_pct DOUBLE, mov DOUBLE, srs DOUBLE, off_rtg DOUBLE, def_rtg DOUBLE, net_rtg DOUBLE, "
                         "pace DOUBLE",
     "fact_playoff_series": "series_id VARCHAR, season BIGINT, stage VARCHAR, round_num BIGINT, round_name VARCHAR, "
-                           "winner_abbr VARCHAR, loser_abbr VARCHAR, winner_franchise_id BIGINT, "
+                           "depth_from_finals BIGINT, winner_abbr VARCHAR, loser_abbr VARCHAR, "
+                           "winner_franchise_id BIGINT, "
                            "loser_franchise_id BIGINT, winner_wins BIGINT, loser_wins BIGINT, "
                            "series_result VARCHAR, games BIGINT, start_date TIMESTAMP, end_date TIMESTAMP",
     "fact_award_vote": "season BIGINT, award VARCHAR, player_id VARCHAR, player_name VARCHAR, first_place_votes DOUBLE, "
@@ -180,7 +181,7 @@ DATA = {
     ],
     "fact_playoff_series": [
         {"series_id": "2016-R4-CLE-GSW", "season": 2016, "stage": "knockout", "round_num": 4, "round_name": "Finals",
-         "winner_abbr": "CLE", "loser_abbr": "GSW", "winner_franchise_id": CLE, "loser_franchise_id": GSW,
+         "depth_from_finals": 0, "winner_abbr": "CLE", "loser_abbr": "GSW", "winner_franchise_id": CLE, "loser_franchise_id": GSW,
          "winner_wins": 4, "loser_wins": 3, "series_result": "4-3", "games": 7,
          "start_date": dt.datetime(2016, 6, 2), "end_date": dt.datetime(2016, 6, 19)},
     ],
@@ -308,7 +309,8 @@ def test_openapi_declares_the_error_formats(client):
     assert schemas["HTTPValidationError"]["properties"]["detail"]["type"] == "array"
     assert schemas["ErrorMessage"]["properties"]["detail"]["type"] == "string"
     for path in ("/seasons/{season}", "/games/{game_id}", "/players/{player_id}", "/teams/{team_abbr}/{season}",
-                 "/playoffs/{season}", "/playoffs/series/{series_id}/players", "/leaders/{season}"):
+                 "/playoffs/{season}", "/playoffs/series/{series_id}/players", "/playoffs/{season}/odds",
+                 "/playoffs/series/{series_id}/odds", "/leaders/{season}"):
         responses = spec["paths"][V1 + path]["get"]["responses"]
         assert responses["404"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorMessage"), path
         assert "422" in responses, path
@@ -735,6 +737,87 @@ def test_series_players_keep_what_was_recorded_beside_the_zeros(tmp_path):
     assert (no_split["orb_per_g"], no_split["drb_per_g"], no_split["trb_per_g"]) == (None, None, 7.0)
     assert (blank["orb_per_g"], blank["drb_per_g"], blank["trb_per_g"]) == (0.0, 0.0, 0.0)
     assert no_split["fg_pct"] == pytest.approx(2 / 5)
+
+
+def _odds(team, champion, finals, conf_finals, round2, round1, from_game=None):
+    return {"season": 2016, "scenario_id": "base", "mode": "from_game" if from_game else "start",
+            "from_game_id": from_game, "team_abbr": team, "p_round1": round1, "p_round2": round2,
+            "p_conf_finals": conf_finals, "p_finals": finals, "p_champion": champion, "n_sims": 10_000,
+            "model_version": "playoff-sim-test"}
+
+
+@pytest.fixture(scope="module")
+def odds_client(tmp_path_factory):
+    """Sintético: cuadro de 2016 con primera ronda (CLE exento en ella), semifinales, final de conferencia y Final, y
+    la salida del simulador desde el inicio y desde los partidos 1 (2 jun) y 7 (19 jun) de la Final."""
+    import pandas as pd
+
+    g1 = "0041500401"
+    series = [
+        {"series_id": "2016-R1-GSW-HOU", "season": 2016, "stage": "knockout", "round_num": 1,
+         "round_name": "First Round", "depth_from_finals": 3, "winner_abbr": "GSW", "loser_abbr": "HOU"},
+        {"series_id": "2016-R2-CLE-ATL", "season": 2016, "stage": "knockout", "round_num": 2,
+         "round_name": "Conference Semifinals", "depth_from_finals": 2, "winner_abbr": "CLE", "loser_abbr": "ATL"},
+        {"series_id": "2016-R3-GSW-OKC", "season": 2016, "stage": "knockout", "round_num": 3,
+         "round_name": "Conference Finals", "depth_from_finals": 1, "winner_abbr": "GSW", "loser_abbr": "OKC"},
+        *DATA["fact_playoff_series"],
+        {"series_id": "1954-RR-MNL-ROC", "season": 1954, "stage": "round_robin", "round_num": 1,
+         "round_name": "Round Robin", "depth_from_finals": 2, "winner_abbr": "MNL", "loser_abbr": "ROC"},
+    ]
+    data = {**DATA, "fact_playoff_series": series,
+            "fact_game": [*DATA["fact_game"], {**DATA["fact_game"][0], "game_id": g1, "series_game_number": 1,
+                                               "game_date": dt.datetime(2016, 6, 2)}]}
+    root = tmp_path_factory.mktemp("odds")
+    (root / "ml" / "playoff_sim").mkdir(parents=True)
+    pd.DataFrame([
+        # GSW juega las cuatro rondas; CLE entra exento en semifinales: sin p_round2, y su p_round1 es esa ronda
+        _odds("GSW", 0.5, 0.6, 0.8, 0.8, 0.9), _odds("CLE", 0.4, 0.5, 0.7, None, 0.7),
+        _odds("HOU", 0.1, 0.2, 0.3, 0.3, 0.4),
+        _odds("CLE", 0.2, 1.0, 1.0, None, 1.0, from_game=g1), _odds("GSW", 0.8, 1.0, 1.0, 1.0, 1.0, from_game=g1),
+        _odds("CLE", 0.3, 1.0, 1.0, None, 1.0, from_game=G7), _odds("GSW", 0.7, 1.0, 1.0, 1.0, 1.0, from_game=G7),
+    ]).to_parquet(root / "ml" / "playoff_sim" / "odds.parquet", index=False)
+    with TestClient(create_app(make_gold(root / "gold.duckdb", data), root / "ml")) as c:
+        yield c
+
+
+def test_odds_win_probability_of_each_round_of_the_real_bracket(odds_client):
+    body = get(odds_client, "/playoffs/2016/odds")
+    assert [(r["round_num"], r["depth_from_finals"]) for r in body["rounds"]] == [(1, 3), (2, 2), (3, 1), (4, 0)]
+    assert (body["from_game"], body["cutoff_date"], body["n_sims"]) == (None, None, 10_000)
+    # por probabilidad de título; la primera ronda de CLE es nula (exento), no su p_round1
+    assert [(t["team_abbr"], t["p_win"]) for t in body["teams"]] == [
+        ("GSW", [0.9, 0.8, 0.6, 0.5]), ("CLE", [None, 0.7, 0.5, 0.4]), ("HOU", [0.4, 0.3, 0.2, 0.1])]
+    # un corte por día: el primer partido de cada uno
+    assert body["cutoffs"] == [{"game_id": "0041500401", "game_date": "2016-06-02"},
+                               {"game_id": G7, "game_date": "2016-06-19"}]
+
+
+def test_odds_from_a_game(odds_client):
+    body = get(odds_client, "/playoffs/2016/odds", from_game=G7)
+    assert (body["from_game"], body["cutoff_date"]) == (G7, "2016-06-19")
+    assert [(t["team_abbr"], t["p_win"][-1]) for t in body["teams"]] == [("GSW", 0.7), ("CLE", 0.3)]
+    get(odds_client, "/playoffs/2016/odds", 404, from_game="0041500402")  # sin simulación desde ese partido
+    get(odds_client, "/playoffs/1960/odds", 404)  # temporada sin simulación
+    get(odds_client, "/playoffs/1900/odds", 422)
+    errors(odds_client, "/playoffs/2016/odds", scenario="lillard")
+    errors(odds_client, "/playoffs/2016/odds", from_game="G7")
+
+
+def test_series_odds_before_each_game(odds_client):
+    body = get(odds_client, "/playoffs/series/2016-R4-CLE-GSW/odds")
+    assert (body["winner_abbr"], body["model_version"]) == ("CLE", "playoff-sim-test")
+    # la Final: la probabilidad de CLE de ganar la serie es la de ganar el título
+    assert [(g["series_game_number"], g["p_winner"]) for g in body["games"]] == [(1, 0.2), (7, 0.3)]
+    get(odds_client, "/playoffs/series/1954-RR-MNL-ROC/odds", 404)  # liguilla: no hay eliminatoria
+    get(odds_client, "/playoffs/series/2016-R1-XXX-YYY/odds", 404)
+
+
+def test_odds_without_the_simulator_output(tmp_path, gold_path):
+    """Sin el parquet del simulador, sus rutas dan 503 y el resto de la API sigue funcionando."""
+    with TestClient(create_app(gold_path, tmp_path)) as c:
+        assert "python -m src.ml.playoff_sim" in get(c, "/playoffs/2016/odds", 503)["detail"]
+        get(c, "/playoffs/series/2016-R4-CLE-GSW/odds", 503)
+        get(c, "/playoffs/2016")
 
 
 def test_leaders_per_game_apply_minimum_games(client):
