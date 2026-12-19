@@ -369,8 +369,9 @@ class PlayoffBracket(BaseModel):
 class SeriesPlayer(BaseModel):
     """Promedios por partido de un jugador en una serie. Cada promedio es null si el dato falta en alguno de sus
     partidos: rebotes ofensivos y defensivos, robos y tapones antes de 1974, pérdidas antes de 1978, triples antes de
-    1980, +/- antes de 1997 y, antes de 1997, lo que la fuente pone a 0 sin haberlo registrado (un 0 en minutos, o un
-    equipo entero a 0 en un partido en rebotes, asistencias, robos…)."""
+    1980, +/- antes de 1997 y lo que la fuente pone a 0 sin haberlo registrado: antes de 1997, un 0 en minutos; hasta
+    1982, un equipo entero a 0 en un partido en tiros intentados, rebotes, asistencias, robos, pérdidas o faltas (en
+    tapones, si tampoco tiene robos)."""
     player_id: str | None  # nulo si el jugador aún no tiene ficha en Basketball-Reference
     nba_person_id: int
     player_name: str
