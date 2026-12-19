@@ -31,6 +31,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-14 | Web (React + Vite + TypeScript) sobre la API: día, partido, jugador, equipo-temporada, cuadro de playoffs | F4 | Claude | Codex | hecha (PR #7) |
 | T-36 | Draft de cada año y campeones y premios (MVP, mejor defensor, novato, sexto hombre, más mejorado, Clutch): API (`/draft/{season}`, `/award-winners`) y web | F4 | Claude | Codex | hecha (PR #9) |
 | T-37 | MVP de las Finales (BBRef, desde 1969): Bronze, `silver.finals_mvp`, `gold.fact_finals_mvp`, `/award-winners` y `/players/{id}`; en la web, en premios, campeones, temporada y palmarés | F4 | Claude | Codex | en revisión (Codex + Antigravity) |
+| T-40 | Promedios por partido de cada jugador de los dos equipos en una serie de playoffs: API (`/playoffs/series/{series_id}/players`) y página de la serie | F4 | Claude | Codex | en revisión (Codex + Antigravity) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |
@@ -55,3 +56,14 @@ memoria y revisiones) · entrega final el 28-01-2027.
 ## Pendientes de datos
 - Seguimientos de Codex: discrepancias de robos y tapones en 1982-83; LAL con 15 robos frente a 11 pérdidas de PHI.
 - Ausencias: en 2021-22 faltan los DNP por decisión técnica en origen; en 2001, 593 partidos sin ausencias.
+- Ceros sin registrar en box scores hasta 1982: un equipo entero a 0 en un partido en rebotes, asistencias, robos,
+  pérdidas o tiros intentados (Mikan, 0 rebotes en tres partidos de 1951). T-40 los trata como nulos en los promedios
+  de las series (`src/api/routes/playoffs.py`); falta llevar la regla a Silver para que el box score de cada partido
+  y `fact_team_game` dejen de mostrarlos como datos.
+- Ceros que esa regla no detecta (revisiones de T-40), para conciliar en Silver con los totales de Basketball-Reference:
+  - Un dato anotado solo al líder del equipo y 0 a sus compañeros, en 1955-82: rebotes en `1958-R1-DET-CIN` (Clyde
+    Lovellette 0 frente a 21), asistencias en `1962-R1-DET-CIN` y pérdidas en `1981-R1-PHI-IND`.
+  - Tapones a 0 en partidos con robos: los dos equipos, en dos partidos de `1979-R3-SEA-PHO`; los box scores de
+    Phoenix en esos playoffs suman 79 tapones, frente a 93 en Basketball-Reference.
+- Jugadores de otro equipo: en `1983-R3-LAL-SAS`, el partido `0048200035` incluye a Corzine, Bratz y Olberding (de
+  Chicago esa temporada) en San Antonio, y sus jugadores suman 705 puntos en la serie frente a los 667 del equipo.
