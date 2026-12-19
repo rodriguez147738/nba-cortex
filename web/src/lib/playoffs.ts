@@ -48,6 +48,18 @@ export function laterCutoffs(cutoffs: OddsCutoff[]): OddsCutoff[] {
   return cutoffs.slice(1)
 }
 
+/**
+ * Opción del selector «Simular desde» que corresponde a lo que se ve: '' (el inicio) sin `?desde=` o desde el primer
+ * día (es lo mismo); el primer partido del día simulado, aunque `?desde=` sea otro partido de ese día (`cutoffDate`,
+ * el de la respuesta); y si no se sabe (cargando, o un partido sin simulación), el propio `?desde=`.
+ */
+export function cutoffOption(cutoffs: OddsCutoff[], fromGame: string | null, cutoffDate: string | null): string {
+  if (fromGame === null) return ''
+  const i = cutoffs.findIndex((c) => c.game_id === fromGame || c.game_date === cutoffDate)
+  if (i < 0) return fromGame
+  return i === 0 ? '' : cutoffs[i].game_id
+}
+
 /** Cabecera de la probabilidad de superar una ronda del simulador (la liguilla de 1954, pasar de ella); la Final es el título. */
 export function oddsHeader(round: OddsRound): { label: string; title: string } {
   if (round.depth_from_finals === 0) return { label: 'Título', title: 'Probabilidad de ganar el título' }

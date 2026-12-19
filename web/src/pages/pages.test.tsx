@@ -178,12 +178,42 @@ describe('playoffs', () => {
       .toEqual(['GSW', '100 %', '100 %', '100 %', '75,0 %']))
   })
 
+  it('simulador: desde otro partido de un día, el selector marca ese día', async () => {
+    mockApi({
+      '/playoffs/2016': playoffs2016, '/playoffs/2016/odds': odds2016,
+      '/playoffs/2016/odds?from_game=0041500408': { ...odds2016, from_game: '0041500408', cutoff_date: '2016-06-19' },
+    })
+    renderAt('/playoffs/2016?desde=0041500408')
+    await screen.findByRole('table', { name: 'Probabilidad de superar cada ronda' })
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Simular desde' })).toHaveValue('0041500407'))
+  })
+
+  it('simulador: desde un partido sin simulación, el aviso y el selector en ese partido', async () => {
+    mockApi({
+      '/playoffs/2016': playoffs2016, '/playoffs/2016/odds': odds2016,
+      '/playoffs/2016/odds?from_game=0041400401': {
+        status: 404, body: { detail: 'No hay simulación de 2016 desde el partido 0041400401' } },
+    })
+    renderAt('/playoffs/2016?desde=0041400401')
+    expect(await screen.findByText('No hay simulación de 2016 desde el partido 0041400401')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Simular desde' })).toHaveValue('0041400401')
+    expect(screen.getByRole('option', { name: 'el partido 0041400401' })).toBeDisabled()
+  })
+
   it('simulador: sin simulación de esa temporada, un aviso', async () => {
     mockApi({ '/playoffs/2016': playoffs2016,
       '/playoffs/2016/odds': { status: 404, body: { detail: 'No hay simulación de los playoffs de 2016' } } })
     renderAt('/playoffs/2016')
     expect(await screen.findByText('No hay simulación de los playoffs de 2016')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('simulador: sin su salida, un aviso para el lector y no para quien mantiene la API', async () => {
+    mockApi({ '/playoffs/2016': playoffs2016,
+      '/playoffs/2016/odds': { status: 503, body: { detail: 'Falta playoff_sim/odds.parquet: genera la simulación…' } } })
+    renderAt('/playoffs/2016')
+    expect(await screen.findByText('Las probabilidades del simulador no están disponibles ahora.')).toBeInTheDocument()
+    expect(screen.queryByText(/odds\.parquet/)).toBeNull()
   })
 
   it('la liguilla de 1954 se explica', async () => {

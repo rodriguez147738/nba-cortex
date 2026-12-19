@@ -9,7 +9,7 @@ import { filledStats, gameTag, ratio, shots, shotsPerGame, winnerSide } from './
 import { awardLabel, isStat, selectionLabel } from './labels'
 import { leadersQueryString, leaderValue, readLeadersQuery } from './leaders'
 import { draftText, honours, isTradedPart, isTradedTotal } from './players'
-import { bracketOrder, laterCutoffs, oddsHeader, rounds, seriesRows } from './playoffs'
+import { bracketOrder, cutoffOption, laterCutoffs, oddsHeader, rounds, seriesRows } from './playoffs'
 import { parseSeason, to } from './routes'
 import { playoffSummary, standingGroups, teamsWithoutRecord } from './teams'
 import { alnumCount, compareValues, decadeOf } from './text'
@@ -199,6 +199,19 @@ describe('playoffs', () => {
       ['Primera ronda', 'Semifinales de conferencia', 'Final de conferencia', 'Título'])
     expect(oddsHeader({ round_num: 1, round_name: 'Round Robin', depth_from_finals: 2 }).title)
       .toBe('Probabilidad de superar la ronda: liguilla')
+  })
+
+  it('simulador: la opción del selector es la del día que se ve', () => {
+    const c = odds2016.cutoffs
+    expect(cutoffOption(c, null, null)).toBe('')
+    expect(cutoffOption(c, '0041500407', null)).toBe('0041500407')
+    // desde el primer día es lo mismo que desde el inicio
+    expect(cutoffOption(c, '0041500111', null)).toBe('')
+    expect(cutoffOption(c, '0041500112', '2016-04-16')).toBe('')
+    // otro partido del 19 de junio: la opción de ese día
+    expect(cutoffOption(c, '0041500408', '2016-06-19')).toBe('0041500407')
+    // sin saber de qué día es (cargando, o un partido sin simulación): el propio partido
+    expect(cutoffOption(c, '0041400401', null)).toBe('0041400401')
   })
 })
 

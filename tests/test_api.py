@@ -813,11 +813,16 @@ def test_series_odds_before_each_game(odds_client):
 
 
 def test_odds_without_the_simulator_output(tmp_path, gold_path):
-    """Sin el parquet del simulador, sus rutas dan 503 y el resto de la API sigue funcionando."""
+    """Sin el parquet del simulador, o a medio escribir mientras se genera, sus rutas dan 503 y el resto de la API
+    sigue funcionando."""
     with TestClient(create_app(gold_path, tmp_path)) as c:
         assert "python -m src.ml.playoff_sim" in get(c, "/playoffs/2016/odds", 503)["detail"]
         get(c, "/playoffs/series/2016-R4-CLE-GSW/odds", 503)
         get(c, "/playoffs/2016")
+        (tmp_path / "playoff_sim").mkdir()
+        (tmp_path / "playoff_sim" / "odds.parquet").write_bytes(b"PAR1 a medio escribir")
+        assert "se está generando" in get(c, "/playoffs/2016/odds", 503)["detail"]
+        get(c, "/playoffs/series/2016-R4-CLE-GSW/odds", 503)
 
 
 def test_leaders_per_game_apply_minimum_games(client):

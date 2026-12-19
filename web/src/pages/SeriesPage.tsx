@@ -26,7 +26,8 @@ function columns(s: Series, season: number, odds: SeriesOdds | null): Column<Ser
   const chance: Column<SeriesRow>[] = odds && odds.games.some((g) => g.p_winner !== null) ? [{
     key: 'odds', label: `Prob. ${s.winner_abbr}`, numeric: true, value: (g) => before.get(g.game_id) ?? null,
     title: `Probabilidad de que ${s.winner_abbr} ganara la serie antes de este partido, según el simulador`,
-    render: (g) => prob(before.get(g.game_id)),
+    // antes de un partido la serie sigue abierta: un 0 o un 1 de las simulaciones no es seguro
+    render: (g) => prob(before.get(g.game_id), true),
   }] : []
   return [
     { key: 'n', label: 'Partido', numeric: true, value: (g) => g.number },
@@ -147,7 +148,8 @@ function SeriesView({ s, season }: { s: Series; season: number }) {
       {odds && rows.length > 0 && odds.games.some((g) => g.p_winner !== null) && (
         <p className="section-note">
           Prob. {s.winner_abbr}: la que le daba el simulador de ganar la serie antes de cada partido, en{' '}
-          {int(odds.n_sims)} simulaciones con los resultados hasta el día anterior (modelo {odds.model_version}).{' '}
+          {int(odds.n_sims)} simulaciones con los resultados hasta el día anterior (modelo {odds.model_version}). Si
+          la ganó en todas o en ninguna, &gt;99,9 % o &lt;0,1 %: la serie aún no estaba decidida.{' '}
           <Link to={to.playoffs(season)}>Probabilidades de todos los equipos</Link>
         </p>
       )}

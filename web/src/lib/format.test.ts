@@ -31,6 +31,9 @@ describe('números', () => {
     expect(prob(0.0001)).toBe('<0,1 %')
     expect(prob(0.9999)).toBe('>99,9 %')
     expect(prob(0.0005)).toBe('0,1 %')
+    expect(prob(0.9995)).toBe('>99,9 %')
+    // lo que aún no se ha decidido nunca es seguro: 0 y 1 de las simulaciones se quedan en casi
+    expect([prob(0, true), prob(1, true), prob(0.5691, true)]).toEqual(['<0,1 %', '>99,9 %', '56,9 %'])
   })
 
   it('votos: enteros sin decimales y los repartidos con el suyo, sin redondear', () => {

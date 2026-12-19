@@ -39,15 +39,19 @@ export function pct(x: Maybe): string {
   return isNumber(x) ? num(x * 100, 1) : DASH
 }
 
+const ALMOST_NEVER = '<0,1\u00a0%'
+const ALMOST_SURE = '>99,9\u00a0%'
+
 /**
- * Probabilidad de 0-1 con su signo (57,3 %). Lo seguro, sin decimales (100 %, 0 %: ronda ya ganada o eliminado); lo que
- * no llega a una décima del todo o de nada no se redondea hasta ahí (<0,1 %, >99,9 %).
+ * Probabilidad de 0-1 con su signo (57,3 %). 0 y 1, sin decimales (0 %, 100 %: en ninguna o en todas las
+ * simulaciones); lo que no llega a una décima de nada o del todo no se redondea hasta ahí (<0,1 %, >99,9 %). Con
+ * `open`, algo aún por decidir (una serie antes de un partido): ni el 0 ni el 1 de un Montecarlo son seguros.
  */
-export function prob(x: Maybe): string {
+export function prob(x: Maybe, open = false): string {
   if (!isNumber(x)) return DASH
-  if (x > 0 && x < 0.0005) return '<0,1 %'
-  if (x < 1 && x > 0.9995) return '>99,9 %'
-  return `${num(x * 100, x === 0 || x === 1 ? 0 : 1)} %`
+  if (x < 0.0005 && (x > 0 || open)) return ALMOST_NEVER
+  if (x >= 0.9995 && (x < 1 || open)) return ALMOST_SURE
+  return `${num(x * 100, x === 0 || x === 1 ? 0 : 1)}\u00a0%`
 }
 
 /** Con signo: +10,7 / −3,2 (diferencial, SRS, +/-). */
