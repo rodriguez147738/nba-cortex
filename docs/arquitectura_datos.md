@@ -198,28 +198,37 @@ de tiro), se leen directamente de Bronze con DuckDB.
 - **Quintetos en pista** (`silver.lineup_stints`, 1997+, T-38): un tramo por cada trozo de partido con los mismos diez
   jugadores, con sus puntos y posesiones. Las reglas están en el docstring de `src/silver/lineups.py`; las que importan
   al usarlo:
-  - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos.
-    Es el criterio del +/- oficial: con él cuadra el +/- de ≥98 % de los jugadores de cada temporada; dándolos a
-    quien está en pista al lanzarlos, solo el de 33-42 %.
-  - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola, los tiros libres técnicos y
-    los que conservan la posesión (flagrante, *clear path*) no cierran ninguna, y el rebote tras fallar un tiro libre
-    que no es el último no cuenta.
-  - **Validación por partido**, sin descartar nada: `game_validated` (minutos ±1 y +/- exacto de cada jugador frente
-    al box score) y `possessions_validated` (posesiones a menos del 8 % de la estimación del box score). Para el RAPM,
-    filtrar por ellas.
-  - **Partidos que faltan** (100 de 38.378 en 1997-2027, 0,3 %): 3 sin jugada a jugada; 21 con un marcador final que
-    no cuadra con el del partido (jugada a jugada cortado en origen en 9 partidos de 2019-20, marcadores erróneos o
-    puntos que faltan), y 76 con un cambio que no se puede resolver (quinteto imposible).
-  - **Validación medida** (1997-2027): `game_validated` 97,4 % (mínimo: 89,2 % en la regular de 2017-18, con los
-    fallos concentrados al principio de la temporada) y `possessions_validated` 98,7 %; las dos a la vez, 96,1 %. El
-    primer tramo coincide con los titulares del box score en todos los partidos (en parte por construcción: si falta
-    un titular del primer periodo, se prefiere a los del box score).
-  - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos. Hay tramos de 0 segundos con puntos
-    (853 de 1,14 M: técnicos lanzados tras un cambio) y tramos con puntos y 0 posesiones (8.274: el tiro libre va al
-    tramo de la falta y la posesión se cierra después, en el siguiente); 10 tramos tienen puntos negativos (correcciones
-    del marcador). `home_score_start` suma los puntos apuntados a los tramos anteriores, que no siempre es el marcador
-    del instante en que empieza el tramo. Solo 7 jugadores (250 tramos) no tienen `player_id`: dos de 1997 y cinco
-    novatos de 2027; ningún `player_id` aparece con dos IDs NBA.
+  - **Marcador**: el máximo hasta cada jugada del de las jugadas anotadas. Otras filas (inicio y fin de periodo,
+    cambios, revisiones) traen a veces un marcador atrasado y dos canastas pueden venir en orden inverso. Tomando el
+    marcador de cada fila, retrocedía en algunos partidos, y en 2017-18 solo validaba el 89,8 % de ellos (ahora, el
+    96,6 %).
+  - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos, y
+    la posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival). Es el criterio del
+    +/- oficial: con él cuadra el +/- de ≥98 % de los jugadores de cada temporada; dándolos a quien está en pista al
+    lanzarlos, solo el de 33-42 %.
+  - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola; los tiros libres técnicos y
+    los que conservan la posesión (flagrante, *clear path*, falta lejos del balón, saque de banda) no cierran ninguna;
+    el rebote solo cierra justo después de un fallo vivo (no tras otro rebote, una canasta o un técnico fallado).
+  - **Validación por partido**, sin descartar nada. `game_validated`: minutos ±1 y +/- exacto de cada jugador frente al
+    box score, y nadie hace una jugada a mitad de un tramo en el que no está en pista. `possessions_validated`: las
+    posesiones de cada equipo, como mucho un 8 % lejos de la estimación del box score, y las de los dos equipos, a una
+    por periodo como mucho. Para el RAPM, filtrar por las dos.
+  - **Partidos que faltan** (95 de 38.378 en 1997-2027, 0,25 %): 3 sin jugada a jugada (uno es el play-in de 2020
+    `0051900111`); 15 con un marcador final que no cuadra con el del partido (9 partidos de 2019-20 con el jugada a
+    jugada cortado en origen, y marcadores erróneos o puntos que faltan en origen), y 77 con un cambio que no se puede
+    resolver (quinteto imposible).
+  - **Validación medida** (1997-2027): `game_validated` 98,4 % y `possessions_validated` 98,7 %; las dos a la vez,
+    97,2 %. Mínimos por temporada regular: 93,5 % (2022-23) y 98,0 % (1997-98). En los playoffs de 2000-01,
+    `possessions_validated` baja al 84,5 % porque el box score trae las pérdidas infladas en 20 partidos de equipo
+    (30 por equipo en `0040000047`, con 14 y 13 en el jugada a jugada); el conteo de posesiones es coherente entre
+    los dos equipos. El primer tramo coincide con los titulares del box score en todos los partidos (en parte por
+    construcción: si falta un titular del primer periodo, se prefiere a los del box score).
+  - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos, y filtrar por las dos validaciones. Hay
+    tramos de 0 segundos con puntos (871 de 1,14 M: técnicos lanzados tras un cambio) o con posesiones (976) y tramos
+    con puntos y 0 posesiones (2.452); los puntos nunca son negativos. `home_score_start` suma los puntos apuntados a
+    los tramos anteriores, que no siempre es el marcador del instante en que empieza el tramo. Solo 7 jugadores (258
+    apariciones en tramos) no tienen `player_id`: dos de 1997 y cinco novatos de 2027; ningún `player_id` aparece con
+    dos IDs NBA.
 - **Clasificación final** (`silver.team_standings`, 1947-2026):
   - Hasta 1970 no había conferencias: la liga se dividía en "divisiones" (Eastern, Western y, en 1949-50, Central) que
     hacían su papel. `conference` y `conference_rank` son nulos y `division` lleva ese grupo.

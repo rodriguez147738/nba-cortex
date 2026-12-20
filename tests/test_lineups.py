@@ -6,13 +6,16 @@ import pytest
 
 from src.silver.lineups import (
     COLUMNS,
+    _causing_foul,
     credit_segments,
     infer_starters,
     match_player_name,
     merge_segments,
+    possession_credit,
     possession_ends,
     reconstruct,
     resolve_by_evidence,
+    retained_free_throws,
     run_lineups,
     segment_ids,
     to_table,
@@ -21,9 +24,9 @@ from src.silver.schemas import LINEUP_STINTS, validate
 
 HOME, AWAY = 1, 2
 GID = "0021400001"
-DEFAULTS = dict(game_id=GID, period=1, v3=True, paired=True, elapsed=0.0, kind="other", made=pd.NA, team=pd.NA,
-                person=pd.NA, sub_out=pd.NA, sub_in=pd.NA, sub_in_name=None, ft_n=pd.NA, ft_of=pd.NA, ft_type=None,
-                reb_type=None, tech_foul=False, pts=0)
+DEFAULTS = {"game_id": GID, "period": 1, "v3": True, "paired": True, "elapsed": 0.0, "kind": "other", "made": pd.NA,
+            "team": pd.NA, "person": pd.NA, "sub_out": pd.NA, "sub_in": pd.NA, "sub_in_name": None, "ft_n": pd.NA,
+            "ft_of": pd.NA, "ft_type": None, "reb_type": None, "tech_foul": False, "foul_sub": None, "pts": 0}
 
 
 def _events(rows: list[dict]) -> pd.DataFrame:
@@ -129,12 +132,64 @@ def test_possession_ends():
         _ev("fg", 700, AWAY, 21, made=False),                        # 12: fallo y se acaba el periodo: cierra
         _ev("fg", 725, HOME, 11, made=True, period=2),               # 13: canasta (periodo 2)
         _ev("foul", 1400, AWAY, 21, period=2),                       # 14: nada abierto al final
+        # el rebote solo cierra justo después de un fallo vivo (revisiones de Codex y Antigravity)
+        _ev("fg", 1450, HOME, 11, made=True, period=3),              # 15: cierra local
+        _ev("reb", 1451, AWAY, 21, reb_type="defensive", period=3),  # 16: tras una canasta: nada
+        _ev("fg", 1460, AWAY, 21, made=False, period=3),             # 17
+        _ev("reb", 1461, HOME, 12, reb_type="defensive", period=3),  # 18: cierra visitante
+        _ev("reb", 1461, HOME, 12, reb_type="defensive", period=3),  # 19: repetido: nada
+        _ev("fg", 1470, HOME, 11, made=False, period=3),             # 20
+        _ev("reb", 1471, AWAY, 22, reb_type="defensive", period=3),  # 21: cierra local
+        _ev("fg", 1475, AWAY, 22, made=True, period=3),              # 22: cierra visitante
+        _ev("ft", 1475, HOME, 13, made=False, ft_type="technical", ft_n=1, ft_of=1, period=3),  # 23: técnico fallado
+        _ev("reb", 1475, AWAY, None, reb_type="defensive", period=3),  # 24: rebote de equipo del técnico: nada
+        _ev("fg", 1480, HOME, 11, made=True, period=3),              # 25: canasta y adicional, con un técnico
+        _ev("ft", 1480, AWAY, 23, made=True, ft_type="technical", ft_n=1, ft_of=1, period=3),  # 26: en medio
+        _ev("ft", 1480, HOME, 11, made=True, ft_n=1, ft_of=1, period=3),  # 27: cierra local (una sola vez)
     ]
     ev = _events(rows)
     opponent = ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64")
     ends = possession_ends(ev, opponent)
-    expected = [None, HOME, None, None, None, AWAY, None, None, None, None, None, HOME, AWAY, HOME, None]
+    expected = [None, HOME, None, None, None, AWAY, None, None, None, None, None, HOME, AWAY, HOME, None,
+                HOME, None, None, AWAY, None, None, HOME, AWAY, None, None, None, None, HOME]
     assert [None if pd.isna(v) else int(v) for v in ends] == expected
+
+
+def test_subs_at_different_times_are_different_batches():
+    """Dos cambios seguidos sin jugadas entre ellos, pero con el reloj distinto, son dos tramos (Antigravity)."""
+    ev = _events([_ev("sub", 100, HOME, 15, sub_out=15), _ev("sub", 100, HOME, 16, sub_in=16),
+                  _ev("sub", 119, HOME, 14, sub_out=14), _ev("sub", 119, HOME, 17, sub_in=17)])
+    assert segment_ids(ev).tolist() == [1, 1, 2, 2]
+
+
+def test_free_throw_trip_possession_goes_to_the_stint_of_the_foul():
+    """Último tiro libre fallado y rebote defensivo tras un cambio: la posesión va al tramo de la falta, como los
+    puntos del primer tiro libre (si no, ese tramo tendría puntos y 0 posesiones)."""
+    ev = _events([
+        _ev("foul", 50, AWAY, 21),
+        _ev("sub", 50, HOME, 15, sub_out=15), _ev("sub", 50, HOME, 16, sub_in=16),
+        _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2),
+        _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2),
+        _ev("reb", 51, AWAY, 22, reb_type="defensive"),
+    ])
+    ev["seg"] = segment_ids(ev)
+    ev["credit_seg"] = credit_segments(ev, pd.Series(HOME, index=ev.index))
+    ev["poss_end"] = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
+    assert ev["poss_end"].iloc[5] == HOME and ev["seg"].iloc[5] == 1
+    assert possession_credit(ev).tolist() == [0, 1, 1, 0, 0, 0]
+
+
+def test_old_format_away_from_play_free_throw_keeps_the_ball():
+    """Formato antiguo: el tiro libre de una falta lejos del balón no trae nada especial en su fila; la falta sí."""
+    ev = _events([
+        _ev("foul", 100, AWAY, 21, foul_sub="Away From Play", v3=False, paired=False),
+        _ev("ft", 100, HOME, 12, made=True, ft_n=1, ft_of=1, v3=False, paired=False),
+        _ev("foul", 200, AWAY, 21, foul_sub="Shooting", v3=False, paired=False),
+        _ev("ft", 200, HOME, 12, made=True, ft_n=1, ft_of=1, v3=False, paired=False),
+    ])
+    ev["seg"] = segment_ids(ev)
+    _, cause = _causing_foul(ev, pd.Series(HOME, index=ev.index))
+    assert retained_free_throws(ev, cause).tolist() == [False, True, False, False]
 
 
 def test_infer_starters_and_impossible_subs():
@@ -172,10 +227,11 @@ def test_merge_segments():
 
 # --- Partido completo --------------------------------------------------------------------------------------------------
 
-def _game(old_format: bool):
+def _game(old_format: bool, late_play: bool = False):
     """Un periodo: canasta local; falta visitante, cambio local (15 por 16) y dos tiros libres anotados; triple
-    visitante. Los tiros libres son del primer tramo, aunque se lancen después del cambio."""
-    fmt = dict(v3=not old_format, paired=not old_format)
+    visitante. Los tiros libres son del primer tramo, aunque se lancen después del cambio. Con `late_play`, 15 hace
+    una jugada a mitad del segundo tramo, cuando ya no está en pista."""
+    fmt = {"v3": not old_format, "paired": not old_format}
     starters = [_ev("court", 1, HOME, p, **fmt) for p in (11, 12, 13, 14, 15)]
     starters += [_ev("court", 1, AWAY, p, **fmt) for p in (21, 22, 23, 24, 25)]
     if old_format:   # una fila por cambio, con quien entra solo en la descripción
@@ -185,6 +241,7 @@ def _game(old_format: bool):
     rows = starters + [_ev("fg", 100, HOME, 11, made=True, pts=2, **fmt), _ev("foul", 200, AWAY, 21, **fmt)] + sub + [
         _ev("ft", 200, HOME, 12, made=True, ft_n=1, ft_of=2, pts=1, **fmt),
         _ev("ft", 200, HOME, 12, made=True, ft_n=2, ft_of=2, pts=1, **fmt),
+    ] + ([_ev("court", 300, HOME, 15, **fmt)] if late_play else []) + [
         _ev("fg", 400, AWAY, 22, made=True, pts=3, **fmt),
     ]
     events = _events(rows)
@@ -217,7 +274,8 @@ def test_reconstruct_game(old_format):
 def test_table_contract():
     events, people, games, roster, team_box = _game(False)
     stints, _ = reconstruct(events, people, games, roster, team_box)
-    meta = games.assign(season=2015, season_type="regular", home_team_abbr="AAA", away_team_abbr="BBB")
+    meta = games.assign(season=2015, season_type="regular", game_date=pd.Timestamp("2014-10-28"),
+                        home_team_abbr="AAA", away_team_abbr="BBB")
     xref = {p: f"player{p:02d}" for p in range(11, 26) if p != 25}   # 25 sin cruce con BBRef: player_id nulo
     table = to_table(stints, meta, xref)
     assert table.columns.tolist() == COLUMNS
@@ -230,6 +288,12 @@ def test_table_contract():
         validate("lineup_stints", LINEUP_STINTS, broken)
     with pytest.raises(RuntimeError):
         validate("lineup_stints", LINEUP_STINTS, table.assign(stint_number=[1, 3]))
+    # un hueco y un solapamiento que se compensan no pasan (Codex); ni un primer tramo que no empieza 0-0
+    shifted = table.assign(start_seconds=[0.0, 190.0], duration_seconds=[200.0, 530.0])
+    with pytest.raises(RuntimeError):
+        validate("lineup_stints", LINEUP_STINTS, shifted)
+    with pytest.raises(RuntimeError):
+        validate("lineup_stints", LINEUP_STINTS, table.assign(home_score_start=[1, 5], score_diff_start=[1, 5]))
 
 
 def test_reconstruct_flags_wrong_plus_minus_and_bad_score():
@@ -237,6 +301,9 @@ def test_reconstruct_flags_wrong_plus_minus_and_bad_score():
     roster.loc[roster["nba_person_id"].eq(16), "plus_minus"] = -1
     stints, _ = reconstruct(events, people, games, roster, team_box)
     assert not stints["game_validated"].any()
+    # alguien que juega a mitad de un tramo sin estar en pista: minutos y +/- cuadran, pero no se valida (Codex)
+    stints, _ = reconstruct(*_game(False, late_play=True))
+    assert not stints["game_validated"].any() and stints["possessions_validated"].all()
     _, status = reconstruct(events, people, games.assign(home_pts=5), roster, team_box)
     assert status["status"].tolist() == ["score_mismatch"]
 
@@ -259,6 +326,7 @@ def _pbp_row(game, n, atype, clock, person=None, team=None, sub="", descriptor=N
     return {"gameId": game, "period": 1, "actionType": atype, "subType": sub, "descriptor": descriptor,
             "description": desc, "clock": clock, "actionNumber": n, "orderNumber": n if game.startswith("00223") else None,
             "actionId": n, "teamId": team, "personId": person, "scoreHome": home, "scoreAway": away,
+            "playerteamId": ids.pop("playerteam", None),
             "shotResult": ids.pop("shot", None), **{c: ids.get(c) for c in (
                 "assistPersonId", "blockPersonId", "foulDrawnPersonId", "jumpBallWonPersonId", "jumpBallLostPersonId",
                 "subsInPersonId")}}
@@ -294,6 +362,12 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
                  shot="Made", home=3, away=0),
         _pbp_row(new, 6, "foul", "PT08M00.00S", "21", t_away, sub="technical", descriptor="defensive-3-second",
                  home=3, away=0),
+        # marcador atrasado en una fila que no es de anotación: no cuenta (Antigravity)
+        _pbp_row(new, 7, "stoppage", "PT07M00.00S", home=1, away=0),
+        # desde 2024-25: jugada de equipo sin `teamId`, con el equipo en `playerteamId` (Codex y Antigravity)
+        _pbp_row(new, 8, "turnover", "PT06M00.00S", "0", None, sub="shot clock", home=3, away=0, playerteam=t_away),
+        # desde 2025-26: tiro desesperado sobre la bocina
+        _pbp_row(new, 9, "heave", "PT00M00.50S", "21", t_away, home=3, away=0),
         # principios de 2019-20: formato moderno con una sola fila por cambio
         _pbp_row(hybrid, 1, "substitution", "PT11M00.00S", "15", t_home, sub="out",
                  desc="[ATL] substitution O'Neale replaced by Ingles", subsInPersonId="16"),
@@ -336,6 +410,10 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     assert (n.loc[2, "sub_out"], n.loc[3, "sub_in"]) == (15, 16) and pd.isna(n.loc[2, "sub_in"])
     assert n.loc[5, "ft_type"] == "retain" and n.loc[6, "tech_foul"] and n.loc[6, "court"]
     assert {12, 21} <= set(n_people["person"])
+    assert n["home_score"].tolist() == [0, 0, 0, 2, 3, 3, 3, 3, 3]
+    assert n.loc[8, "kind"] == "tov" and n.loc[8, "team"] == int(t_away) and pd.isna(n.loc[8, "person"])
+    assert n.loc[9, "kind"] == "fg" and not n.loc[9, "made"]
+    assert o.loc[2, "foul_sub"] == "Personal" and pd.isna(o.loc[1, "foul_sub"])
 
     h, _ = ev[2020]
     assert h["v3"].all() and not h["paired"].any()

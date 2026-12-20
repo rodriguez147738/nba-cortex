@@ -947,14 +947,16 @@ def test_lineup_stints(gold):
     """Quintetos en pista (T-38): cada partido reconstruido cuadra con su marcador y su duración, el primer tramo son
     los titulares del box score y la cobertura y la validación por temporada no bajan de lo medido."""
     persons = ", ".join(f"{s}_nba_person_{k}" for s in ("home", "away") for k in range(1, 6))
-    # cada partido: puntos de sus tramos = marcador final, del segundo 0 al final de su último periodo y sin huecos
+    # cada partido: puntos de sus tramos = marcador final, del segundo 0 al final de su último periodo, sin huecos y
+    # con la fecha del partido
     broken = q(gold, """
         WITH s AS (SELECT game_id, SUM(home_pts) AS h, SUM(away_pts) AS a, SUM(duration_seconds) AS d,
-                          MIN(start_seconds) AS st, MAX(end_seconds) AS en, MAX(period) AS p
+                          MIN(start_seconds) AS st, MAX(end_seconds) AS en, MAX(period) AS p,
+                          MIN(game_date) AS d1, MAX(game_date) AS d2
                    FROM fact_lineup_stint GROUP BY 1)
         SELECT COUNT(*) FROM s JOIN fact_game g USING (game_id)
         WHERE h <> g.home_pts OR a <> g.away_pts OR st <> 0 OR en <> 2880 + 300 * GREATEST(p - 4, 0)
-           OR ABS(d - en) > 1e-6""")
+           OR ABS(d - en) > 1e-6 OR d1 <> g.game_date OR d2 <> g.game_date""")
     assert broken[0][0] == 0
     # el marcador al empezar cada tramo es el del final del anterior
     jumps = q(gold, """SELECT COUNT(*) FROM (
@@ -972,21 +974,22 @@ def test_lineup_stints(gold):
                                    FROM f LEFT JOIN b USING (game_id, nba_person_id)
                                    WHERE game_id IN (SELECT game_id FROM ten) GROUP BY 1)""")[0][0]
     assert first == 1
-    # cobertura (partidos con tramos / partidos de fact_game) y validación. Medido en 1997-2027: cobertura 99,74 %
-    # (faltan 3 sin jugada a jugada, 21 con un marcador que no cuadra y 76 con un cambio sin resolver);
-    # game_validated 97,4 % (mínimo 89,2 % en la regular de 2017-18) y possessions_validated 98,7 %
+    # cobertura (partidos con tramos / partidos de fact_game) y validación. Medido en 1997-2027: cobertura 99,75 %
+    # (faltan 3 sin jugada a jugada, 15 con un marcador que no cuadra y 77 con un cambio sin resolver);
+    # game_validated 98,4 % y possessions_validated 98,7 %. Mínimos de la regular: 93,5 % y 98,0 %; de los playoffs:
+    # 94,0 % y 84,5 % (2000-01, con las pérdidas del box score infladas en 20 partidos de equipo)
     games = """SELECT g.season, g.season_type, s.game_id IS NOT NULL AS covered, s.game_validated AS gv,
                       s.possessions_validated AS pv
                FROM fact_game g LEFT JOIN (SELECT DISTINCT game_id, game_validated, possessions_validated
                                            FROM fact_lineup_stint) s USING (game_id)
                WHERE g.season >= 1997"""
     total = q(gold, f"SELECT AVG(covered::INT), AVG(gv::INT), AVG(pv::INT) FROM ({games})")[0]
-    assert total[0] > 0.997 and total[1] > 0.96 and total[2] > 0.98
+    assert total[0] > 0.997 and total[1] > 0.98 and total[2] > 0.98
     assert q(gold, "SELECT MIN(season), MAX(season) FROM fact_lineup_stint")[0] == (1997, paths.LAST_COMPLETE_SEASON + 1)
     # por temporada (los playoffs, con ~85 partidos, admiten más margen; el play-in, con 6, no se mira por separado)
     low = q(gold, f"""SELECT season, season_type, AVG(covered::INT), AVG(gv::INT), AVG(pv::INT) FROM ({games}) GROUP BY ALL
-                      HAVING (season_type = 'regular' AND (AVG(covered::INT) < 0.98 OR AVG(gv::INT) < 0.85
-                                                           OR AVG(pv::INT) < 0.9))
+                      HAVING (season_type = 'regular' AND (AVG(covered::INT) < 0.98 OR AVG(gv::INT) < 0.92
+                                                           OR AVG(pv::INT) < 0.96))
                           OR (season_type = 'playoffs' AND (AVG(covered::INT) < 0.95 OR AVG(gv::INT) < 0.9
                                                             OR AVG(pv::INT) < 0.8))""")
     assert low == []

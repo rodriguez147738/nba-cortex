@@ -164,12 +164,27 @@ LINEUP_PLAYERS = [f"{s}_nba_person_{k}" for s in ("home", "away") for k in range
 
 
 def _stints_in_order(d: pd.DataFrame) -> bool:
-    """Tramos numerados 1..n en cada partido, sin huecos, y en orden de juego (periodo y segundo de inicio)."""
+    """Tramos numerados 1..n en cada partido y seguidos: cada uno empieza donde acaba el anterior (el primero, en el
+    segundo 0), en el mismo periodo o en el siguiente."""
     g = d.sort_values(["game_id", "stint_number"])
     numbered = g["stint_number"].eq(g.groupby("game_id").cumcount() + 1)
-    prev = g.groupby("game_id")[["period", "start_seconds"]].shift()
-    ordered = (g["period"] > prev["period"]) | ((g["period"] == prev["period"]) & (g["start_seconds"] >= prev["start_seconds"]))
-    return bool(numbered.all() and (ordered | prev["period"].isna()).all())
+    prev = g.groupby("game_id")[["period", "end_seconds"]].shift()
+    first = prev["period"].isna()
+    chained = ((g["start_seconds"] - prev["end_seconds"]).abs().le(1e-6)
+               & (g["period"] - prev["period"]).isin([0, 1]))
+    return bool(numbered.all() and g.loc[first, "start_seconds"].eq(0).all() and chained[~first].all())
+
+
+def _scores_chained(d: pd.DataFrame) -> bool:
+    """El marcador al empezar cada tramo es el del final del anterior (0-0 en el primero)."""
+    g = d.sort_values(["game_id", "stint_number"])
+    first = g["stint_number"].eq(1)
+    ok = True
+    for side in ("home", "away"):
+        end = (g[f"{side}_score_start"] + g[f"{side}_pts"]).groupby(g["game_id"]).shift()
+        ok &= bool(g.loc[first, f"{side}_score_start"].eq(0).all() and g.loc[~first, f"{side}_score_start"]
+                   .eq(end[~first]).all())
+    return ok
 
 
 LINEUP_STINTS = DataFrameSchema(
@@ -177,6 +192,7 @@ LINEUP_STINTS = DataFrameSchema(
         "game_id": Column(str, Check.str_length(10, 10)),
         "season": Column(int, Check.in_range(FIRST_LINEUP_SEASON, LAST_COMPLETE_SEASON + 1)),
         "season_type": SEASON_TYPE,
+        "game_date": Column(None, Check(lambda s: pd.api.types.is_datetime64_any_dtype(s), error="game_date sin tipo fecha")),
         "stint_number": Column("int64", Check.ge(1)),
         "period": Column("int64", Check.in_range(1, 10)),
         "start_seconds": Column(float, Check.ge(0)),
@@ -191,9 +207,9 @@ LINEUP_STINTS = DataFrameSchema(
         "home_score_start": Column("int64", Check.ge(0)),
         "away_score_start": Column("int64", Check.ge(0)),
         "score_diff_start": Column("int64"),
-        # puede ser negativo: el marcador a veces se corrige hacia abajo en el jugada a jugada
-        "home_pts": Column("int64"),
-        "away_pts": Column("int64"),
+        # nunca negativos: el marcador de lineups.py es el máximo hasta cada jugada de las jugadas anotadas
+        "home_pts": Column("int64", Check.ge(0)),
+        "away_pts": Column("int64", Check.ge(0)),
         "home_poss": Column("int64", Check.ge(0)),
         "away_poss": Column("int64", Check.ge(0)),
         "game_validated": Column(bool),
@@ -211,9 +227,11 @@ LINEUP_STINTS = DataFrameSchema(
         Check(lambda d: (d["score_diff_start"] == d["home_score_start"] - d["away_score_start"]).all(),
               error="score_diff_start distinto de home_score_start - away_score_start"),
         Check(lambda d: (d["home_franchise_id"] != d["away_franchise_id"]).all(), error="equipo contra sí mismo"),
-        Check(_stints_in_order, error="tramos sin numerar 1..n o fuera de orden de juego"),
-        Check(lambda d: d.groupby("game_id")[["season", "season_type", "home_franchise_id", "away_franchise_id",
-                                              "game_validated", "possessions_validated"]].nunique().le(1).all().all(),
+        Check(_stints_in_order, error="tramos sin numerar 1..n, con huecos o solapados, o que no empiezan en 0"),
+        Check(_scores_chained, error="marcador al empezar un tramo distinto del final del anterior (o del 0-0)"),
+        Check(lambda d: d.groupby("game_id")[["season", "season_type", "game_date", "home_franchise_id",
+                                              "away_franchise_id", "game_validated", "possessions_validated"]]
+              .nunique().le(1).all().all(),
               error="datos de partido distintos entre los tramos de un mismo partido"),
     ],
 )
