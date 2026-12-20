@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import pairwise
 
 import duckdb
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from src.api.main import create_app
 from src.api.routes.odds import ODDS_FILE
+from src.api.routes.players import CHAMPION_ROSTERS
 from src.common import paths
 
 pytestmark = pytest.mark.data
@@ -180,16 +181,18 @@ def test_player_championships(client):
 
 
 def test_every_champion_has_its_rings(gold):
-    """Cada temporada completa tiene anillos para su campeón (sus jugadores de playoffs, de 9 a 17), con la misma
-    abreviatura en las filas de playoffs que en dim_season; la temporada en curso, ninguno."""
-    counts = dict(gold.execute("""
-        SELECT d.season, count(p.player_id) FROM dim_season d
-        LEFT JOIN fact_player_season p ON p.season = d.season AND p.season_type = 'playoffs'
-             AND p.team_abbr = d.champion_abbr
-        GROUP BY d.season""").fetchall())
+    """La regla de la API sobre todo Gold: cada temporada completa da anillos a su campeón (de 9 a 17 jugadores, con
+    la misma abreviatura en playoffs que en dim_season), uno por jugador y temporada aunque conste en las dos fuentes;
+    la temporada en curso, ninguno. Las ausencias añaden anillos (Looney 2017, Anunoby 2019...)."""
+    rings = gold.execute(f"SELECT player_id, season FROM ({CHAMPION_ROSTERS})").fetchall()
+    assert len(rings) == len(set(rings))
+    counts = Counter(season for _, season in rings)
     complete = {s for (s,) in gold.execute("SELECT season FROM dim_season WHERE season_complete").fetchall()}
-    assert {s for s, n in counts.items() if n > 0} == complete
-    assert min(counts[s] for s in complete) >= 9
+    assert set(counts) == complete
+    assert 9 <= min(counts.values()) and max(counts.values()) <= 17
+    played = gold.execute("""SELECT count(*) FROM fact_player_season p JOIN dim_season d USING (season)
+                             WHERE p.season_type = 'playoffs' AND p.team_abbr = d.champion_abbr""").fetchone()[0]
+    assert len(rings) > played
 
 
 @pytest.mark.parametrize(("player_id", "draft"), [

@@ -213,7 +213,8 @@ class Selection(BaseModel):
 
 class Championship(BaseModel):
     """Un anillo: una temporada en la que el jugador estuvo en la plantilla del campeón en los playoffs (BAA y NBA,
-    desde 1947): los jugó o, desde 1997, consta sin jugar o inactivo en alguno de sus partidos."""
+    desde 1947): los jugó o consta sin jugar en alguno de sus partidos. Los que no jugaron constan desde 1997; los
+    inactivos, solo de 2007 a 2023."""
     season: int
     team_abbr: str
 

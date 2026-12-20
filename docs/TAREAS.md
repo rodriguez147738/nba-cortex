@@ -58,6 +58,8 @@ memoria y revisiones) · entrega final el 28-01-2027.
 ## Pendientes de datos
 - Seguimientos de Codex: discrepancias de robos y tapones en 1982-83; LAL con 15 robos frente a 11 pérdidas de PHI.
 - Ausencias: en 2021-22 faltan los DNP por decisión técnica en origen; en 2001, 593 partidos sin ausencias.
+- Inactivos desde 2023-24: la lista oficial de Wyatt acaba en 2022-23. Sin ella, el inactivo que no jugó ningún partido
+  de los playoffs del campeón no tiene anillo en T-42 (Nikola Topić, OKC 2024-25, lesionado toda la temporada).
 - Ceros sin registrar en box scores hasta 1982: un equipo entero a 0 en un partido en rebotes, asistencias, robos,
   pérdidas o tiros intentados (Mikan, 0 rebotes en tres partidos de 1951). T-40 los trata como nulos en los promedios
   de las series (`src/api/routes/playoffs.py`); falta llevar la regla a Silver para que el box score de cada partido

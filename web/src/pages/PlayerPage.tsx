@@ -113,8 +113,9 @@ function PlayerView({ p }: { p: PlayerDetail }) {
           </ul>
           {p.championships.length > 0 && (
             <p className="section-note">
-              Campeón de la NBA: temporadas en la plantilla del campeón en los playoffs, jugándolos o, desde 1997, sin
-              jugar o inactivo. Antes de 1997 solo constan los que los jugaron.
+              Campeón de la NBA: temporadas en la plantilla del campeón en los playoffs, tanto si los jugó como si consta
+              sin jugar en alguno de sus partidos. Quién no jugó consta desde 1997; quién estaba inactivo, solo de 2007
+              a 2023. Antes de 1997 solo constan los que los jugaron.
             </p>
           )}
         </section>

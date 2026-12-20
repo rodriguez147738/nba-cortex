@@ -485,17 +485,20 @@ def test_player_search_ignores_special_letters_apostrophes_and_dots(client, quer
 
 def test_player_championships_are_the_champion_playoff_roster(tmp_path):
     """Sintético, 2016 (campeón CLE): un anillo por estar en la plantilla del campeón en los playoffs, jugándolos o
-    inactivo en alguno de sus partidos. No por estar en su plantilla solo en la temporada regular, ni con el
-    finalista (Curry jugando, Bogut inactivo: GSW), ni en la temporada en curso (sin campeón)."""
+    inactivo en alguno de sus partidos, y uno solo si consta de las dos formas (Short Playoffs jugó y se quedó sin
+    jugar el 7.º partido). No por estar en su plantilla solo en la temporada regular, ni con el finalista (Curry
+    jugando, Bogut inactivo: GSW), ni en la temporada en curso (sin campeón)."""
+    absent = [("injurcl01", "Injured Cle", 3, "inactive", "injury_illness", "Knee"),
+              ("shortpo01", "Short Playoffs", 4, "dnp", "coach_decision", "Coach's Decision")]
     data = {**DATA,
             "dim_player": [*DATA["dim_player"], *(
                 {"player_id": pid, "player_name": name, "from_season": 2016, "to_season": 2016}
                 for pid, name in [("shortpo01", "Short Playoffs"), ("benchcl01", "Bench Cle"),
                                   ("injurcl01", "Injured Cle"), ("bogutan01", "Andrew Bogut")])],
-            "fact_player_game_absence": [*DATA["fact_player_game_absence"],
-                                         {"game_id": G7, "nba_person_id": 3, "player_id": "injurcl01",
-                                          "player_name": "Injured Cle", "franchise_id": CLE, "team_abbr": "CLE",
-                                          "status": "inactive", "category": "injury_illness", "reason": "Knee"}],
+            "fact_player_game_absence": [*DATA["fact_player_game_absence"], *(
+                {"game_id": G7, "nba_person_id": nba_id, "player_id": pid, "player_name": name, "franchise_id": CLE,
+                 "team_abbr": "CLE", "status": status, "category": category, "reason": reason}
+                for pid, name, nba_id, status, category, reason in absent)],
             "fact_player_season": [*DATA["fact_player_season"], _season_row("benchcl01", "Bench Cle", "CLE", 5, 10),
                                    _season_row("shortpo01", "Short Playoffs", "CLE", 2, 10, season=2027,
                                                season_type="playoffs")]}
