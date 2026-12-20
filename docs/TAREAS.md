@@ -32,7 +32,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-36 | Draft de cada año y campeones y premios (MVP, mejor defensor, novato, sexto hombre, más mejorado, Clutch): API (`/draft/{season}`, `/award-winners`) y web | F4 | Claude | Codex | hecha (PR #9) |
 | T-37 | MVP de las Finales (BBRef, desde 1969): Bronze, `silver.finals_mvp`, `gold.fact_finals_mvp`, `/award-winners` y `/players/{id}`; en la web, en premios, campeones, temporada y palmarés | F4 | Claude | Codex | hecha (PR #10) |
 | T-40 | Promedios por partido de cada jugador de los dos equipos en una serie de playoffs: API (`/playoffs/series/{series_id}/players`) y página de la serie | F4 | Claude | Codex | hecha (PR #14) |
-| T-41 | Simulador en la web: API (`/playoffs/{season}/odds`, `/playoffs/series/{series_id}/odds`) sobre la salida de T-12; probabilidad de superar cada ronda en el cuadro, desde el inicio o desde un día, y la de ganar la serie antes de cada partido | F1 | Claude | Codex | hecha (PR #16) |
+| T-41 | Simulador en la web: API (`/playoffs/{season}/odds`, `/playoffs/series/{series_id}/odds`) sobre la salida de T-12; probabilidad de superar cada ronda en el cuadro, desde el inicio o desde un día, y la de ganar la serie antes de cada partido | F1 | Claude | Codex | en revisión (Codex + Antigravity) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |
