@@ -79,10 +79,13 @@ def playoff_odds(season: Annotated[int, Path(ge=1947, le=2100)], db: Db, odds: O
             FROM fact_playoff_series WHERE season = ? GROUP BY depth_from_finals ORDER BY depth_from_finals DESC""",
                       [season])
         p_win = ", ".join(f"{P_WIN_BY_DEPTH[r['depth_from_finals']]} AS p{i}" for i, r in enumerate(rounds))
+        # por probabilidad de título y, a igualdad (los eliminados, ya con 0), por la de las rondas anteriores: el que
+        # cayó en la final de conferencia, antes que el que cayó en primera ronda
+        by_round = ", ".join(f"p{i} DESC NULLS LAST" for i in reversed(range(len(rounds))))
         teams = rows(db, f"""
             SELECT o.team_abbr, {p_win} FROM read_parquet(?) o
             WHERE o.season = ? AND o.scenario_id = ? AND o.mode = ? AND o.from_game_id IS NOT DISTINCT FROM ?
-            ORDER BY o.p_champion DESC, o.team_abbr""",
+            ORDER BY {by_round}, o.team_abbr""",
                      [odds, season, scenario, "from_game" if from_game else "start", from_game])
         if not teams:
             raise HTTPException(404, f"No hay simulación de {season} desde el partido {from_game}")

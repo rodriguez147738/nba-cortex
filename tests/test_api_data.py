@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import create_app
+from src.api.routes.odds import ODDS_FILE
 from src.common import paths
 
 pytestmark = pytest.mark.data
@@ -293,9 +294,10 @@ def test_series_players_add_up_to_the_team_points(client, gold):
 
 
 def _odds(client, url, **params):
-    r = client.get(V1 + url, params=params or None)
-    if r.status_code == 503:
+    """Sin la salida del simulador, se salta; si está y la API no la puede leer, falla."""
+    if not (client.app.state.ml_dir / ODDS_FILE).exists():
         pytest.skip("Sin la salida del simulador: python -m src.ml.playoff_sim")
+    r = client.get(V1 + url, params=params or None)
     assert r.status_code == 200, r.text
     return r.json()
 

@@ -54,6 +54,16 @@ function OddsTable({ odds, champion }: { odds: PlayoffOdds; champion: string | n
   )
 }
 
+/**
+ * Aviso, no error de la página, cuando no hay probabilidades: sin simulación de esa temporada (1946-47) o desde ese
+ * partido, el mensaje de la API; sin la salida del simulador o mientras se genera (503, con un mensaje para quien
+ * mantiene la API), uno para el lector.
+ */
+function oddsError(error: Error): string {
+  return error instanceof ApiError && error.status === 503
+    ? 'Las probabilidades del simulador no están disponibles ahora.' : error.message
+}
+
 /** Probabilidades del simulador desde el inicio de los playoffs o desde un día (`?desde=<primer partido del día>`). */
 function Simulation({ season, champion }: { season: number; champion: string | null }) {
   const [params, setParams] = useSearchParams()
@@ -67,11 +77,7 @@ function Simulation({ season, champion }: { season: number; champion: string | n
     return (
       <section aria-labelledby="simulacion">
         <h2 id="simulacion">Probabilidades del simulador</h2>
-        {start.status !== 'error' ? <Loading />
-          // sin simulación de esa temporada (1946-47) o sin la salida del simulador (503, con un mensaje para quien
-          // mantiene la API): un aviso, no un error de la página
-          : <p className="status empty">{start.error instanceof ApiError && start.error.status === 503
-            ? 'Las probabilidades del simulador no están disponibles ahora.' : start.error.message}</p>}
+        {start.status !== 'error' ? <Loading /> : <p className="status empty">{oddsError(start.error)}</p>}
       </section>
     )
   }
@@ -101,7 +107,7 @@ function Simulation({ season, champion }: { season: number; champion: string | n
         </label>
       </div>
       {shown.status === 'success' ? <OddsTable odds={shown.data} champion={champion} />
-        : shown.status === 'error' ? <p className="status empty">{shown.error.message}</p> : <Loading />}
+        : shown.status === 'error' ? <p className="status empty">{oddsError(shown.error)}</p> : <Loading />}
     </section>
   )
 }

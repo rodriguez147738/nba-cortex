@@ -216,6 +216,16 @@ describe('playoffs', () => {
     expect(screen.queryByText(/odds\.parquet/)).toBeNull()
   })
 
+  it('simulador: si deja de estar disponible al cambiar de día, el mismo aviso', async () => {
+    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/2016/odds': odds2016,
+      '/playoffs/2016/odds?from_game=0041500407': {
+        status: 503, body: { detail: 'No se puede leer playoff_sim/odds.parquet: ¿se está generando?' } } })
+    renderAt('/playoffs/2016')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Simular desde' }), '0041500407')
+    expect(await screen.findByText('Las probabilidades del simulador no están disponibles ahora.')).toBeInTheDocument()
+    expect(screen.queryByText(/odds\.parquet/)).toBeNull()
+  })
+
   it('la liguilla de 1954 se explica', async () => {
     mockApi({ '/playoffs/1954': playoffs1954 })
     renderAt('/playoffs/1954')

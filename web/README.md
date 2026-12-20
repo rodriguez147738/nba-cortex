@@ -41,10 +41,11 @@ por defecto `http://127.0.0.1:8000`).
 | `npm --prefix web test` | Tests de componentes y páginas (Vitest + Testing Library, API simulada) |
 | `npm --prefix web run typecheck` | Comprobación de tipos (`tsc -b`) |
 | `npm --prefix web run lint` | oxlint, sin avisos permitidos |
-| `npm --prefix web run e2e` | Pruebas de extremo a extremo con Playwright contra la API y el Gold reales |
+| `npm --prefix web run e2e` | Pruebas de extremo a extremo con Playwright contra la API, el Gold y la salida del simulador reales |
 | `npm --prefix web run build` | Compilación de producción en `web/dist` |
 
-Las pruebas de extremo a extremo arrancan la API y la web si no lo están. Necesitan `NBA_CORTEX_PYTHON` con la ruta
+Las pruebas de extremo a extremo arrancan la API y la web si no lo están. Además de Gold, necesitan la salida del
+simulador (`data/ml/playoff_sim/odds.parquet`, con `python -m src.ml.playoff_sim`), y `NBA_CORTEX_PYTHON` con la ruta
 del Python del entorno (por defecto usan `python` del PATH) y usan el Edge de Windows; en otro sistema,
 `PLAYWRIGHT_CHANNEL=chrome`.
 

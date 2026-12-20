@@ -19,7 +19,7 @@ web: `/seasons/{season}` (clasificación) y `/games/adjacent-days` (navegar entr
 `/draft/{season}` y `/award-winners` (páginas del draft y de campeones y premios). **En T-40**:
 `/playoffs/series/{series_id}/players` (promedios de los jugadores en una serie). **En T-41**, sobre la salida del
 simulador (T-12): `/playoffs/{season}/odds` y `/playoffs/series/{series_id}/odds`. El resto de rutas dependen de las
-salidas de ML o del agente y llegan con sus tareas (T-12, T-20 a T-25, T-30 a T-32).
+salidas de ML o del agente y llegan con sus tareas (T-20 a T-25, T-30 a T-32).
 
 **Tipos de la web**: `web/src/api/types.gen.ts` se genera desde estos esquemas con `python -m src.api.typescript`;
 un test comprueba que está al día, así que cambiar un esquema obliga a regenerarlo (y a ver qué rompe en la web).
