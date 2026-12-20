@@ -1,14 +1,15 @@
 import type { CSSProperties } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useParams, useSearchParams } from 'react-router'
 
 import { ApiError, endpoints } from '../api/client'
-import type { PlayoffBracket, Series } from '../api/types.gen'
+import type { PlayoffBracket, PlayoffOdds, Series, TeamOdds } from '../api/types.gen'
 import { useApi } from '../api/useApi'
-import { Async, ErrorView } from '../components/Async'
+import { Async, ErrorView, Loading } from '../components/Async'
 import { TeamLink } from '../components/links'
-import { day, seasonLabel } from '../lib/format'
-import { bracketOrder, rounds } from '../lib/playoffs'
-import { parseSeason, to } from '../lib/routes'
+import { StatTable, type Column } from '../components/StatTable'
+import { day, int, prob, seasonLabel } from '../lib/format'
+import { bracketOrder, cutoffOption, laterCutoffs, oddsHeader, rounds } from '../lib/playoffs'
+import { isGameId, parseSeason, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
 function SeriesCard({ s, season, champion }: { s: Series; season: number; champion: string | null }) {
@@ -28,6 +29,86 @@ function SeriesCard({ s, season, champion }: { s: Series; season: number; champi
         {s.start_date ? `${day(s.start_date)} · ` : ''}{s.games.length} {s.games.length === 1 ? 'partido' : 'partidos'}
       </Link>
     </li>
+  )
+}
+
+function oddsColumns(odds: PlayoffOdds, champion: string | null): Column<TeamOdds>[] {
+  return [
+    { key: 'team', label: 'Equipo', value: (t) => t.team_abbr, render: (t) => (
+      <>
+        <TeamLink abbr={t.team_abbr} season={odds.season} />
+        {t.team_abbr === champion && <span className="muted"> · campeón</span>}
+      </>
+    ) },
+    ...odds.rounds.map((r, i): Column<TeamOdds> => ({
+      key: `r${r.depth_from_finals}`, ...oddsHeader(r), numeric: true, value: (t) => t.p_win[i],
+      render: (t) => prob(t.p_win[i]),
+    })),
+  ]
+}
+
+function OddsTable({ odds, champion }: { odds: PlayoffOdds; champion: string | null }) {
+  return (
+    <StatTable caption="Probabilidad de superar cada ronda" hideCaption columns={oddsColumns(odds, champion)}
+      rows={odds.teams} rowKey={(t) => t.team_abbr} hideEmptyColumns={false} />
+  )
+}
+
+/**
+ * Aviso, no error de la página, cuando no hay probabilidades: sin simulación de esa temporada (1946-47) o desde ese
+ * partido, el mensaje de la API; sin la salida del simulador o mientras se genera (503, con un mensaje para quien
+ * mantiene la API), uno para el lector.
+ */
+function oddsError(error: Error): string {
+  return error instanceof ApiError && error.status === 503
+    ? 'Las probabilidades del simulador no están disponibles ahora.' : error.message
+}
+
+/** Probabilidades del simulador desde el inicio de los playoffs o desde un día (`?desde=<primer partido del día>`). */
+function Simulation({ season, champion }: { season: number; champion: string | null }) {
+  const [params, setParams] = useSearchParams()
+  const desde = params.get('desde')
+  const fromGame = desde !== null && isGameId(desde) ? desde : null
+  // la del inicio trae los días que se pueden elegir: se queda aunque se elija otro
+  const start = useApi<PlayoffOdds>(endpoints.playoffOdds(season))
+  const chosen = useApi<PlayoffOdds>(fromGame ? endpoints.playoffOdds(season, fromGame) : null)
+  const shown = fromGame ? chosen : start
+  if (start.status !== 'success') {
+    return (
+      <section aria-labelledby="simulacion">
+        <h2 id="simulacion">Probabilidades del simulador</h2>
+        {start.status !== 'error' ? <Loading /> : <p className="status empty">{oddsError(start.error)}</p>}
+      </section>
+    )
+  }
+  const later = laterCutoffs(start.data.cutoffs)
+  const selected = cutoffOption(start.data.cutoffs, fromGame, shown.status === 'success' ? shown.data.cutoff_date : null)
+  return (
+    <section aria-labelledby="simulacion">
+      <h2 id="simulacion">Probabilidades del simulador</h2>
+      <p className="section-note">
+        Probabilidad de superar cada ronda en {int(start.data.n_sims)} simulaciones de los playoffs partido a partido
+        (modelo {start.data.model_version}). Desde un día, los resultados de los anteriores quedan fijados. 100 % y 0 %:
+        en todas o en ninguna de las simulaciones (una ronda ya ganada, un equipo ya eliminado o uno que no llegó en
+        ninguna). Una raya: el equipo entró directamente en una ronda posterior.
+      </p>
+      <div className="filters">
+        <label className="field">
+          <span>Simular desde</span>
+          <select value={selected} onChange={(e) => setParams(e.target.value ? { desde: e.target.value } : {})}>
+            <option value="">el inicio de los playoffs</option>
+            {/* un ?desde= que no es ningún día de la lista (de otra temporada, o aún sin saber de qué día es) */}
+            {selected !== '' && !later.some((c) => c.game_id === selected) &&
+              <option value={selected} disabled>el partido {selected}</option>}
+            {later.map((c) => (
+              <option key={c.game_id} value={c.game_id}>el {day(c.game_date)}, con lo jugado antes</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {shown.status === 'success' ? <OddsTable odds={shown.data} champion={champion} />
+        : shown.status === 'error' ? <p className="status empty">{oddsError(shown.error)}</p> : <Loading />}
+    </section>
   )
 }
 
@@ -66,6 +147,7 @@ function BracketView({ b }: { b: PlayoffBracket }) {
           ))}
         </div>
       )}
+      {list.length > 0 && <Simulation season={b.season} champion={b.champion_abbr} />}
     </>
   )
 }

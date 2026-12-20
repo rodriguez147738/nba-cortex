@@ -1,12 +1,12 @@
 import { Link, useParams } from 'react-router'
 
 import { ApiError, endpoints } from '../api/client'
-import type { PlayoffBracket, Series, SeriesPlayer, SeriesPlayers } from '../api/types.gen'
+import type { PlayoffBracket, Series, SeriesOdds, SeriesPlayer, SeriesPlayers } from '../api/types.gen'
 import { useApi } from '../api/useApi'
 import { Async, ErrorView } from '../components/Async'
 import { PlayerLink, TeamLink } from '../components/links'
 import { StatTable, type Column } from '../components/StatTable'
-import { day, int, num, pct, seasonLabel, signed } from '../lib/format'
+import { day, int, num, pct, prob, seasonLabel, signed } from '../lib/format'
 import { shotsPerGame } from '../lib/games'
 import { roundLabel } from '../lib/labels'
 import { seriesRows, type SeriesRow } from '../lib/playoffs'
@@ -18,10 +18,17 @@ import { useTitle } from '../lib/useTitle'
 // lo que no registró, y la API solo lo detecta cuando es todo un equipo en un partido
 const TEAM_ZERO_IS_DATA_SINCE = 1983
 
-function columns(season: number): Column<SeriesRow>[] {
+function columns(s: Series, season: number, odds: SeriesOdds | null): Column<SeriesRow>[] {
   const team = (abbr: string | null, won: boolean) => (
     <span className={won ? 'strong' : undefined}><TeamLink abbr={abbr} season={season} /></span>
   )
+  const before = new Map(odds?.games.map((g) => [g.game_id, g.p_winner]) ?? [])
+  const chance: Column<SeriesRow>[] = odds && odds.games.some((g) => g.p_winner !== null) ? [{
+    key: 'odds', label: `Prob. ${s.winner_abbr}`, numeric: true, value: (g) => before.get(g.game_id) ?? null,
+    title: `Probabilidad de que ${s.winner_abbr} ganara la serie antes de este partido, según el simulador`,
+    // antes de un partido la serie sigue abierta: un 0 o un 1 de las simulaciones no es seguro
+    render: (g) => prob(before.get(g.game_id), true),
+  }] : []
   return [
     { key: 'n', label: 'Partido', numeric: true, value: (g) => g.number },
     { key: 'date', label: 'Fecha', value: (g) => g.game_date,
@@ -33,6 +40,7 @@ function columns(season: number): Column<SeriesRow>[] {
     { key: 'home', label: 'Local', value: (g) => g.home.team_abbr,
       render: (g) => team(g.home.team_abbr, g.winner === g.home.team_abbr) },
     { key: 'standing', label: 'Serie', title: 'Marcador de la serie tras el partido', value: (g) => g.standing },
+    ...chance,
   ]
 }
 
@@ -115,6 +123,9 @@ function SeriesPlayersSection({ seriesId, season }: { seriesId: string; season: 
 
 function SeriesView({ s, season }: { s: Series; season: number }) {
   const rows = seriesRows(s)
+  // la liguilla de 1954 no tiene probabilidad por enfrentamiento; sin simulación (1946-47), sin columna
+  const oddsState = useApi<SeriesOdds>(s.stage === 'knockout' && rows.length > 0 ? endpoints.seriesOdds(s.series_id) : null)
+  const odds = oddsState.status === 'success' ? oddsState.data : null
   return (
     <>
       <header className="page-header">
@@ -132,8 +143,16 @@ function SeriesView({ s, season }: { s: Series; season: number }) {
       </header>
       {rows.length === 0
         ? <p className="status empty">No constan los partidos de esta serie.</p>
-        : <StatTable caption="Partidos de la serie" columns={columns(season)} rows={rows} sortable={false}
+        : <StatTable caption="Partidos de la serie" columns={columns(s, season, odds)} rows={rows} sortable={false}
           rowKey={(g) => g.game_id} />}
+      {odds && rows.length > 0 && odds.games.some((g) => g.p_winner !== null) && (
+        <p className="section-note">
+          Prob. {s.winner_abbr}: la que le daba el simulador de ganar la serie antes de cada partido, en{' '}
+          {int(odds.n_sims)} simulaciones con los resultados hasta el día anterior (modelo {odds.model_version}). Si
+          la ganó en todas o en ninguna, &gt;99,9 % o &lt;0,1 %: la serie aún no estaba decidida.{' '}
+          <Link to={to.playoffs(season)}>Probabilidades de todos los equipos</Link>
+        </p>
+      )}
       <SeriesPlayersSection seriesId={s.series_id} season={season} />
     </>
   )

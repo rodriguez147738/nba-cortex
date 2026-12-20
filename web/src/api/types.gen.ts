@@ -112,6 +112,17 @@ export interface LeadersPage {
   min_minutes: number | null;
 }
 
+export interface OddsCutoff {
+  game_id: string;
+  game_date: string;
+}
+
+export interface OddsRound {
+  round_num: number;
+  round_name: string;
+  depth_from_finals: number;
+}
+
 export interface PlayerBox {
   player_id: string | null;
   nba_person_id: number;
@@ -212,6 +223,18 @@ export interface PlayoffBracket {
   series: Series[];
 }
 
+export interface PlayoffOdds {
+  season: number;
+  scenario: string;
+  from_game: string | null;
+  cutoff_date: string | null;
+  n_sims: number;
+  model_version: string;
+  rounds: OddsRound[];
+  teams: TeamOdds[];
+  cutoffs: OddsCutoff[];
+}
+
 export interface RosterPlayer {
   player_id: string;
   player_name: string;
@@ -280,6 +303,23 @@ export interface SeriesGame {
   series_game_number: number | null;
   home: TeamScore;
   away: TeamScore;
+}
+
+export interface SeriesGameOdds {
+  game_id: string;
+  game_date: string;
+  series_game_number: number | null;
+  p_winner: number | null;
+}
+
+export interface SeriesOdds {
+  series_id: string;
+  season: number;
+  winner_abbr: string;
+  loser_abbr: string;
+  n_sims: number;
+  model_version: string;
+  games: SeriesGameOdds[];
 }
 
 export interface SeriesPlayer {
@@ -366,6 +406,11 @@ export interface TeamBox {
   tov: number | null;
   pf: number | null;
   filled_from_players: ("fg" | "fga" | "fg3" | "fg3a" | "ft" | "fta" | "orb" | "drb" | "trb" | "ast" | "stl" | "blk" | "pf")[];
+}
+
+export interface TeamOdds {
+  team_abbr: string;
+  p_win: (number | null)[];
 }
 
 export interface TeamRecord {

@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
+from itertools import pairwise
 
 import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import create_app
+from src.api.routes.odds import ODDS_FILE
 from src.common import paths
 
 pytestmark = pytest.mark.data
@@ -288,6 +291,54 @@ def test_series_players_add_up_to_the_team_points(client, gold):
             assert all(p["pts_per_g"] is not None for p in team["players"]), (series_id, team["team_abbr"])
             total = sum(p["pts_per_g"] * p["g"] for p in team["players"])
             assert round(total) == team_pts[series_id, team["franchise_id"]], (series_id, team["team_abbr"])
+
+
+def _odds(client, url, **params):
+    """Sin la salida del simulador, se salta; si está y la API no la puede leer, falla."""
+    if not (client.app.state.ml_dir / ODDS_FILE).exists():
+        pytest.skip("Sin la salida del simulador: python -m src.ml.playoff_sim")
+    r = client.get(V1 + url, params=params or None)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_odds_match_the_real_bracket_in_every_simulated_season(client, gold):
+    """Desde el inicio, en cada temporada simulada y en cada ronda del cuadro real (de la primera a la Final): la
+    probabilidad de superarla suma, entre todos los equipos, los que la superaron (uno por serie, 4 en la liguilla de
+    1954 y 1 el título), y es nula justo para quien entró exento en una ronda posterior. Ningún equipo tiene más
+    probabilidad de ganar una ronda que la anterior que juega."""
+    series = gold.execute("""SELECT s.season, s.depth_from_finals, s.winner_abbr, s.loser_abbr
+                             FROM fact_playoff_series s JOIN dim_season d USING (season)
+                             WHERE d.season_complete AND s.season > 1947""").fetchall()
+    plays = defaultdict(set)   # (temporada, distancia a la Final) → equipos que juegan esa ronda
+    for season, depth, winner, loser in series:
+        plays[season, depth] |= {winner, loser}
+    for season in sorted({s for s, *_ in series}):
+        body = _odds(client, f"/playoffs/{season}/odds")
+        depths = [r["depth_from_finals"] for r in body["rounds"]]
+        assert depths == list(range(depths[0], -1, -1)) and depths[0] <= 3, (season, depths)
+        for i, d in enumerate(depths):
+            advance = 1 if d == 0 else len(plays[season, d] & plays[season, d - 1])
+            assert sum(t["p_win"][i] or 0 for t in body["teams"]) == pytest.approx(advance, abs=1e-3), (season, d)
+        for t in body["teams"]:
+            first = max(d for d in depths if t["team_abbr"] in plays[season, d])
+            assert [p is None for p in t["p_win"]] == [d > first for d in depths], (season, t)
+            played = [p for p in t["p_win"] if p is not None]
+            assert all(b <= a + 1e-9 for a, b in pairwise(played)), (season, t)
+
+
+def test_odds_2016_and_the_2018_western_finals(client):
+    start = _odds(client, "/playoffs/2016/odds")
+    assert start["teams"][0]["team_abbr"] == "GSW" and start["teams"][0]["p_win"][-1] == pytest.approx(0.57, abs=0.02)
+    assert start["cutoffs"][0]["game_date"] == "2016-04-16"
+    # la Final de 2016: CLE, 1-3 abajo antes del partido 5
+    final = _odds(client, "/playoffs/series/2016-R4-CLE-GSW/odds")
+    assert len(final["games"]) == 7 and final["games"][4]["p_winner"] < 0.05
+    # partido 6 de la final del Oeste de 2018 (HOU 3-2): con lo jugado hasta el día anterior
+    g6 = _odds(client, "/playoffs/2018/odds", from_game="0041700316")
+    assert g6["cutoff_date"] == "2018-05-26"
+    p_finals = {t["team_abbr"]: t["p_win"][-2] for t in g6["teams"]}
+    assert p_finals["HOU"] > 0.5 and p_finals["HOU"] + p_finals["GSW"] == pytest.approx(1, abs=1e-3)
 
 
 def test_leaders_2016(client):
