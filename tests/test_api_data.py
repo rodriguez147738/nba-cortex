@@ -229,6 +229,67 @@ def test_every_bracket_ends_with_the_champion(client, gold):
                 assert len(s["games"]) == s["winner_wins"] + s["loser_wins"], s["series_id"]
 
 
+def test_series_players_finals_2016_and_1965(client):
+    final = get(client, "/playoffs/series/2016-R4-CLE-GSW/players")
+    assert final["games"] == 7 and [t["team_abbr"] for t in final["teams"]] == ["CLE", "GSW"]
+    lebron = next(p for p in final["teams"][0]["players"] if p["player_id"] == "jamesle01")
+    assert lebron["g"] == 7
+    assert [round(lebron[c], 1) for c in ("pts_per_g", "trb_per_g", "ast_per_g")] == [29.7, 11.3, 8.9]
+    # 1965: sin robos (desde 1974), triples (desde 1980) ni +/-
+    west = next(p for t in get(client, "/playoffs/series/1965-R3-BOS-LAL/players")["teams"] for p in t["players"]
+                if p["player_name"] == "Jerry West")
+    assert (west["g"], round(west["pts_per_g"], 1)) == (5, 33.8)
+    assert west["stl_per_g"] is west["fg3_per_g"] is west["plus_minus_per_g"] is None
+    # sin box score de la serie: los dos equipos, sin jugadores
+    assert [t["players"] for t in get(client, "/playoffs/series/1950-R1-AND-TRI/players")["teams"]] == [[], []]
+
+
+def test_series_players_old_zeros_are_not_data(client):
+    """Antes de 1997, lo que la fuente pone a 0 sin registrarlo no se promedia: Mikan no cogió 2 rebotes por partido
+    en 1951 (0, 0, 0 y 8: tres partidos sin rebotes de nadie), y la liguilla de 1954 no tiene rebotes ni asistencias.
+    Sin los minutos de todos, el orden es por puntos: West (46,3) antes que Baylor (5 minutos en un partido)."""
+    mikan = next(p for t in get(client, "/playoffs/series/1951-R2-ROC-MNL/players")["teams"] for p in t["players"]
+                 if p["player_name"] == "George Mikan")
+    assert mikan["trb_per_g"] is None and mikan["pts_per_g"] is not None
+    rr = get(client, "/playoffs/series/1954-RR-MNL-ROC/players")
+    assert rr["games"] == 1 and [(t["team_abbr"], t["won"]) for t in rr["teams"]] == [("MNL", True), ("ROC", False)]
+    assert all(p["trb_per_g"] is None and p["ast_per_g"] is None for t in rr["teams"] for p in t["players"])
+    lal = get(client, "/playoffs/series/1965-R2-LAL-BAL/players")["teams"][0]
+    assert lal["team_abbr"] == "LAL" and lal["players"][0]["player_name"] == "Jerry West"
+
+
+def test_series_players_keep_old_data_beside_the_zeros(client):
+    """Lo que sí consta junto a los ceros sin registrar se promedia: las canastas de Joe Fulks (1947) y los tiros
+    libres de los dos equipos en 1955 sin sus intentos, los robos de Indiana en la final del Este de 1995 (0 en el sexto
+    partido: un dato, desde 1983) y el desglose de rebotes de Tom McMillen en 1976 (su equipo, 0 de defensa)."""
+    def player(series_id, name):
+        return next(p for t in get(client, f"/playoffs/series/{series_id}/players")["teams"] for p in t["players"]
+                    if p["player_name"] == name)
+
+    fulks = player("1947-R2-PHW-NYK", "Joe Fulks")
+    assert (fulks["fg_per_g"], fulks["ft_per_g"], fulks["fga_per_g"], fulks["fg_pct"]) == (7.0, 6.0, None, None)
+    cousy, gallatin = player("1955-R1-BOS-NYK", "Bob Cousy"), player("1955-R1-BOS-NYK", "Harry Gallatin")
+    assert [round(p["ft_per_g"], 2) for p in (cousy, gallatin)] == [6.67, 5.67]
+    assert cousy["ft_pct"] is gallatin["ft_pct"] is None and round(gallatin["fg_per_g"], 2) == 6.33
+    ind = get(client, "/playoffs/series/1995-R3-ORL-IND/players")["teams"][1]
+    assert ind["team_abbr"] == "IND" and all(p["stl_per_g"] is not None for p in ind["players"])
+    assert next(p for p in ind["players"] if p["player_name"] == "Reggie Miller")["stl_per_g"] == 1.0
+    mcmillen = player("1976-R1-BUF-PHI", "Tom McMillen")
+    assert (mcmillen["orb_per_g"], mcmillen["drb_per_g"], mcmillen["trb_per_g"]) == (1.0, 0.0, 1.0)
+
+
+def test_series_players_add_up_to_the_team_points(client, gold):
+    """Desde 1997, los puntos por partido de los jugadores de cada equipo suman sus puntos en la serie."""
+    team_pts = {(s, f): pts for s, f, pts in gold.execute("""
+        SELECT g.series_id, t.franchise_id, sum(t.pts) FROM fact_team_game t JOIN fact_game g USING (game_id)
+        WHERE g.season >= 1997 AND g.series_id IS NOT NULL GROUP BY ALL""").fetchall()}
+    for series_id in sorted({s for s, _ in team_pts}):
+        for team in get(client, f"/playoffs/series/{series_id}/players")["teams"]:
+            assert all(p["pts_per_g"] is not None for p in team["players"]), (series_id, team["team_abbr"])
+            total = sum(p["pts_per_g"] * p["g"] for p in team["players"])
+            assert round(total) == team_pts[series_id, team["franchise_id"]], (series_id, team["team_abbr"])
+
+
 def test_leaders_2016(client):
     pts = get(client, "/leaders/2016?stat=pts&limit=3")
     assert pts["min_games"] == 58 and pts["items"][0]["player_id"] == "curryst01"

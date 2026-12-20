@@ -82,6 +82,7 @@ export const endpoints = {
   player: (playerId: string) => `/players/${id(playerId)}`,
   team: (teamAbbr: string, season: number) => `/teams/${id(teamAbbr)}/${season}`,
   playoffs: (season: number) => `/playoffs/${season}`,
+  seriesPlayers: (seriesId: string) => `/playoffs/series/${id(seriesId)}/players`,
   leaders: (season: number, query: LeadersQuery) => apiPath(`/leaders/${season}`, { ...query }),
   draft: (season: number) => `/draft/${season}`,
   // todos de una vez (345 al acabar 2025-26, siete más por temporada): los comparten la página de premios y la de

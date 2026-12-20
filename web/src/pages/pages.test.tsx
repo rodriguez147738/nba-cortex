@@ -6,8 +6,9 @@ import type { SeasonDetail } from '../api/types.gen'
 import { today } from '../lib/format'
 import { mockApi, renderAt } from '../test/api'
 import {
-  awardWinners, day20071114, days20071114, draft2003, durant, g7Detail, gsw2016, oldGame, playoffs1954, playoffs2016,
-  ptsLeaders2016, search, season1955, season2016, seasons, seasonsWith2000, undrafted, validationError,
+  awardWinners, day20071114, days20071114, draft2003, durant, finalsPlayers2016, g7Detail, gsw2016, oldGame,
+  playoffs1954, playoffs2016, ptsLeaders2016, search, season1955, season2016, seasons, seasonsWith2000, undrafted,
+  validationError,
 } from '../test/fixtures'
 
 const bodyRows = (table: HTMLElement) => within(table).getAllByRole('row').slice(1)
@@ -166,8 +167,50 @@ describe('playoffs', () => {
     expect(await screen.findByText('Los playoffs de esta temporada aún no han empezado.')).toBeInTheDocument()
   })
 
+  it('serie: promedios por jugador de cada equipo', async () => {
+    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/series/2016-R4-CLE-GSW/players': finalsPlayers2016 })
+    renderAt('/playoffs/2016/2016-R4-CLE-GSW')
+    const cle = await screen.findByRole('table', { name: 'Promedios · CLE' })
+    const gsw = screen.getByRole('table', { name: 'Promedios · GSW' })
+    const headers = (table: HTMLElement) => within(table).getAllByRole('columnheader').map((h) => h.textContent)
+    // los rebotes ofensivos y defensivos no constan en ningún jugador: sus columnas no salen
+    expect(headers(cle)).toEqual(
+      ['Jugador', 'PJ', 'MIN', 'PTS', 'TC', 'TC%', 'T3', 'T3%', 'TL', 'TL%', 'REB', 'AST', 'ROB', 'TAP', 'PÉR', 'FP', '+/-'])
+    // las dos tablas, con las mismas columnas aunque de Curry solo consten minutos, puntos y +/-
+    expect(headers(gsw)).toEqual(headers(cle))
+    const [lebron, garbage] = bodyRows(cle)
+    expect(within(lebron).getByRole('link', { name: 'LeBron James' })).toHaveAttribute('href', '/jugador/jamesle01')
+    expect(cells(lebron)).toEqual(expect.arrayContaining(['7', '41,1', '29,7', '11,7-23,7', '49,4', '+3,7']))
+    // 0 minutos sin intentos: sin porcentaje, y sin ficha no hay enlace
+    expect(within(garbage).getByText('Sin Ficha').closest('a')).toBeNull()
+    expect(cells(garbage)).toEqual(expect.arrayContaining(['0,0', '0,0-0,0', '—']))
+    expect(screen.getByText(/Solo hay estadísticas de jugadores de GSW en 6 de los 7 partidos/)).toBeInTheDocument()
+    expect(screen.queryByText(/Antes de 1983/)).toBeNull()
+  })
+
+  it('serie antigua con estadísticas de un solo equipo', async () => {
+    // con un equipo sin ningún partido no dice «en 0 de los 7»; antes de 1983, avisa de los ceros dudosos
+    const oneTeam = { ...finalsPlayers2016, season: 1976,
+      teams: finalsPlayers2016.teams.map((t) => t.team_abbr === 'GSW' ? { ...t, games_with_box: 0, players: [] } : t) }
+    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/series/2016-R4-CLE-GSW/players': oneTeam })
+    renderAt('/playoffs/2016/2016-R4-CLE-GSW')
+    expect(await screen.findByRole('table', { name: 'Promedios · CLE' })).toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Promedios · GSW' })).toBeNull()
+    expect(screen.getByText(/No hay estadísticas de jugadores de GSW\./)).toBeInTheDocument()
+    expect(screen.getByText(/Antes de 1983 la fuente a veces pone 0/)).toBeInTheDocument()
+    expect(screen.queryByText(/Solo hay estadísticas|en 0 de los/)).toBeNull()
+  })
+
+  it('serie sin estadísticas de jugadores', async () => {
+    const noBox = { ...finalsPlayers2016, teams: finalsPlayers2016.teams.map((t) => ({ ...t, games_with_box: 0, players: [] })) }
+    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/series/2016-R4-CLE-GSW/players': noBox })
+    renderAt('/playoffs/2016/2016-R4-CLE-GSW')
+    expect(await screen.findByText('No hay estadísticas de jugadores de esta serie.')).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Partidos de la serie' })).toBeInTheDocument()
+  })
+
   it('serie: partidos con el marcador de la serie', async () => {
-    mockApi({ '/playoffs/2016': playoffs2016 })
+    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/series/2016-R4-CLE-GSW/players': finalsPlayers2016 })
     renderAt('/playoffs/2016/2016-R4-CLE-GSW')
     const table = await screen.findByRole('table', { name: 'Partidos de la serie' })
     expect(bodyRows(table).map((r) => r.children[5].textContent)).toEqual([
