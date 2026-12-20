@@ -775,8 +775,10 @@ def odds_client(tmp_path_factory):
         _odds("HOU", 0.1, 0.2, 0.3, 0.3, 0.4),
         _odds("CLE", 0.2, 1.0, 1.0, None, 1.0, from_game=g1), _odds("GSW", 0.8, 1.0, 1.0, 1.0, 1.0, from_game=g1),
         _odds("CLE", 0.3, 1.0, 1.0, None, 1.0, from_game=G7), _odds("GSW", 0.7, 1.0, 1.0, 1.0, 1.0, from_game=G7),
-        # ya eliminados antes de la Final: HOU en primera ronda, OKC en la final de conferencia
+        # ya eliminados antes de la Final: HOU en primera ronda, OKC en la final de conferencia y ATL, exento de la
+        # primera ronda, en semifinales
         _odds("HOU", 0.0, 0.0, 0.0, 0.0, 0.0, from_game=G7), _odds("OKC", 0.0, 0.0, 1.0, 1.0, 1.0, from_game=G7),
+        _odds("ATL", 0.0, 0.0, 0.0, None, 0.0, from_game=G7),
     ]).to_parquet(root / "ml" / "playoff_sim" / "odds.parquet", index=False)
     with TestClient(create_app(make_gold(root / "gold.duckdb", data), root / "ml")) as c:
         yield c
@@ -797,9 +799,11 @@ def test_odds_win_probability_of_each_round_of_the_real_bracket(odds_client):
 def test_odds_from_a_game(odds_client):
     body = get(odds_client, "/playoffs/2016/odds", from_game=G7)
     assert (body["from_game"], body["cutoff_date"]) == (G7, "2016-06-19")
-    # a igualdad de título (0), el que llegó más lejos primero: OKC antes que HOU, aunque no por orden alfabético
-    assert [(t["team_abbr"], t["p_win"][-1]) for t in body["teams"]] == [
-        ("GSW", 0.7), ("CLE", 0.3), ("OKC", 0.0), ("HOU", 0.0)]
+    # a igualdad de título (0), el que llegó más lejos primero, no por orden alfabético: OKC (final de conferencia),
+    # ATL (semifinales, exento de la primera ronda: su raya cuenta como superada) y HOU (primera ronda)
+    assert [(t["team_abbr"], t["p_win"]) for t in body["teams"]][2:] == [
+        ("OKC", [1.0, 1.0, 0.0, 0.0]), ("ATL", [None, 0.0, 0.0, 0.0]), ("HOU", [0.0, 0.0, 0.0, 0.0])]
+    assert [t["team_abbr"] for t in body["teams"]][:2] == ["GSW", "CLE"]
     get(odds_client, "/playoffs/2016/odds", 404, from_game="0041500402")  # sin simulación desde ese partido
     get(odds_client, "/playoffs/1960/odds", 404)  # temporada sin simulación
     get(odds_client, "/playoffs/1900/odds", 422)

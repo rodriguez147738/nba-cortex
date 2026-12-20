@@ -80,8 +80,9 @@ def playoff_odds(season: Annotated[int, Path(ge=1947, le=2100)], db: Db, odds: O
                       [season])
         p_win = ", ".join(f"{P_WIN_BY_DEPTH[r['depth_from_finals']]} AS p{i}" for i, r in enumerate(rounds))
         # por probabilidad de título y, a igualdad (los eliminados, ya con 0), por la de las rondas anteriores: el que
-        # cayó en la final de conferencia, antes que el que cayó en primera ronda
-        by_round = ", ".join(f"p{i} DESC NULLS LAST" for i in reversed(range(len(rounds))))
+        # cayó en la final de conferencia, antes que el que cayó en primera ronda. Una ronda de la que se está exento
+        # (nula) cuenta como superada: el exento que cayó en semifinales va antes que quien cayó en primera ronda
+        by_round = ", ".join(f"coalesce(p{i}, 1) DESC" for i in reversed(range(len(rounds))))
         teams = rows(db, f"""
             SELECT o.team_abbr, {p_win} FROM read_parquet(?) o
             WHERE o.season = ? AND o.scenario_id = ? AND o.mode = ? AND o.from_game_id IS NOT DISTINCT FROM ?
