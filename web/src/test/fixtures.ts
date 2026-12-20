@@ -1,8 +1,8 @@
 // Respuestas de la API para los tests, tipadas con el contrato (types.gen.ts): si la API cambia, no compilan.
 import type {
   AwardWinner, Draft, GameDays, GameDetail, GameSummary, LeadersPage, Page, PlayerBox, PlayerDetail, PlayerSearchItem,
-  PlayerSeason, PlayoffBracket, Season, SeasonDetail, Series, SeriesGame, SeriesPlayer, SeriesPlayers, Standing,
-  TeamBox, TeamSeasonDetail,
+  PlayerSeason, PlayoffBracket, PlayoffOdds, Season, SeasonDetail, Series, SeriesGame, SeriesOdds, SeriesPlayer,
+  SeriesPlayers, Standing, TeamBox, TeamSeasonDetail,
 } from '../api/types.gen'
 
 export const seasons: Page<Season> = {
@@ -211,6 +211,34 @@ export const playoffs2016: PlayoffBracket = {
       loser_abbr: 'OKC', loser_wins: 3, series_result: '4-3' }),
     finals2016,
   ],
+}
+
+// simulador: 2016 desde el inicio (los datos reales de GSW; CLE, exento en la primera ronda solo en el fixture)
+export const odds2016: PlayoffOdds = {
+  season: 2016, scenario: 'base', from_game: null, cutoff_date: null, n_sims: 10000,
+  model_version: 'playoff-sim-v2+game-logit-v4',
+  rounds: [
+    { round_num: 1, round_name: 'First Round', depth_from_finals: 3 },
+    { round_num: 2, round_name: 'Conference Semifinals', depth_from_finals: 2 },
+    { round_num: 3, round_name: 'Conference Finals', depth_from_finals: 1 },
+    { round_num: 4, round_name: 'Finals', depth_from_finals: 0 },
+  ],
+  teams: [
+    { team_abbr: 'GSW', p_win: [0.9757, 0.8805, 0.6296, 0.5691] },
+    { team_abbr: 'CLE', p_win: [null, 0.6252, 0.4486, 0.0826] },
+  ],
+  cutoffs: [
+    { game_id: '0041500111', game_date: '2016-04-16' }, { game_id: '0041500401', game_date: '2016-06-02' },
+    { game_id: '0041500407', game_date: '2016-06-19' },
+  ],
+}
+
+export const seriesOdds2016: SeriesOdds = {
+  series_id: '2016-R4-CLE-GSW', season: 2016, winner_abbr: 'CLE', loser_abbr: 'GSW', n_sims: 10000,
+  model_version: 'playoff-sim-v2+game-logit-v4',
+  games: [0.167, 0.104, 0.045, 0.109, 0.019, 0.129, 0.217].map((p, i) => ({
+    game_id: `004150040${i + 1}`, game_date: finals2016.games[i].game_date, series_game_number: i + 1, p_winner: p,
+  })),
 }
 
 export const playoffs1954: PlayoffBracket = {

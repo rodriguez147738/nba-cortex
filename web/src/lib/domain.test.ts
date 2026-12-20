@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  awardWinners, durant, finals2016, g7, g7Detail, gsw2016, oldGame, playoffs1954, playoffs2016, regularGame, season1955,
-  season2016, undrafted,
+  awardWinners, durant, finals2016, g7, g7Detail, gsw2016, odds2016, oldGame, playoffs1954, playoffs2016, regularGame,
+  season1955, season2016, undrafted,
 } from '../test/fixtures'
 import { AWARD_CODES, AWARD_SHORT, readAwardsView, winnersBySeason } from './awards'
 import { filledStats, gameTag, ratio, shots, shotsPerGame, winnerSide } from './games'
 import { awardLabel, isStat, selectionLabel } from './labels'
 import { leadersQueryString, leaderValue, readLeadersQuery } from './leaders'
 import { draftText, honours, isTradedPart, isTradedTotal } from './players'
-import { bracketOrder, rounds, seriesRows } from './playoffs'
+import { bracketOrder, cutoffOption, laterCutoffs, oddsHeader, rounds, seriesRows } from './playoffs'
 import { parseSeason, to } from './routes'
 import { playoffSummary, standingGroups, teamsWithoutRecord } from './teams'
 import { alnumCount, compareValues, decadeOf } from './text'
@@ -190,6 +190,28 @@ describe('playoffs', () => {
       'CLE 0-1', 'CLE 0-2', 'CLE 1-2', 'CLE 1-3', 'CLE 2-3', 'CLE 3-3', 'CLE 4-3',
     ])
     expect(rows[6].winner).toBe('CLE')
+  })
+
+  it('simulador: días elegibles y cabeceras de cada ronda', () => {
+    // el primer día no tiene nada jugado antes: es el inicio de los playoffs
+    expect(laterCutoffs(odds2016.cutoffs).map((c) => c.game_date)).toEqual(['2016-06-02', '2016-06-19'])
+    expect(odds2016.rounds.map((r) => oddsHeader(r).label)).toEqual(
+      ['Primera ronda', 'Semifinales de conferencia', 'Final de conferencia', 'Título'])
+    expect(oddsHeader({ round_num: 1, round_name: 'Round Robin', depth_from_finals: 2 }).title)
+      .toBe('Probabilidad de superar la ronda: liguilla')
+  })
+
+  it('simulador: la opción del selector es la del día que se ve', () => {
+    const c = odds2016.cutoffs
+    expect(cutoffOption(c, null, null)).toBe('')
+    expect(cutoffOption(c, '0041500407', null)).toBe('0041500407')
+    // desde el primer día es lo mismo que desde el inicio
+    expect(cutoffOption(c, '0041500111', null)).toBe('')
+    expect(cutoffOption(c, '0041500112', '2016-04-16')).toBe('')
+    // otro partido del 19 de junio: la opción de ese día
+    expect(cutoffOption(c, '0041500408', '2016-06-19')).toBe('0041500407')
+    // sin saber de qué día es (cargando, o un partido sin simulación): el propio partido
+    expect(cutoffOption(c, '0041400401', null)).toBe('0041400401')
   })
 })
 

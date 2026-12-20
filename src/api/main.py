@@ -2,10 +2,12 @@
 
 Variables de entorno (opcionales):
 - NBA_CORTEX_GOLD_DB: ruta del DuckDB de Gold (por defecto data/gold/nba_cortex.duckdb).
+- NBA_CORTEX_ML_DIR: carpeta de las salidas de los modelos (por defecto data/ml; docs/contratos_ml.md).
 - NBA_CORTEX_CORS_ORIGINS: orígenes permitidos separados por comas (por defecto el servidor de Vite, localhost:5173).
 
 La API abre Gold en solo lectura al arrancar y lo mantiene abierto: para reconstruir Gold con el pipeline hay que
-pararla antes (en Windows el fichero queda bloqueado) y arrancarla después, que es cuando lee los datos nuevos.
+pararla antes (en Windows el fichero queda bloqueado) y arrancarla después, que es cuando lee los datos nuevos. Las
+salidas de los modelos (parquet) se leen en cada petición: si faltan, sus rutas responden 503 y el resto funciona.
 `GET /health` (fuera de /api/v1, para orquestadores) comprueba que Gold responde.
 """
 from __future__ import annotations
@@ -19,19 +21,21 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.api import db
-from src.api.routes import Db, award_winners, draft, games, leaders, players, playoffs, seasons, teams
+from src.api.routes import Db, award_winners, draft, games, leaders, odds, players, playoffs, seasons, teams
 from src.common import paths
 
 PREFIX = "/api/v1"
 DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
 
 
-def create_app(gold_db: Path | None = None) -> FastAPI:
+def create_app(gold_db: Path | None = None, ml_dir: Path | None = None) -> FastAPI:
     # `or`: una variable vacía también recurre a la ruta por defecto (Path("") sería el directorio actual)
     db_path = gold_db or Path(os.environ.get("NBA_CORTEX_GOLD_DB") or paths.GOLD_DB)
+    ml_path = ml_dir or Path(os.environ.get("NBA_CORTEX_ML_DIR") or paths.DATA_DIR / "ml")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.ml_dir = ml_path
         app.state.db = db.connect(db_path)
         try:
             yield
@@ -42,7 +46,7 @@ def create_app(gold_db: Path | None = None) -> FastAPI:
                   description="API de solo lectura sobre Gold. Contrato: docs/contratos_api.md")
     origins = [o.strip() for o in os.environ.get("NBA_CORTEX_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET"], allow_headers=["*"])
-    for module in (seasons, games, players, teams, playoffs, leaders, draft, award_winners):
+    for module in (seasons, games, players, teams, playoffs, odds, leaders, draft, award_winners):
         app.include_router(module.router, prefix=PREFIX)
 
     @app.get("/health", tags=["estado"])

@@ -6,9 +6,9 @@ import type { SeasonDetail } from '../api/types.gen'
 import { today } from '../lib/format'
 import { mockApi, renderAt } from '../test/api'
 import {
-  awardWinners, day20071114, days20071114, draft2003, durant, finalsPlayers2016, g7Detail, gsw2016, oldGame,
-  playoffs1954, playoffs2016, ptsLeaders2016, search, season1955, season2016, seasons, seasonsWith2000, undrafted,
-  validationError,
+  awardWinners, day20071114, days20071114, draft2003, durant, finalsPlayers2016, g7Detail, gsw2016, odds2016,
+  oldGame, playoffs1954, playoffs2016, ptsLeaders2016, search, season1955, season2016, seasons, seasonsWith2000,
+  seriesOdds2016, undrafted, validationError,
 } from '../test/fixtures'
 
 const bodyRows = (table: HTMLElement) => within(table).getAllByRole('row').slice(1)
@@ -144,14 +144,86 @@ describe('día', () => {
 
 describe('playoffs', () => {
   it('cuadro por rondas con el campeón', async () => {
-    mockApi({ '/playoffs/2016': playoffs2016 })
+    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/2016/odds': odds2016 })
     renderAt('/playoffs/2016')
     expect(await screen.findByRole('heading', { level: 1, name: 'Playoffs 2015-16' })).toBeInTheDocument()
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent))
+    const bracket = screen.getByRole('region', { name: 'Cuadro de playoffs' })
+    expect(within(bracket).getAllByRole('heading', { level: 2 }).map((h) => h.textContent))
       .toEqual(['Primera ronda', 'Final de conferencia', 'Final'])
     const final = screen.getByRole('link', { name: 'Serie CLE-GSW: partidos' }).closest('li')!
     expect(final).toHaveClass('final')
     expect(final).toHaveTextContent('CLE4GSW3')
+  })
+
+  it('simulador: probabilidad de superar cada ronda, desde el inicio o desde un día', async () => {
+    mockApi({
+      '/playoffs/2016': playoffs2016, '/playoffs/2016/odds': odds2016,
+      '/playoffs/2016/odds?from_game=0041500407': { ...odds2016, from_game: '0041500407', cutoff_date: '2016-06-19',
+        teams: [{ team_abbr: 'GSW', p_win: [1, 1, 1, 0.75] }, { team_abbr: 'CLE', p_win: [null, 1, 1, 0.25] }] },
+    })
+    renderAt('/playoffs/2016')
+    const table = await screen.findByRole('table', { name: 'Probabilidad de superar cada ronda' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(
+      ['Equipo', 'Primera ronda', 'Semifinales de conferencia', 'Final de conferencia', 'Título'])
+    const [gsw, cle] = bodyRows(table)
+    expect(cells(gsw)).toEqual(['GSW', '97,6 %', '88,1 %', '63,0 %', '56,9 %'])
+    // CLE entró exento en la primera ronda (sintético); el campeón se marca
+    expect(cells(cle)).toEqual(['CLE · campeón', '—', '62,5 %', '44,9 %', '8,3 %'])
+    // los días que se pueden elegir: el primero es lo mismo que el inicio
+    const select = screen.getByRole('combobox', { name: 'Simular desde' })
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'el inicio de los playoffs', 'el 2 jun 2016, con lo jugado antes', 'el 19 jun 2016, con lo jugado antes'])
+    await userEvent.selectOptions(select, '0041500407')
+    await waitFor(() => expect(cells(bodyRows(screen.getByRole('table', { name: 'Probabilidad de superar cada ronda' }))[0]))
+      .toEqual(['GSW', '100 %', '100 %', '100 %', '75,0 %']))
+  })
+
+  it('simulador: desde otro partido de un día, el selector marca ese día', async () => {
+    mockApi({
+      '/playoffs/2016': playoffs2016, '/playoffs/2016/odds': odds2016,
+      '/playoffs/2016/odds?from_game=0041500408': { ...odds2016, from_game: '0041500408', cutoff_date: '2016-06-19' },
+    })
+    renderAt('/playoffs/2016?desde=0041500408')
+    await screen.findByRole('table', { name: 'Probabilidad de superar cada ronda' })
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Simular desde' })).toHaveValue('0041500407'))
+  })
+
+  it('simulador: desde un partido sin simulación, el aviso y el selector en ese partido', async () => {
+    mockApi({
+      '/playoffs/2016': playoffs2016, '/playoffs/2016/odds': odds2016,
+      '/playoffs/2016/odds?from_game=0041400401': {
+        status: 404, body: { detail: 'No hay simulación de 2016 desde el partido 0041400401' } },
+    })
+    renderAt('/playoffs/2016?desde=0041400401')
+    expect(await screen.findByText('No hay simulación de 2016 desde el partido 0041400401')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Simular desde' })).toHaveValue('0041400401')
+    expect(screen.getByRole('option', { name: 'el partido 0041400401' })).toBeDisabled()
+  })
+
+  it('simulador: sin simulación de esa temporada, un aviso', async () => {
+    mockApi({ '/playoffs/2016': playoffs2016,
+      '/playoffs/2016/odds': { status: 404, body: { detail: 'No hay simulación de los playoffs de 2016' } } })
+    renderAt('/playoffs/2016')
+    expect(await screen.findByText('No hay simulación de los playoffs de 2016')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('simulador: sin su salida, un aviso para el lector y no para quien mantiene la API', async () => {
+    mockApi({ '/playoffs/2016': playoffs2016,
+      '/playoffs/2016/odds': { status: 503, body: { detail: 'Falta playoff_sim/odds.parquet: genera la simulación…' } } })
+    renderAt('/playoffs/2016')
+    expect(await screen.findByText('Las probabilidades del simulador no están disponibles ahora.')).toBeInTheDocument()
+    expect(screen.queryByText(/odds\.parquet/)).toBeNull()
+  })
+
+  it('simulador: si deja de estar disponible al cambiar de día, el mismo aviso', async () => {
+    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/2016/odds': odds2016,
+      '/playoffs/2016/odds?from_game=0041500407': {
+        status: 503, body: { detail: 'No se puede leer playoff_sim/odds.parquet: ¿se está generando?' } } })
+    renderAt('/playoffs/2016')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Simular desde' }), '0041500407')
+    expect(await screen.findByText('Las probabilidades del simulador no están disponibles ahora.')).toBeInTheDocument()
+    expect(screen.queryByText(/odds\.parquet/)).toBeNull()
   })
 
   it('la liguilla de 1954 se explica', async () => {
@@ -209,13 +281,18 @@ describe('playoffs', () => {
     expect(screen.getByRole('table', { name: 'Partidos de la serie' })).toBeInTheDocument()
   })
 
-  it('serie: partidos con el marcador de la serie', async () => {
-    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/series/2016-R4-CLE-GSW/players': finalsPlayers2016 })
+  it('serie: partidos con el marcador de la serie y la probabilidad del simulador antes de cada uno', async () => {
+    mockApi({ '/playoffs/2016': playoffs2016, '/playoffs/series/2016-R4-CLE-GSW/players': finalsPlayers2016,
+      '/playoffs/series/2016-R4-CLE-GSW/odds': seriesOdds2016 })
     renderAt('/playoffs/2016/2016-R4-CLE-GSW')
     const table = await screen.findByRole('table', { name: 'Partidos de la serie' })
     expect(bodyRows(table).map((r) => r.children[5].textContent)).toEqual([
       'CLE 0-1', 'CLE 0-2', 'CLE 1-2', 'CLE 1-3', 'CLE 2-3', 'CLE 3-3', 'CLE 4-3',
     ])
+    await waitFor(() => expect(bodyRows(table).map((r) => r.children[6]?.textContent)).toEqual([
+      '16,7 %', '10,4 %', '4,5 %', '10,9 %', '1,9 %', '12,9 %', '21,7 %',
+    ]))
+    expect(within(table).getByRole('columnheader', { name: 'Prob. CLE' })).toBeInTheDocument()
     expect(within(bodyRows(table)[6]).getByRole('link', { name: '93 - 89' })).toHaveAttribute('href', '/partido/0041500407')
   })
 

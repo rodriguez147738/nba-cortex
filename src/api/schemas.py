@@ -414,6 +414,55 @@ class SeriesPlayers(BaseModel):
     teams: list[SeriesTeamPlayers]  # el ganador primero
 
 
+# --- simulador de playoffs (F1) -------------------------------------------------------------------------------------
+class OddsRound(BaseModel):
+    round_num: int
+    round_name: str  # como en el cuadro: "First Round", "Conference Semifinals"…
+    depth_from_finals: int  # 0 = la Final
+
+
+class OddsCutoff(BaseModel):
+    """Un día con partidos de playoffs: se puede simular desde él, con lo jugado los días anteriores."""
+    game_id: str  # el primero del día (los del mismo día comparten corte)
+    game_date: dt.date
+
+
+class TeamOdds(BaseModel):
+    team_abbr: str
+    # probabilidad de ganar cada ronda de `rounds`, en su orden (la última es el título); null en las que no juega
+    # (entró exento en una ronda posterior)
+    p_win: list[float | None]
+
+
+class PlayoffOdds(BaseModel):
+    season: int
+    scenario: str
+    from_game: str | None  # null: desde el inicio de los playoffs
+    cutoff_date: dt.date | None  # el día de `from_game`: cuenta lo jugado hasta el anterior
+    n_sims: int
+    model_version: str
+    rounds: list[OddsRound]
+    teams: list[TeamOdds]  # de más a menos probabilidad de título
+    cutoffs: list[OddsCutoff]
+
+
+class SeriesGameOdds(BaseModel):
+    game_id: str
+    game_date: dt.date
+    series_game_number: int | None
+    p_winner: float | None  # antes del partido, probabilidad de que gane la serie quien la acabó ganando
+
+
+class SeriesOdds(BaseModel):
+    series_id: str
+    season: int
+    winner_abbr: str
+    loser_abbr: str
+    n_sims: int
+    model_version: str
+    games: list[SeriesGameOdds]
+
+
 # --- líderes --------------------------------------------------------------------------------------------------------
 class Leader(BaseModel):
     rank: int
