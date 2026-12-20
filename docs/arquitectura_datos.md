@@ -31,8 +31,9 @@ de verdad**, la más completa y fiable. Las demás se usan solo para rellenar hu
 | `player_salaries` | Kaggle loganlauton (1991–2022) | Basketball-Reference (2023–2026) | — |
 | `players`, `player_xref` | Sumitro Career Info (ID de BBRef) | Eoin `Players.csv` (ID NBA, país y draft) | Wyatt `player`/`common_player_info`, que son un subconjunto |
 
-**Fuera de Silver de momento:** jugada a jugada (Wyatt 13,6 M filas, Eoin, hoopR). No lo necesita ninguna funcionalidad
-del MVP. Se lee directamente de Bronze con DuckDB si hace falta (por ejemplo, para el mapa de tiro).
+**Fuera de Silver de momento:** jugada a jugada (Wyatt 13,6 M filas, Eoin, hoopR). Entrará con T-38 (quintetos en
+pista desde 1997, base del RAPM de T-39). Hasta entonces se lee directamente de Bronze con DuckDB si hace falta (por
+ejemplo, para el mapa de tiro).
 
 ## 2. Limpieza aplicada
 

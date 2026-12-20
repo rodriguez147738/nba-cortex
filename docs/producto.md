@@ -16,7 +16,7 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
   | E0 | 1947–1973 | puntos, tiros, libres, asistencias (1948+), rebotes (1951+) | robos, tapones, rebotes divididos, pérdidas, triple |
   | E1 | 1974–1979 | + robos, tapones, rebotes ofensivos/defensivos, pérdidas (1978+) | triple |
   | E2 | 1980–1996 | + triple | +/-, ausencias |
-  | E3 | 1997–2027 | box score completo, +/-, ausencias con motivo, tiro por distancia, on/off | quintetos en pista (no hay jugada a jugada en Silver) |
+  | E3 | 1997–2027 | box score completo, +/-, ausencias con motivo, tiro por distancia, on/off, jugada a jugada (quintetos en pista: T-38) | datos de seguimiento |
 
   La clasificación final (división, puesto en ella y en la liga; conferencia desde 1971) existe para **todas** las temporadas.
 
@@ -54,7 +54,8 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
 - Igual que F2, desde **1974** (primer año con robos y tapones), con un índice defensivo: DBPM, DWS, robos y tapones
   por 100 posesiones, % de rebote defensivo y rating defensivo del equipo. Mismo barrido de pesos.
 - El premio real solo existe desde 1983: de 1974 a 1982 nuestro DPOY no tiene votación con la que compararse.
-- **Límite conocido**: sin datos de seguimiento ni quintetos, la defensa exterior se mide mal. Se dice en la memoria.
+- **Límite conocido**: sin datos de seguimiento, y sin quintetos antes de 1997, la defensa exterior se mide mal. Se
+  dice en la memoria.
 
 ### F4 · Web de consulta tipo enciclopedia
 - **Qué**: páginas propias (diseño propio, no una copia de ninguna web) de partido (box score de los dos equipos),
@@ -92,7 +93,9 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
 - **Qué**: para cada serie, cuánto aportó cada jugador a ganarla y, sumando las series del camino al anillo
   **ponderadas por la dificultad de cada serie**, quién fue el jugador más determinante del título.
 - **Importancia en la serie**: cuota del jugador en la producción de su equipo en esos partidos (Game Score o
-  impacto por posesión con lo disponible en su época; +/- desde 1997), ajustada por minutos.
+  impacto por posesión con lo disponible en su época; +/- desde 1997), ajustada por minutos. Desde 1997 se puede
+  añadir como señal el RAPM de la temporada (T-39): por serie no se calcula, porque 4 a 7 partidos dan muy pocas
+  posesiones por quinteto.
 - **Dificultad de la serie**: fuerza del rival (SRS y % de victorias en temporada regular), localía y ronda.
   Un 4-0 a un rival débil pesa menos que un 4-3 a un rival de 60 victorias.
 - **Datos**: `fact_player_game` + `fact_game.series_id` + `fact_playoff_series` + `obt_team_season`.
@@ -106,5 +109,5 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
 
 - Imitar a los votantes de MVP/DPOY: decisión de producto.
 - MVP/DPOY antes de 1974: faltan robos, tapones y rebotes divididos.
-- Quintetos en pista y RAPM: el jugada a jugada no está en Silver; queda como mejora si sobra tiempo.
+- Quintetos en pista y RAPM antes de 1997: no hay jugada a jugada (desde 1997, T-38 y T-39).
 - Conferencias antes de 1971: no existían (la liga se dividía en "divisiones" que hacían su papel).
