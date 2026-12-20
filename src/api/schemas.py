@@ -212,7 +212,8 @@ class Selection(BaseModel):
 
 
 class Championship(BaseModel):
-    """Un anillo: una temporada en la que el jugador jugó los playoffs con el campeón (BAA y NBA, desde 1947)."""
+    """Un anillo: una temporada en la que el jugador estuvo en la plantilla del campeón en los playoffs (BAA y NBA,
+    desde 1947): los jugó o, desde 1997, consta sin jugar o inactivo en alguno de sus partidos."""
     season: int
     team_abbr: str
 
@@ -280,7 +281,7 @@ class PlayerDetail(BaseModel):
     all_league: list[Selection]
     all_star_seasons: list[int]
     finals_mvp_seasons: list[int]  # temporadas en las que fue MVP de las Finales (desde 1969)
-    championships: list[Championship]  # anillos: temporadas en las que jugó los playoffs con el campeón
+    championships: list[Championship]  # anillos: temporadas en la plantilla del campeón en los playoffs
 
 
 # --- equipos --------------------------------------------------------------------------------------------------------

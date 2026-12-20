@@ -68,7 +68,7 @@ def search_players(q: Annotated[str, Query(min_length=2, max_length=60, descript
 @router.get("/players/{player_id}", response_model=PlayerDetail, responses=NOT_FOUND)
 def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
     """Ficha, temporadas (regular y playoffs; de un traspasado, la fila TOT y luego una fila por equipo en el orden
-    de Basketball-Reference, `stint`) y premios."""
+    de Basketball-Reference, `stint`), premios y anillos."""
     bio = one(db, f"""
         WITH bbref_pick AS ({BBREF_PICK})
         SELECT p.player_id, p.player_name, p.nba_person_id, p.position, p.height_in, p.weight_lb,
@@ -96,11 +96,17 @@ def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
         db, "SELECT DISTINCT season FROM fact_all_star WHERE player_id = ? ORDER BY 1", [player_id])]
     finals_mvp = [r["season"] for r in rows(
         db, "SELECT season FROM fact_finals_mvp WHERE player_id = ? ORDER BY 1", [player_id])]
-    # anillos: jugó los playoffs con el campeón (en playoffs, un solo equipo por temporada). No cuenta estar en su
-    # plantilla sin jugarlos (lesionados, contratos de dos vías): la fuente no dice quién recibió el anillo
+    # anillos: estuvo en la plantilla del campeón en los playoffs (en playoffs, un solo equipo por temporada). Porque
+    # los jugó o, sin jugarlos, porque consta en sus ausencias: sin jugar desde 1997, inactivo desde 2007 (Kevon
+    # Looney, 2017). Antes de 1997 no consta quién estaba sin jugar (Jim Loscutoff, 1960). Estar en su plantilla solo
+    # en la temporada regular no cuenta: no dice si seguía en los playoffs
     championships = rows(db, """
-        SELECT p.season, p.team_abbr FROM fact_player_season p JOIN dim_season d USING (season)
-        WHERE p.player_id = ? AND p.season_type = 'playoffs' AND p.team_abbr = d.champion_abbr
-        ORDER BY p.season""", [player_id])
+        SELECT r.season, r.team_abbr FROM (
+            SELECT season, team_abbr FROM fact_player_season WHERE player_id = ? AND season_type = 'playoffs'
+            UNION
+            SELECT g.season, a.team_abbr FROM fact_player_game_absence a JOIN fact_game g USING (game_id)
+            WHERE a.player_id = ? AND g.season_type = 'playoffs') r
+        JOIN dim_season d USING (season) WHERE r.team_abbr = d.champion_abbr
+        ORDER BY r.season""", [player_id, player_id])
     return {**bio, "seasons": seasons, "awards": awards, "all_league": all_league, "all_star_seasons": all_star,
             "finals_mvp_seasons": finals_mvp, "championships": championships}

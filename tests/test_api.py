@@ -483,20 +483,27 @@ def test_player_search_ignores_special_letters_apostrophes_and_dots(client, quer
     assert [p["player_id"] for p in get(client, "/players", q=query)["items"]] == [player_id]
 
 
-def test_player_championships_are_the_playoffs_played_with_the_champion(tmp_path):
-    """Sintético, 2016 (campeón CLE): un anillo por jugar los playoffs con el campeón. No por estar en su plantilla
-    en la temporada regular sin jugarlos, ni por jugar los playoffs con el finalista (Curry, GSW)."""
+def test_player_championships_are_the_champion_playoff_roster(tmp_path):
+    """Sintético, 2016 (campeón CLE): un anillo por estar en la plantilla del campeón en los playoffs, jugándolos o
+    inactivo en alguno de sus partidos. No por estar en su plantilla solo en la temporada regular, ni con el
+    finalista (Curry jugando, Bogut inactivo: GSW), ni en la temporada en curso (sin campeón)."""
     data = {**DATA,
-            "dim_player": [*DATA["dim_player"],
-                           {"player_id": "shortpo01", "player_name": "Short Playoffs", "from_season": 2016,
-                            "to_season": 2016},
-                           {"player_id": "benchcl01", "player_name": "Bench Cle", "from_season": 2016,
-                            "to_season": 2016}],
-            "fact_player_season": [*DATA["fact_player_season"], _season_row("benchcl01", "Bench Cle", "CLE", 5, 10)]}
+            "dim_player": [*DATA["dim_player"], *(
+                {"player_id": pid, "player_name": name, "from_season": 2016, "to_season": 2016}
+                for pid, name in [("shortpo01", "Short Playoffs"), ("benchcl01", "Bench Cle"),
+                                  ("injurcl01", "Injured Cle"), ("bogutan01", "Andrew Bogut")])],
+            "fact_player_game_absence": [*DATA["fact_player_game_absence"],
+                                         {"game_id": G7, "nba_person_id": 3, "player_id": "injurcl01",
+                                          "player_name": "Injured Cle", "franchise_id": CLE, "team_abbr": "CLE",
+                                          "status": "inactive", "category": "injury_illness", "reason": "Knee"}],
+            "fact_player_season": [*DATA["fact_player_season"], _season_row("benchcl01", "Bench Cle", "CLE", 5, 10),
+                                   _season_row("shortpo01", "Short Playoffs", "CLE", 2, 10, season=2027,
+                                               season_type="playoffs")]}
     with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
         assert get(c, "/players/shortpo01")["championships"] == [{"season": 2016, "team_abbr": "CLE"}]
-        assert get(c, "/players/benchcl01")["championships"] == []
-        assert get(c, "/players/curryst01")["championships"] == []
+        assert get(c, "/players/injurcl01")["championships"] == [{"season": 2016, "team_abbr": "CLE"}]
+        for loser in ("benchcl01", "curryst01", "bogutan01"):
+            assert get(c, f"/players/{loser}")["championships"] == [], loser
 
 
 def test_player_detail_with_traded_seasons_and_awards(client):

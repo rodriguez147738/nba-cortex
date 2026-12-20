@@ -155,10 +155,16 @@ def test_award_winners(client):
     assert [w["award"] for w in get(client, "/award-winners?season=2016")["items"][:2]] == ["mvp", "finals_mvp"]
     assert get(client, "/players/jordami01")["finals_mvp_seasons"] == [1991, 1992, 1993, 1996, 1997, 1998]
     assert get(client, "/players/curryst01")["finals_mvp_seasons"] == [2022]
+    # empate en el mejor novato de 2000 y un traspasado (Mutombo, mejor defensor de 2001 con ATL y PHI)
+    roy = get(client, "/award-winners?award=roy&season=2000")["items"]
+    assert {w["player_id"] for w in roy} == {"brandel01", "francst01"}
+    mutombo = get(client, "/award-winners?award=dpoy&season=2001")["items"]
+    assert [(w["player_id"], w["teams"]) for w in mutombo] == [("mutomdi01", ["ATL", "PHI"])]
 
 
 def test_player_championships(client):
-    """Anillos: las temporadas en las que jugó los playoffs con el campeón, con su equipo."""
+    """Anillos: las temporadas en la plantilla del campeón en los playoffs, con su equipo. También sin jugarlos,
+    inactivo (Looney, 2017; Anunoby, 2019)."""
     def rings(player_id):
         return [(c["season"], c["team_abbr"]) for c in get(client, f"/players/{player_id}")["championships"]]
 
@@ -167,13 +173,23 @@ def test_player_championships(client):
                                   (2005, "SAS"), (2007, "SAS")]
     assert [len(rings(p)) for p in ("russebi01", "jonessa01", "jordami01", "jamesle01", "duranke01")] == \
         [11, 10, 6, 4, 2]
+    assert rings("looneke01") == [(2017, "GSW"), (2018, "GSW"), (2022, "GSW")]
+    assert rings("anunoog01") == [(2019, "TOR"), (2026, "NYK")]
     assert rings("mikange01")[0] == (1949, "MNL")   # la BAA de 1949 cuenta: la NBA la reconoce como suya
     assert rings("malonka01") == []
-    # empate en el mejor novato de 2000 y un traspasado (Mutombo, mejor defensor de 2001 con ATL y PHI)
-    roy = get(client, "/award-winners?award=roy&season=2000")["items"]
-    assert {w["player_id"] for w in roy} == {"brandel01", "francst01"}
-    mutombo = get(client, "/award-winners?award=dpoy&season=2001")["items"]
-    assert [(w["player_id"], w["teams"]) for w in mutombo] == [("mutomdi01", ["ATL", "PHI"])]
+
+
+def test_every_champion_has_its_rings(gold):
+    """Cada temporada completa tiene anillos para su campeón (sus jugadores de playoffs, de 9 a 17), con la misma
+    abreviatura en las filas de playoffs que en dim_season; la temporada en curso, ninguno."""
+    counts = dict(gold.execute("""
+        SELECT d.season, count(p.player_id) FROM dim_season d
+        LEFT JOIN fact_player_season p ON p.season = d.season AND p.season_type = 'playoffs'
+             AND p.team_abbr = d.champion_abbr
+        GROUP BY d.season""").fetchall())
+    complete = {s for (s,) in gold.execute("SELECT season FROM dim_season WHERE season_complete").fetchall()}
+    assert {s for s, n in counts.items() if n > 0} == complete
+    assert min(counts[s] for s in complete) >= 9
 
 
 @pytest.mark.parametrize(("player_id", "draft"), [
