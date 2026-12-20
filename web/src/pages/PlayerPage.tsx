@@ -10,7 +10,7 @@ import { StatTable, type Column } from '../components/StatTable'
 import { Segmented } from '../components/Tabs'
 import { day, height, int, num, pct, seasonLabel, votes, weight } from '../lib/format'
 import { awardLabel, selectionLabel } from '../lib/labels'
-import { draftText, honours, isTradedPart, isTradedTotal } from '../lib/players'
+import { draftText, honourSeasons, honours, isTradedPart, isTradedTotal } from '../lib/players'
 import { isPlayerId, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
@@ -107,10 +107,17 @@ function PlayerView({ p }: { p: PlayerDetail }) {
               <li key={h.label} className="card">
                 <span className="honour-count">{h.seasons.length}×</span>
                 <span className="honour-label">{h.label}</span>
-                <span className="muted">{h.seasons.map(seasonLabel).join(', ')}</span>
+                <span className="muted">{honourSeasons(h)}</span>
               </li>
             ))}
           </ul>
+          {p.championships.length > 0 && (
+            <p className="section-note">
+              Campeón de la NBA: temporadas en la plantilla del campeón en los playoffs, tanto si los jugó como si consta
+              sin jugar en alguno de sus partidos. Quién no jugó consta desde 1997; quién estaba inactivo, solo de 2007
+              a 2023. Antes de 1997 solo constan los que los jugaron.
+            </p>
+          )}
         </section>
       )}
       <section aria-labelledby="temporadas">

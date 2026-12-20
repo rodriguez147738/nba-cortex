@@ -211,6 +211,14 @@ class Selection(BaseModel):
     team_number: int | None
 
 
+class Championship(BaseModel):
+    """Un anillo: una temporada en la que el jugador estuvo en la plantilla del campeón en los playoffs (BAA y NBA,
+    desde 1947): los jugó o consta sin jugar en alguno de sus partidos. Los que no jugaron constan desde 1997; los
+    inactivos, solo de 2007 a 2023."""
+    season: int
+    team_abbr: str
+
+
 # premios con ganador real en /award-winners (lista cerrada: la web los nombra todos); en este orden dentro de cada
 # temporada. finals_mvp = MVP de las Finales (desde 1969)
 AwardCode = Literal["mvp", "finals_mvp", "dpoy", "roy", "smoy", "mip", "clutch_poy"]
@@ -274,6 +282,7 @@ class PlayerDetail(BaseModel):
     all_league: list[Selection]
     all_star_seasons: list[int]
     finals_mvp_seasons: list[int]  # temporadas en las que fue MVP de las Finales (desde 1969)
+    championships: list[Championship]  # anillos: temporadas en la plantilla del campeón en los playoffs
 
 
 # --- equipos --------------------------------------------------------------------------------------------------------

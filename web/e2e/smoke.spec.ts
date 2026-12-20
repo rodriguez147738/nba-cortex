@@ -114,6 +114,14 @@ test('palmarés: Alvin Robertson, segundo quinteto de la NBA en 1986 (no el prim
   await expect(palmares.getByRole('listitem').filter({ hasText: 'Primer quinteto defensivo' })).toContainText('2×')
 })
 
+test('palmarés: los cuatro anillos de Robert Parish, tres con BOS y uno con CHI', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/jugador/parisro01')
+  const rings = page.getByRole('region', { name: 'Palmarés' }).getByRole('listitem').first()
+  await expect(rings).toHaveText('4×Campeón de la NBA1980-81, 1983-84, 1985-86 (BOS) · 1996-97 (CHI)')
+  expect(errors).toEqual([])
+})
+
 test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/premios')

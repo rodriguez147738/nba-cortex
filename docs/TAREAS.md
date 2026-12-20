@@ -32,7 +32,8 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-36 | Draft de cada año y campeones y premios (MVP, mejor defensor, novato, sexto hombre, más mejorado, Clutch): API (`/draft/{season}`, `/award-winners`) y web | F4 | Claude | Codex | hecha (PR #9) |
 | T-37 | MVP de las Finales (BBRef, desde 1969): Bronze, `silver.finals_mvp`, `gold.fact_finals_mvp`, `/award-winners` y `/players/{id}`; en la web, en premios, campeones, temporada y palmarés | F4 | Claude | Codex | hecha (PR #10) |
 | T-40 | Promedios por partido de cada jugador de los dos equipos en una serie de playoffs: API (`/playoffs/series/{series_id}/players`) y página de la serie | F4 | Claude | Codex | hecha (PR #14) |
-| T-41 | Simulador en la web: API (`/playoffs/{season}/odds`, `/playoffs/series/{series_id}/odds`) sobre la salida de T-12; probabilidad de superar cada ronda en el cuadro, desde el inicio o desde un día, y la de ganar la serie antes de cada partido | F1 | Claude | Codex | en revisión (Codex + Antigravity) |
+| T-41 | Simulador en la web: API (`/playoffs/{season}/odds`, `/playoffs/series/{series_id}/odds`) sobre la salida de T-12; probabilidad de superar cada ronda en el cuadro, desde el inicio o desde un día, y la de ganar la serie antes de cada partido | F1 | Claude | Codex | hecha (PR #16) |
+| T-42 | Anillos en el palmarés de cada jugador: API (`championships` en `/players/{player_id}`: las temporadas en las que estuvo en la plantilla del campeón en los playoffs, con su equipo) y web | F4 | Claude | Codex | en revisión (PR #17) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |
@@ -57,6 +58,8 @@ memoria y revisiones) · entrega final el 28-01-2027.
 ## Pendientes de datos
 - Seguimientos de Codex: discrepancias de robos y tapones en 1982-83; LAL con 15 robos frente a 11 pérdidas de PHI.
 - Ausencias: en 2021-22 faltan los DNP por decisión técnica en origen; en 2001, 593 partidos sin ausencias.
+- Inactivos desde 2023-24: la lista oficial de Wyatt acaba en 2022-23. Sin ella, el inactivo que no jugó ningún partido
+  de los playoffs del campeón no tiene anillo en T-42 (Nikola Topić, OKC 2024-25, lesionado toda la temporada).
 - Ceros sin registrar en box scores hasta 1982: un equipo entero a 0 en un partido en rebotes, asistencias, robos,
   pérdidas o tiros intentados (Mikan, 0 rebotes en tres partidos de 1951). T-40 los trata como nulos en los promedios
   de las series (`src/api/routes/playoffs.py`); falta llevar la regla a Silver para que el box score de cada partido

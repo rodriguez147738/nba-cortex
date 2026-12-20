@@ -8,7 +8,7 @@ import { AWARD_CODES, AWARD_SHORT, readAwardsView, winnersBySeason } from './awa
 import { filledStats, gameTag, ratio, shots, shotsPerGame, winnerSide } from './games'
 import { awardLabel, isStat, selectionLabel } from './labels'
 import { leadersQueryString, leaderValue, readLeadersQuery } from './leaders'
-import { draftText, honours, isTradedPart, isTradedTotal } from './players'
+import { draftText, honourSeasons, honours, isTradedPart, isTradedTotal } from './players'
 import { bracketOrder, cutoffOption, laterCutoffs, oddsHeader, rounds, seriesRows } from './playoffs'
 import { parseSeason, to } from './routes'
 import { playoffSummary, standingGroups, teamsWithoutRecord } from './teams'
@@ -77,14 +77,27 @@ describe('jugadores', () => {
     expect([isTradedTotal(playoffs), isTradedPart(playoffs)]).toEqual([false, false])
   })
 
-  it('palmarés: solo premios ganados, MVP de las Finales, All-Star y quintetos', () => {
+  it('palmarés: anillos, solo premios ganados, MVP de las Finales, All-Star y quintetos', () => {
     expect(honours(durant)).toEqual([
+      { label: 'Campeón de la NBA', seasons: [2017, 2018], teams: ['GSW', 'GSW'] },
       { label: 'MVP', seasons: [2014] },
       { label: 'MVP de las Finales', seasons: [2017, 2018] },
       { label: 'All-Star', seasons: [2010, 2011] },
       { label: 'Primer quinteto de la NBA', seasons: [2014] },
     ])
     expect(honours(undrafted)).toEqual([])
+  })
+
+  it('palmarés: las temporadas de los anillos, por tramos con el mismo equipo (Parish y Horry)', () => {
+    const rings = (list: [number, string][]) => honours({ ...undrafted,
+      championships: list.map(([season, team_abbr]) => ({ season, team_abbr })) })[0]
+    expect(honourSeasons(rings([[1981, 'BOS'], [1984, 'BOS'], [1986, 'BOS'], [1997, 'CHI']])))
+      .toBe('1980-81, 1983-84, 1985-86 (BOS) · 1996-97 (CHI)')
+    expect(honourSeasons(rings([[1994, 'HOU'], [1995, 'HOU'], [2000, 'LAL'], [2001, 'LAL'], [2002, 'LAL'],
+      [2005, 'SAS'], [2007, 'SAS']])))
+      .toBe('1993-94, 1994-95 (HOU) · 1999-00, 2000-01, 2001-02 (LAL) · 2004-05, 2006-07 (SAS)')
+    // sin equipo, solo las temporadas
+    expect(honourSeasons({ label: 'All-Star', seasons: [2010, 2011] })).toBe('2009-10, 2010-11')
   })
 
   it('palmarés: los premios en el orden de /premios, no por la temporada en que se ganó el primero (LeBron)', () => {
@@ -95,7 +108,7 @@ describe('jugadores', () => {
         { season: 2009, award: 'mvp', award_share: 0.969, first_place_votes: 109, winner: true },
         { season: 2010, award: 'mvp', award_share: 0.98, first_place_votes: 116, winner: true },
       ],
-      finals_mvp_seasons: [2012, 2013], all_star_seasons: [], all_league: [],
+      finals_mvp_seasons: [2012, 2013], all_star_seasons: [], all_league: [], championships: [],
     }
     expect(honours(lebron).map((h) => h.label)).toEqual(['MVP', 'MVP de las Finales', 'Mejor novato'])
     expect(honours(lebron)[0].seasons).toEqual([2009, 2010])
@@ -103,7 +116,7 @@ describe('jugadores', () => {
 
   it('palmarés: cada quinteto con su número, por separado y en orden (Alvin Robertson)', () => {
     const robertson = {
-      awards: [], all_star_seasons: [], finals_mvp_seasons: [],
+      awards: [], all_star_seasons: [], finals_mvp_seasons: [], championships: [],
       // en el orden de la API: por temporada
       all_league: [
         { season: 1986, selection_type: 'All-Defense', team_number: 2 },

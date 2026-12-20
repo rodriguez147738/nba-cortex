@@ -144,11 +144,13 @@ export const durant: PlayerDetail = {
   all_league: [{ season: 2014, selection_type: 'All-NBA', team_number: 1 }],
   all_star_seasons: [2010, 2011],
   finals_mvp_seasons: [2017, 2018],
+  championships: [{ season: 2017, team_abbr: 'GSW' }, { season: 2018, team_abbr: 'GSW' }],
 }
 
 export const undrafted: PlayerDetail = {
   ...durant, player_id: 'mccontj01', player_name: 'T.J. McConnell', draft_year: null, draft_round: null,
   draft_number: null, seasons: [], awards: [], all_league: [], all_star_seasons: [], finals_mvp_seasons: [],
+  championships: [],
 }
 
 const sgame = (n: number, date: string, home: string, hp: number, away: string, ap: number): SeriesGame => ({

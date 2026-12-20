@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import pairwise
 
 import duckdb
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from src.api.main import create_app
 from src.api.routes.odds import ODDS_FILE
+from src.api.routes.players import CHAMPION_ROSTERS
 from src.common import paths
 
 pytestmark = pytest.mark.data
@@ -160,6 +161,38 @@ def test_award_winners(client):
     assert {w["player_id"] for w in roy} == {"brandel01", "francst01"}
     mutombo = get(client, "/award-winners?award=dpoy&season=2001")["items"]
     assert [(w["player_id"], w["teams"]) for w in mutombo] == [("mutomdi01", ["ATL", "PHI"])]
+
+
+def test_player_championships(client):
+    """Anillos: las temporadas en la plantilla del campeón en los playoffs, con su equipo. También sin jugarlos,
+    inactivo (Looney, 2017; Anunoby, 2019)."""
+    def rings(player_id):
+        return [(c["season"], c["team_abbr"]) for c in get(client, f"/players/{player_id}")["championships"]]
+
+    assert rings("parisro01") == [(1981, "BOS"), (1984, "BOS"), (1986, "BOS"), (1997, "CHI")]
+    assert rings("horryro01") == [(1994, "HOU"), (1995, "HOU"), (2000, "LAL"), (2001, "LAL"), (2002, "LAL"),
+                                  (2005, "SAS"), (2007, "SAS")]
+    assert [len(rings(p)) for p in ("russebi01", "jonessa01", "jordami01", "jamesle01", "duranke01")] == \
+        [11, 10, 6, 4, 2]
+    assert rings("looneke01") == [(2017, "GSW"), (2018, "GSW"), (2022, "GSW")]
+    assert rings("anunoog01") == [(2019, "TOR"), (2026, "NYK")]
+    assert rings("mikange01")[0] == (1949, "MNL")   # la BAA de 1949 cuenta: la NBA la reconoce como suya
+    assert rings("malonka01") == []
+
+
+def test_every_champion_has_its_rings(gold):
+    """La regla de la API sobre todo Gold: cada temporada completa da anillos a su campeón (de 9 a 17 jugadores, con
+    la misma abreviatura en playoffs que en dim_season), uno por jugador y temporada aunque conste en las dos fuentes;
+    la temporada en curso, ninguno. Las ausencias añaden anillos (Looney 2017, Anunoby 2019...)."""
+    rings = gold.execute(f"SELECT player_id, season FROM ({CHAMPION_ROSTERS})").fetchall()
+    assert len(rings) == len(set(rings))
+    counts = Counter(season for _, season in rings)
+    complete = {s for (s,) in gold.execute("SELECT season FROM dim_season WHERE season_complete").fetchall()}
+    assert set(counts) == complete
+    assert 9 <= min(counts.values()) and max(counts.values()) <= 17
+    played = gold.execute("""SELECT count(*) FROM fact_player_season p JOIN dim_season d USING (season)
+                             WHERE p.season_type = 'playoffs' AND p.team_abbr = d.champion_abbr""").fetchone()[0]
+    assert len(rings) > played
 
 
 @pytest.mark.parametrize(("player_id", "draft"), [

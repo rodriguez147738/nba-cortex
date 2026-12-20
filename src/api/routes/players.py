@@ -15,6 +15,18 @@ PLAYER_ID = Path(pattern=r"^[a-z.'-]{1,12}\d{2}$", description="ID de Basketball
 PER_GAME = ["mp", "pts", "trb", "ast", "stl", "blk"]
 # letras que strip_accents (NFKD) no descompone: las mismas que el cruce de jugadores (T-05), en minúscula
 _FOLD = {letter.lower(): plain.lower() for letter, plain in SPECIAL_LETTERS.items()}
+# Anillos: quién estuvo en la plantilla del campeón en los playoffs (en playoffs, un solo equipo por temporada). Porque
+# los jugó o, sin jugarlos, porque consta en sus ausencias: los que no jugaron, desde 1997; los inactivos, solo de
+# 2007 a 2023 (Kevon Looney, 2017). Antes de 1997 no consta quién estaba sin jugar (Jim Loscutoff, 1960), ni después
+# de 2023 quién estaba inactivo (Nikola Topić, 2025). Estar en su plantilla solo en la temporada regular no cuenta:
+# no dice si seguía en los playoffs. Una fila por jugador y temporada (UNION quita lo que repiten las dos fuentes).
+CHAMPION_ROSTERS = """
+    SELECT r.player_id, r.season, r.team_abbr FROM (
+        SELECT player_id, season, team_abbr FROM fact_player_season WHERE season_type = 'playoffs'
+        UNION
+        SELECT a.player_id, g.season, a.team_abbr FROM fact_player_game_absence a JOIN fact_game g USING (game_id)
+        WHERE g.season_type = 'playoffs' AND a.player_id IS NOT NULL) r
+    JOIN dim_season d USING (season) WHERE r.team_abbr = d.champion_abbr"""
 
 
 def search_key(expr: str) -> str:
@@ -68,7 +80,7 @@ def search_players(q: Annotated[str, Query(min_length=2, max_length=60, descript
 @router.get("/players/{player_id}", response_model=PlayerDetail, responses=NOT_FOUND)
 def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
     """Ficha, temporadas (regular y playoffs; de un traspasado, la fila TOT y luego una fila por equipo en el orden
-    de Basketball-Reference, `stint`) y premios."""
+    de Basketball-Reference, `stint`), premios y anillos."""
     bio = one(db, f"""
         WITH bbref_pick AS ({BBREF_PICK})
         SELECT p.player_id, p.player_name, p.nba_person_id, p.position, p.height_in, p.weight_lb,
@@ -96,5 +108,7 @@ def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
         db, "SELECT DISTINCT season FROM fact_all_star WHERE player_id = ? ORDER BY 1", [player_id])]
     finals_mvp = [r["season"] for r in rows(
         db, "SELECT season FROM fact_finals_mvp WHERE player_id = ? ORDER BY 1", [player_id])]
+    championships = rows(db, f"SELECT season, team_abbr FROM ({CHAMPION_ROSTERS}) WHERE player_id = ? ORDER BY season",
+                         [player_id])
     return {**bio, "seasons": seasons, "awards": awards, "all_league": all_league, "all_star_seasons": all_star,
-            "finals_mvp_seasons": finals_mvp}
+            "finals_mvp_seasons": finals_mvp, "championships": championships}
