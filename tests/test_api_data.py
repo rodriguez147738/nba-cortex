@@ -155,6 +155,20 @@ def test_award_winners(client):
     assert [w["award"] for w in get(client, "/award-winners?season=2016")["items"][:2]] == ["mvp", "finals_mvp"]
     assert get(client, "/players/jordami01")["finals_mvp_seasons"] == [1991, 1992, 1993, 1996, 1997, 1998]
     assert get(client, "/players/curryst01")["finals_mvp_seasons"] == [2022]
+
+
+def test_player_championships(client):
+    """Anillos: las temporadas en las que jugó los playoffs con el campeón, con su equipo."""
+    def rings(player_id):
+        return [(c["season"], c["team_abbr"]) for c in get(client, f"/players/{player_id}")["championships"]]
+
+    assert rings("parisro01") == [(1981, "BOS"), (1984, "BOS"), (1986, "BOS"), (1997, "CHI")]
+    assert rings("horryro01") == [(1994, "HOU"), (1995, "HOU"), (2000, "LAL"), (2001, "LAL"), (2002, "LAL"),
+                                  (2005, "SAS"), (2007, "SAS")]
+    assert [len(rings(p)) for p in ("russebi01", "jonessa01", "jordami01", "jamesle01", "duranke01")] == \
+        [11, 10, 6, 4, 2]
+    assert rings("mikange01")[0] == (1949, "MNL")   # la BAA de 1949 cuenta: la NBA la reconoce como suya
+    assert rings("malonka01") == []
     # empate en el mejor novato de 2000 y un traspasado (Mutombo, mejor defensor de 2001 con ATL y PHI)
     roy = get(client, "/award-winners?award=roy&season=2000")["items"]
     assert {w["player_id"] for w in roy} == {"brandel01", "francst01"}

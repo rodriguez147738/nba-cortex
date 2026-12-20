@@ -96,5 +96,11 @@ def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
         db, "SELECT DISTINCT season FROM fact_all_star WHERE player_id = ? ORDER BY 1", [player_id])]
     finals_mvp = [r["season"] for r in rows(
         db, "SELECT season FROM fact_finals_mvp WHERE player_id = ? ORDER BY 1", [player_id])]
+    # anillos: jugó los playoffs con el campeón (en playoffs, un solo equipo por temporada). No cuenta estar en su
+    # plantilla sin jugarlos (lesionados, contratos de dos vías): la fuente no dice quién recibió el anillo
+    championships = rows(db, """
+        SELECT p.season, p.team_abbr FROM fact_player_season p JOIN dim_season d USING (season)
+        WHERE p.player_id = ? AND p.season_type = 'playoffs' AND p.team_abbr = d.champion_abbr
+        ORDER BY p.season""", [player_id])
     return {**bio, "seasons": seasons, "awards": awards, "all_league": all_league, "all_star_seasons": all_star,
-            "finals_mvp_seasons": finals_mvp}
+            "finals_mvp_seasons": finals_mvp, "championships": championships}

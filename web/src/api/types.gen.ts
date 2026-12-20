@@ -35,6 +35,11 @@ export interface AwardWinner {
   first_place_votes: number | null;
 }
 
+export interface Championship {
+  season: number;
+  team_abbr: string;
+}
+
 export interface Draft {
   season: number;
   previous: number | null;
@@ -170,6 +175,7 @@ export interface PlayerDetail {
   all_league: Selection[];
   all_star_seasons: number[];
   finals_mvp_seasons: number[];
+  championships: Championship[];
 }
 
 export interface PlayerSearchItem {

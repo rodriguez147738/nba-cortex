@@ -483,6 +483,22 @@ def test_player_search_ignores_special_letters_apostrophes_and_dots(client, quer
     assert [p["player_id"] for p in get(client, "/players", q=query)["items"]] == [player_id]
 
 
+def test_player_championships_are_the_playoffs_played_with_the_champion(tmp_path):
+    """Sintético, 2016 (campeón CLE): un anillo por jugar los playoffs con el campeón. No por estar en su plantilla
+    en la temporada regular sin jugarlos, ni por jugar los playoffs con el finalista (Curry, GSW)."""
+    data = {**DATA,
+            "dim_player": [*DATA["dim_player"],
+                           {"player_id": "shortpo01", "player_name": "Short Playoffs", "from_season": 2016,
+                            "to_season": 2016},
+                           {"player_id": "benchcl01", "player_name": "Bench Cle", "from_season": 2016,
+                            "to_season": 2016}],
+            "fact_player_season": [*DATA["fact_player_season"], _season_row("benchcl01", "Bench Cle", "CLE", 5, 10)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        assert get(c, "/players/shortpo01")["championships"] == [{"season": 2016, "team_abbr": "CLE"}]
+        assert get(c, "/players/benchcl01")["championships"] == []
+        assert get(c, "/players/curryst01")["championships"] == []
+
+
 def test_player_detail_with_traded_seasons_and_awards(client):
     body = get(client, "/players/curryst01")
     assert body["birth_date"] == "1988-03-14" and body["all_star_seasons"] == [2016]

@@ -18,7 +18,8 @@ que la genera, y el resto de la API sigue funcionando.
 web: `/seasons/{season}` (clasificación) y `/games/adjacent-days` (navegar entre días con partidos). **En T-36**:
 `/draft/{season}` y `/award-winners` (páginas del draft y de campeones y premios). **En T-40**:
 `/playoffs/series/{series_id}/players` (promedios de los jugadores en una serie). **En T-41**, sobre la salida del
-simulador (T-12): `/playoffs/{season}/odds` y `/playoffs/series/{series_id}/odds`. El resto de rutas dependen de las
+simulador (T-12): `/playoffs/{season}/odds` y `/playoffs/series/{series_id}/odds`. **En T-42**: los anillos
+(`championships`) en `/players/{player_id}`. El resto de rutas dependen de las
 salidas de ML o del agente y llegan con sus tareas (T-20 a T-25, T-30 a T-32).
 
 **Tipos de la web**: `web/src/api/types.gen.ts` se genera desde estos esquemas con `python -m src.api.typescript`;
@@ -56,7 +57,7 @@ declara en `web/src/api/client.ts`.
 | `GET /games/adjacent-days?date=2016-07-01` | F4 | el día con partidos anterior y el siguiente (`previous`, `next`; `null` si no hay), para saltar los días vacíos: `2016-06-19` y `2016-10-25` |
 | `GET /games/{game_id}` | F4 | partido + box score de los dos equipos (`teams[]`, `players[]`) + ausencias (`absences[]`). Cada equipo trae `filled_from_players`: los totales que la fuente no tenía (o que sus jugadores contradicen) y Gold completa con la suma comprobada de sus jugadores (la web lo indica en una nota; nunca suma por su cuenta) |
 | `GET /players?q=lillard` | F4 | búsqueda por nombre (al menos 2 letras o números) sin distinguir mayúsculas, acentos, letras como ß/ð/ı, apóstrofos ni puntos (`oneal`, `jr smith`, `pleiss`): `player_id`, nombre, temporadas. Primero el nombre exacto y luego los más recientes |
-| `GET /players/{player_id}` | F4 | bio + temporadas (`regular`, `playoffs`) + premios (votaciones, quintetos, `all_star_seasons` y `finals_mvp_seasons`: las temporadas en que fue MVP de las Finales) |
+| `GET /players/{player_id}` | F4 | bio + temporadas (`regular`, `playoffs`) + premios (votaciones, quintetos, `all_star_seasons` y `finals_mvp_seasons`: las temporadas en que fue MVP de las Finales) y anillos (`championships`: las temporadas en las que jugó los playoffs con el campeón, con su equipo, desde la BAA de 1947; no cuenta estar en su plantilla sin jugarlos) |
 | `GET /players/{player_id}/similar?season=2016` | F7 | 10 vecinos con `similarity` |
 | `GET /teams/{team_abbr}/{season}` | F4 | balance, conferencia, puesto, plantilla con sus estadísticas, series de playoffs |
 | `GET /playoffs/{season}` | F1, F4 | cuadro: series con ronda, equipos, resultado y partidos |

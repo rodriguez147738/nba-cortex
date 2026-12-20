@@ -75,9 +75,10 @@ describe('jugador', () => {
     expect(rows[1]).toHaveClass('sub-row')
     expect(screen.getByText('2007 · 1.ª ronda · n.º 2')).toBeInTheDocument()
     const palmares = screen.getByRole('region', { name: 'Palmarés' })
+    // los anillos, primero y con su equipo
     expect(within(palmares).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      '1×MVP2013-14', '2×MVP de las Finales2016-17, 2017-18', '2×All-Star2009-10, 2010-11',
-      '1×Primer quinteto de la NBA2013-14'])
+      '2×Campeón de la NBA2016-17, 2017-18 (GSW)', '1×MVP2013-14', '2×MVP de las Finales2016-17, 2017-18',
+      '2×All-Star2009-10, 2010-11', '1×Primer quinteto de la NBA2013-14'])
     // el quinteto, con su número en el nombre (no «mejor quinteto» con un 1.º aparte)
     expect(bodyRows(screen.getByRole('table', { name: 'Quintetos ideales' })).map(cells))
       .toEqual([['2013-14', 'Primer quinteto de la NBA']])

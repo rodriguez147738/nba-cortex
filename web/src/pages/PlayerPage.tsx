@@ -10,7 +10,7 @@ import { StatTable, type Column } from '../components/StatTable'
 import { Segmented } from '../components/Tabs'
 import { day, height, int, num, pct, seasonLabel, votes, weight } from '../lib/format'
 import { awardLabel, selectionLabel } from '../lib/labels'
-import { draftText, honours, isTradedPart, isTradedTotal } from '../lib/players'
+import { draftText, honourSeasons, honours, isTradedPart, isTradedTotal } from '../lib/players'
 import { isPlayerId, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
@@ -107,7 +107,7 @@ function PlayerView({ p }: { p: PlayerDetail }) {
               <li key={h.label} className="card">
                 <span className="honour-count">{h.seasons.length}×</span>
                 <span className="honour-label">{h.label}</span>
-                <span className="muted">{h.seasons.map(seasonLabel).join(', ')}</span>
+                <span className="muted">{honourSeasons(h)}</span>
               </li>
             ))}
           </ul>
