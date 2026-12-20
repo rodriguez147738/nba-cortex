@@ -7,6 +7,7 @@ from pandera.pandas import Check, Column, DataFrameSchema
 
 from src.common.paths import FIRST_SEASON, LAST_COMPLETE_SEASON
 from src.silver.games import FILL_FROM_PLAYERS_SINCE, FIRST_RECORDED_SEASON
+from src.silver.lineups import FIRST_LINEUP_SEASON, period_end, period_start
 
 SEASON = Column(int, Check.in_range(FIRST_SEASON, LAST_COMPLETE_SEASON + 1))
 SEASON_TYPE = Column(str, Check.isin(["regular", "playoffs", "play_in"]))
@@ -158,6 +159,65 @@ PLAYER_GAMES = DataFrameSchema(
               error="un equipo con un número de titulares distinto de 5"),
     ],
 )
+
+LINEUP_PLAYERS = [f"{s}_nba_person_{k}" for s in ("home", "away") for k in range(1, 6)]
+
+
+def _stints_in_order(d: pd.DataFrame) -> bool:
+    """Tramos numerados 1..n en cada partido, sin huecos, y en orden de juego (periodo y segundo de inicio)."""
+    g = d.sort_values(["game_id", "stint_number"])
+    numbered = g["stint_number"].eq(g.groupby("game_id").cumcount() + 1)
+    prev = g.groupby("game_id")[["period", "start_seconds"]].shift()
+    ordered = (g["period"] > prev["period"]) | ((g["period"] == prev["period"]) & (g["start_seconds"] >= prev["start_seconds"]))
+    return bool(numbered.all() and (ordered | prev["period"].isna()).all())
+
+
+LINEUP_STINTS = DataFrameSchema(
+    {
+        "game_id": Column(str, Check.str_length(10, 10)),
+        "season": Column(int, Check.in_range(FIRST_LINEUP_SEASON, LAST_COMPLETE_SEASON + 1)),
+        "season_type": SEASON_TYPE,
+        "stint_number": Column("int64", Check.ge(1)),
+        "period": Column("int64", Check.in_range(1, 10)),
+        "start_seconds": Column(float, Check.ge(0)),
+        "end_seconds": Column(float, Check.ge(0)),
+        "duration_seconds": Column(float, Check.ge(0)),
+        "home_franchise_id": Column("int64"),
+        "home_team_abbr": Column(str),
+        "away_franchise_id": Column("int64"),
+        "away_team_abbr": Column(str),
+        **{f"{s}_player_{k}": Column(str, nullable=True) for s in ("home", "away") for k in range(1, 6)},
+        **{c: Column("int64", Check.gt(0)) for c in LINEUP_PLAYERS},
+        "home_score_start": Column("int64", Check.ge(0)),
+        "away_score_start": Column("int64", Check.ge(0)),
+        "score_diff_start": Column("int64"),
+        # puede ser negativo: el marcador a veces se corrige hacia abajo en el jugada a jugada
+        "home_pts": Column("int64"),
+        "away_pts": Column("int64"),
+        "home_poss": Column("int64", Check.ge(0)),
+        "away_poss": Column("int64", Check.ge(0)),
+        "game_validated": Column(bool),
+        "possessions_validated": Column(bool),
+    },
+    unique=["game_id", "stint_number"],
+    strict=True,
+    ordered=True,
+    checks=[
+        Check(lambda d: d[LINEUP_PLAYERS].nunique(axis=1).eq(10).all(), error="un tramo sin diez jugadores distintos"),
+        Check(lambda d: (d["duration_seconds"] == d["end_seconds"] - d["start_seconds"]).all(),
+              error="duration_seconds distinto de end_seconds - start_seconds"),
+        Check(lambda d: (d["start_seconds"] >= period_start(d["period"])).all()
+              and (d["end_seconds"] <= period_end(d["period"])).all(), error="tramo fuera de su periodo"),
+        Check(lambda d: (d["score_diff_start"] == d["home_score_start"] - d["away_score_start"]).all(),
+              error="score_diff_start distinto de home_score_start - away_score_start"),
+        Check(lambda d: (d["home_franchise_id"] != d["away_franchise_id"]).all(), error="equipo contra sí mismo"),
+        Check(_stints_in_order, error="tramos sin numerar 1..n o fuera de orden de juego"),
+        Check(lambda d: d.groupby("game_id")[["season", "season_type", "home_franchise_id", "away_franchise_id",
+                                              "game_validated", "possessions_validated"]].nunique().le(1).all().all(),
+              error="datos de partido distintos entre los tramos de un mismo partido"),
+    ],
+)
+
 
 def _is_competition_ranking(ranks) -> bool:
     """1, 2, 2, 4, 5…: cada puesto es 1 + el número de equipos por delante."""

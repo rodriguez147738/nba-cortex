@@ -1,0 +1,342 @@
+"""Tests unitarios de la reconstrucción de quintetos (T-38) con partidos sintéticos: sin datos."""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from src.silver.lineups import (
+    COLUMNS,
+    credit_segments,
+    infer_starters,
+    match_player_name,
+    merge_segments,
+    possession_ends,
+    reconstruct,
+    resolve_by_evidence,
+    run_lineups,
+    segment_ids,
+    to_table,
+)
+from src.silver.schemas import LINEUP_STINTS, validate
+
+HOME, AWAY = 1, 2
+GID = "0021400001"
+DEFAULTS = dict(game_id=GID, period=1, v3=True, paired=True, elapsed=0.0, kind="other", made=pd.NA, team=pd.NA,
+                person=pd.NA, sub_out=pd.NA, sub_in=pd.NA, sub_in_name=None, ft_n=pd.NA, ft_of=pd.NA, ft_type=None,
+                reb_type=None, tech_foul=False, pts=0)
+
+
+def _events(rows: list[dict]) -> pd.DataFrame:
+    """Jugadas como las devuelve load_season: `pts` (puntos de la jugada) se convierte en el marcador acumulado."""
+    df = pd.DataFrame([{**DEFAULTS, **r} for r in rows])
+    df["seq"] = range(1, len(df) + 1)
+    for c in ("team", "person", "sub_out", "sub_in", "ft_n", "ft_of"):
+        df[c] = df[c].astype("Int64")
+    df["made"] = df["made"].astype("boolean")
+    df.loc[df["kind"].eq("ft") & df["ft_type"].isna(), "ft_type"] = "normal"
+    df["court"] = df["kind"].isin(["fg", "ft", "reb", "tov", "court", "foul"]) & ~df["tech_foul"]
+    for side, team in (("home", HOME), ("away", AWAY)):
+        own = df["team"].eq(team).fillna(False).astype(bool)
+        df[f"{side}_score"] = df["pts"].where(own, 0).groupby(df["game_id"]).cumsum()
+    return df.drop(columns="pts")
+
+
+def _ev(kind, t, team, person=None, **kw) -> dict:
+    return dict(kind=kind, elapsed=float(t), team=team, person=person, **kw)
+
+
+# --- Nombres de las sustituciones del formato antiguo ------------------------------------------------------------------
+
+ROSTER = [(1, "Nenê"), (2, "Marcus Morris"), (3, "Markieff Morris"), (4, "Steve Hill"), (5, "Grant Hill"),
+          (6, "Tim Hardaway Jr."), (7, "Peja Stojaković"), (8, "Mo Williams"), (9, "Marvin Williams")]
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Nene", {1}),
+    ("Markieff Morris", {3}),
+    ("Morris", {2, 3}),                # gemelos: lo resuelve la evidencia
+    ("S. Hill", {4}),
+    ("Hill", {4, 5}),
+    ("Hardaway", {6}),                 # sin el sufijo Jr.
+    ("Stojakovic", {7}),               # sin acentos
+    ("Mo. Williams", {8}),
+    ("Freedom", set()),                # Enes Kanter cambió de nombre: tampoco lo resuelve el nombre
+])
+def test_match_player_name(name, expected):
+    assert match_player_name(name, ROSTER) == expected
+
+
+def test_resolve_by_evidence_picks_the_candidate_off_court_who_plays_next():
+    # Entra un Morris (11 o 12); 11 está en pista (aparece antes), 12 aparece después: es 12.
+    # Otro cambio sin candidatos por nombre (Kanter → Freedom): de la plantilla, el único que no está en pista y
+    # aparece después del cambio es 14.
+    ev = _events([
+        _ev("court", 10, HOME, 11), _ev("court", 10, HOME, 13),
+        _ev("sub", 100, HOME, 13, sub_out=13, v3=False, paired=False),        # entra un Morris
+        _ev("court", 110, HOME, 12),
+        _ev("sub", 200, HOME, 11, sub_out=11, v3=False, paired=False),        # entra "Freedom"
+        _ev("court", 210, HOME, 14),
+    ])
+    appear = ev.loc[ev["kind"].eq("court"), ["game_id", "period", "seq", "person"]].astype({"person": "int64"})
+    roster = pd.DataFrame({"game_id": GID, "franchise_id": HOME, "nba_person_id": [11, 12, 13, 14, 15]})
+    sub_in = resolve_by_evidence(ev, appear, roster, candidates={2: {11, 12}})
+    assert sub_in.iloc[2] == 12 and sub_in.iloc[4] == 14
+
+
+# --- Tramos, crédito de los tiros libres y posesiones ------------------------------------------------------------------
+
+def test_free_throws_go_to_the_stint_of_the_foul():
+    ev = _events([
+        _ev("foul", 50, AWAY, 21),                                   # 0: falta del rival
+        _ev("sub", 50, HOME, 15, sub_out=15), _ev("sub", 50, HOME, 16, sub_in=16),  # 1-2: una tanda
+        _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2),         # 3: de la falta, antes del cambio
+        _ev("ft", 50, HOME, 12, made=True, ft_n=2, ft_of=2),         # 4
+        _ev("sub", 50, AWAY, 25, sub_out=25),                        # 5: otra tanda (hay tiros libres en medio)
+        _ev("fg", 70, AWAY, 22, made=False),                         # 6
+        _ev("sub", 90, HOME, 16, sub_out=16),                        # 7: cambio ANTES de la técnica: sí cuenta
+        _ev("foul", 90, AWAY, 21, tech_foul=True),                   # 8: técnica
+        _ev("ft", 90, HOME, 12, made=True, ft_type="technical", ft_n=1, ft_of=1),  # 9
+        _ev("fg", 120, HOME, 11, made=True),                         # 10: canasta y falta sin la falta anotada
+        _ev("sub", 120, HOME, 15, sub_in=15),                        # 11
+        _ev("ft", 120, HOME, 11, made=True, ft_n=1, ft_of=1),        # 12: sin falta en la parada: el primer tramo
+        _ev("foul", 300, AWAY, 22),                                  # 13: falta personal
+        _ev("sub", 300, HOME, 11, sub_out=11),                       # 14
+        _ev("foul", 300, AWAY, 22, tech_foul=True),                  # 15: técnica después del cambio
+        _ev("ft", 300, HOME, 13, made=True, ft_type="technical", ft_n=1, ft_of=1),  # 16: de la técnica
+        _ev("ft", 300, HOME, 12, made=True, ft_n=1, ft_of=2),        # 17: de la personal, aunque la técnica sea
+        _ev("ft", 300, HOME, 12, made=True, ft_n=2, ft_of=2),        # 18: la última falta
+    ])
+    ev["seg"] = segment_ids(ev)
+    assert ev["seg"].tolist() == [0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 5, 5, 5]
+    home = pd.Series(HOME, index=ev.index)
+    assert credit_segments(ev, home).tolist() == [0, 1, 1, 0, 0, 2, 2, 3, 3, 3, 3, 4, 3, 4, 5, 5, 5, 4, 4]
+
+
+def test_possession_ends():
+    rows = [
+        _ev("fg", 10, HOME, 11, made=True),                          # 0: canasta y adicional: la cierra el TL
+        _ev("ft", 10, HOME, 11, made=True, ft_n=1, ft_of=1),         # 1: cierra local
+        _ev("ft", 30, AWAY, 21, made=False, ft_n=1, ft_of=2),        # 2: fallo de un TL que no es el último
+        _ev("reb", 30, AWAY),                                        # 3: rebote de equipo (bola muerta): nada
+        _ev("ft", 30, AWAY, 21, made=False, ft_n=2, ft_of=2),        # 4
+        _ev("reb", 31, HOME, 12, reb_type="defensive"),              # 5: cierra visitante
+        _ev("fg", 40, HOME, 11, made=False),                         # 6
+        _ev("reb", 41, HOME, 13, reb_type="offensive"),              # 7: ofensivo: sigue
+        _ev("ft", 45, AWAY, 22, made=True, ft_type="technical", ft_n=1, ft_of=1),  # 8: técnico: nada
+        _ev("ft", 46, HOME, 13, made=True, ft_type="retain", ft_n=1, ft_of=2),    # 9: flagrante: conserva
+        _ev("ft", 46, HOME, 13, made=True, ft_type="retain", ft_n=2, ft_of=2),    # 10
+        _ev("tov", 50, HOME, 13),                                    # 11: cierra local
+        _ev("fg", 700, AWAY, 21, made=False),                        # 12: fallo y se acaba el periodo: cierra
+        _ev("fg", 725, HOME, 11, made=True, period=2),               # 13: canasta (periodo 2)
+        _ev("foul", 1400, AWAY, 21, period=2),                       # 14: nada abierto al final
+    ]
+    ev = _events(rows)
+    opponent = ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64")
+    ends = possession_ends(ev, opponent)
+    expected = [None, HOME, None, None, None, AWAY, None, None, None, None, None, HOME, AWAY, HOME, None]
+    assert [None if pd.isna(v) else int(v) for v in ends] == expected
+
+
+def test_infer_starters_and_impossible_subs():
+    ev = _events([
+        _ev("court", 5, HOME, 11),
+        _ev("sub", 10, HOME, 15, sub_out=15), _ev("sub", 10, HOME, 16, sub_in=16),  # 15 sale sin haber entrado
+        _ev("court", 20, HOME, 16),                                  # 16 aparece después de entrar: suplente
+        _ev("sub", 30, HOME, 11, sub_in=11),                         # entra quien ya está: cambio imposible
+    ])
+    ev["seg"] = segment_ids(ev)
+    appear = ev.loc[ev["kind"].eq("court"), ["game_id", "period", "team", "person", "seq"]]
+    subs = ev.loc[ev["kind"].eq("sub"), ["game_id", "period", "team", "seq", "seg", "sub_in", "sub_out"]]
+    starters = infer_starters(appear, subs)
+    assert sorted(starters["person"]) == [11, 15]
+    periods = pd.DataFrame({"game_id": [GID], "period": [1], "home_id": [HOME], "away_id": [AWAY]})
+    lineups = run_lineups(periods, subs, {(GID, 1, HOME): set(starters["person"])})
+    assert lineups["home"].tolist() == [frozenset({11, 15}), frozenset({11, 16}), frozenset({11, 16})]
+    assert lineups["bad"].eq(1).all()
+
+
+def test_merge_segments():
+    a, a2, b = frozenset({1}), frozenset({2}), frozenset({3})
+    seg = pd.DataFrame({
+        "game_id": GID, "period": 1, "seg": range(5), "home": [a, a2, a, a2, a], "away": [b] * 5, "bad": 0,
+        "start": [0.0, 100, 100, 200, 200], "end": [100.0, 100, 200, 200, 720],
+        "home_pts": [2, 0, 0, 1, 0], "away_pts": [0, 0, 3, 0, 2], "home_poss": [1, 0, 1, 0, 1], "away_poss": [0, 0, 1, 0, 1],
+    })
+    out = merge_segments(seg)
+    # el tramo 1 (sin duración ni nada) se quita y 0 y 2 quedan seguidos con el mismo quinteto: se unen;
+    # el 3 no tiene duración pero sí puntos (un técnico tras el cambio): se queda
+    assert out[["start", "end", "home_pts", "away_pts"]].values.tolist() == [[0, 200, 2, 3], [200, 200, 1, 0], [200, 720, 0, 2]]
+    assert out["stint_number"].tolist() == [1, 2, 3]
+    assert out["home_score_start"].tolist() == [0, 2, 3] and out["away_score_start"].tolist() == [0, 3, 3]
+
+
+# --- Partido completo --------------------------------------------------------------------------------------------------
+
+def _game(old_format: bool):
+    """Un periodo: canasta local; falta visitante, cambio local (15 por 16) y dos tiros libres anotados; triple
+    visitante. Los tiros libres son del primer tramo, aunque se lancen después del cambio."""
+    fmt = dict(v3=not old_format, paired=not old_format)
+    starters = [_ev("court", 1, HOME, p, **fmt) for p in (11, 12, 13, 14, 15)]
+    starters += [_ev("court", 1, AWAY, p, **fmt) for p in (21, 22, 23, 24, 25)]
+    if old_format:   # una fila por cambio, con quien entra solo en la descripción
+        sub = [_ev("sub", 200, HOME, 15, sub_out=15, sub_in_name="J. Smith", **fmt)]
+    else:
+        sub = [_ev("sub", 200, HOME, 15, sub_out=15, **fmt), _ev("sub", 200, HOME, 16, sub_in=16, **fmt)]
+    rows = starters + [_ev("fg", 100, HOME, 11, made=True, pts=2, **fmt), _ev("foul", 200, AWAY, 21, **fmt)] + sub + [
+        _ev("ft", 200, HOME, 12, made=True, ft_n=1, ft_of=2, pts=1, **fmt),
+        _ev("ft", 200, HOME, 12, made=True, ft_n=2, ft_of=2, pts=1, **fmt),
+        _ev("fg", 400, AWAY, 22, made=True, pts=3, **fmt),
+    ]
+    events = _events(rows)
+    people = pd.DataFrame({"game_id": pd.Series(dtype=str), "seq": pd.Series(dtype="int64"),
+                           "person": pd.Series(dtype="int64")})
+    games = pd.DataFrame({"game_id": [GID], "home_id": [HOME], "away_id": [AWAY], "home_pts": [4], "away_pts": [3]})
+    # minutos enteros truncados, como Eoin hasta 2023-24 (15 jugó 200 s y 16, 520 s)
+    box = [(11, 12, 1), (12, 12, 1), (13, 12, 1), (14, 12, 1), (15, 3, 4), (16, 8, -3)]
+    box += [(p, 12, -1) for p in (21, 22, 23, 24, 25)]
+    roster = pd.DataFrame([{"game_id": GID, "nba_person_id": p, "franchise_id": HOME if p < 20 else AWAY,
+                            "player_name": "John Smith" if p == 16 else f"Player {p}", "minutes": float(m),
+                            "plus_minus": pm, "starter": p not in (16,)} for p, m, pm in box])
+    team_box = pd.DataFrame({"game_id": GID, "franchise_id": [HOME, AWAY], "fga": [1, 1], "orb": [0, 0],
+                             "tov": [0, 0], "fta": [2, 0]})
+    return events, people, games, roster, team_box
+
+
+@pytest.mark.parametrize("old_format", [False, True])
+def test_reconstruct_game(old_format):
+    stints, status = reconstruct(*_game(old_format))
+    assert status["status"].tolist() == ["ok"]
+    assert stints["home"].tolist() == [frozenset({11, 12, 13, 14, 15}), frozenset({11, 12, 13, 14, 16})]
+    assert stints[["start", "end"]].values.tolist() == [[0, 200], [200, 720]]
+    assert stints[["home_pts", "away_pts", "home_score_start", "away_score_start"]].values.tolist() == [
+        [4, 0, 0, 0], [0, 3, 4, 0]]
+    assert stints[["home_poss", "away_poss"]].values.tolist() == [[2, 0], [0, 1]]
+    assert stints["game_validated"].all() and stints["possessions_validated"].all()
+
+
+def test_table_contract():
+    events, people, games, roster, team_box = _game(False)
+    stints, _ = reconstruct(events, people, games, roster, team_box)
+    meta = games.assign(season=2015, season_type="regular", home_team_abbr="AAA", away_team_abbr="BBB")
+    xref = {p: f"player{p:02d}" for p in range(11, 26) if p != 25}   # 25 sin cruce con BBRef: player_id nulo
+    table = to_table(stints, meta, xref)
+    assert table.columns.tolist() == COLUMNS
+    assert table["home_player_5"].tolist() == ["player15", "player16"]
+    assert table["away_player_5"].isna().all() and table["away_nba_person_5"].eq(25).all()
+    assert table["score_diff_start"].tolist() == [0, 4]
+    validate("lineup_stints", LINEUP_STINTS, table)
+    broken = table.assign(away_nba_person_1=table["home_nba_person_1"])     # un jugador en los dos equipos
+    with pytest.raises(RuntimeError):
+        validate("lineup_stints", LINEUP_STINTS, broken)
+    with pytest.raises(RuntimeError):
+        validate("lineup_stints", LINEUP_STINTS, table.assign(stint_number=[1, 3]))
+
+
+def test_reconstruct_flags_wrong_plus_minus_and_bad_score():
+    events, people, games, roster, team_box = _game(False)
+    roster.loc[roster["nba_person_id"].eq(16), "plus_minus"] = -1
+    stints, _ = reconstruct(events, people, games, roster, team_box)
+    assert not stints["game_validated"].any()
+    _, status = reconstruct(events, people, games.assign(home_pts=5), roster, team_box)
+    assert status["status"].tolist() == ["score_mismatch"]
+
+
+def test_silent_starter_is_filled_from_the_box_score():
+    """Un titular que juega el periodo entero sin registrar nada (14) no aparece en el jugada a jugada: se completa
+    con quien tiene en el box score ese periodo de minutos sin explicar."""
+    events, people, games, roster, team_box = _game(False)
+    events = events[~(events["kind"].eq("court") & events["person"].eq(14))].reset_index(drop=True)
+    stints, status = reconstruct(events, people, games, roster, team_box)
+    assert status["status"].tolist() == ["ok"]
+    assert stints["home"].tolist() == [frozenset({11, 12, 13, 14, 15}), frozenset({11, 12, 13, 14, 16})]
+    assert stints["game_validated"].all()
+
+
+# --- Lectura de Bronze (load_season) -----------------------------------------------------------------------------------
+
+def _pbp_row(game, n, atype, clock, person=None, team=None, sub="", descriptor=None, desc="", home=None, away=None,
+             **ids):
+    return {"gameId": game, "period": 1, "actionType": atype, "subType": sub, "descriptor": descriptor,
+            "description": desc, "clock": clock, "actionNumber": n, "orderNumber": n if game.startswith("00223") else None,
+            "actionId": n, "teamId": team, "personId": person, "scoreHome": home, "scoreAway": away,
+            "shotResult": ids.pop("shot", None), **{c: ids.get(c) for c in (
+                "assistPersonId", "blockPersonId", "foulDrawnPersonId", "jumpBallWonPersonId", "jumpBallLostPersonId",
+                "subsInPersonId")}}
+
+
+def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
+    import duckdb
+
+    from src.silver import lineups
+    old, new, hybrid = "0029700001", "0022300001", "0021900001"
+    t_home, t_away = "1610612737", "1610612738"
+    rows = [
+        # formato antiguo: el cambio solo trae a quien sale; quien entra y el asistente, de Wyatt
+        _pbp_row(old, 1, "Made Shot", "PT11M00.00S", "11", t_home, desc="Smith 2' Layup (2 PTS)", home=2, away=0),
+        _pbp_row(old, 2, "Foul", "PT10M00.00S", "21", t_away, sub="Personal", desc="Doe P.FOUL (P1.T1)", home=0, away=0),
+        _pbp_row(old, 3, "Substitution", "PT10M00.00S", "15", t_home, desc="SUB: Smith FOR Jones", home=0, away=0),
+        _pbp_row(old, 4, "Free Throw", "PT10M00.00S", "12", t_home, sub="Free Throw 1 of 2",
+                 desc="Lee Free Throw 1 of 2 (1 PTS)", home=3, away=0),
+        _pbp_row(old, 5, "Free Throw", "PT10M00.00S", "12", t_home, sub="Free Throw 2 of 2",
+                 desc="MISS Lee Free Throw 2 of 2", home=0, away=0),
+        _pbp_row(old, 6, "Foul", "PT09M00.00S", "21", t_away, sub="Technical", desc="Doe T.FOUL", home=0, away=0),
+        _pbp_row(old, 7, "Free Throw", "PT09M00.00S", "12", t_home, sub="Free Throw Technical",
+                 desc="Lee Free Throw Technical (2 PTS)", home=4, away=0),
+        _pbp_row(old, 8, "Foul", "PT08M00.00S", "22", t_away, sub="Defense 3 Second", desc="T.Foul (Def. 3 Sec)"),
+        _pbp_row(old, 9, "Turnover", "PT07M00.00S", "22", t_away, desc="Yue No Turnover (P1.T14)"),
+        # formato moderno: una fila por jugador que entra o sale
+        _pbp_row(new, 1, "jumpball", "PT12M00.00S", "11", t_home, home=0, away=0,
+                 jumpBallWonPersonId="11", jumpBallLostPersonId="21"),
+        _pbp_row(new, 2, "substitution", "PT11M00.00S", "15", t_home, sub="out", home=0, away=0),
+        _pbp_row(new, 3, "substitution", "PT11M00.00S", "16", t_home, sub="in", home=0, away=0),
+        _pbp_row(new, 4, "2pt", "PT10M00.00S", "16", t_home, shot="Made", home=2, away=0, assistPersonId="12"),
+        _pbp_row(new, 5, "freethrow", "PT09M00.00S", "16", t_home, sub="1 of 1", descriptor="flagrant",
+                 shot="Made", home=3, away=0),
+        _pbp_row(new, 6, "foul", "PT08M00.00S", "21", t_away, sub="technical", descriptor="defensive-3-second",
+                 home=3, away=0),
+        # principios de 2019-20: formato moderno con una sola fila por cambio
+        _pbp_row(hybrid, 1, "substitution", "PT11M00.00S", "15", t_home, sub="out",
+                 desc="[ATL] substitution O'Neale replaced by Ingles", subsInPersonId="16"),
+    ]
+    pbp = pd.DataFrame(rows).astype({"period": "int32", "actionNumber": "int32", "orderNumber": "Int64",
+                                     "actionId": "int64", "scoreHome": "Int32", "scoreAway": "Int32"})
+    pbp_path = tmp_path / "PlayByPlay.parquet"
+    pbp.to_parquet(pbp_path, index=False)
+    wyatt = pd.DataFrame({"game_id": ["0029700001"] * 2, "eventnum": ["1", "3"], "eventmsgtype": ["1", "8"],
+                          "eventmsgactiontype": ["5", "0"], "player1_id": ["11", "15"], "player2_id": ["13", "16"],
+                          "player3_id": ["0", "0"]})
+    wyatt_path = tmp_path / "play_by_play.csv"
+    wyatt.to_csv(wyatt_path, index=False)
+    monkeypatch.setattr(lineups, "EOIN_PBP", pbp_path)
+    monkeypatch.setattr(lineups, "WYATT_PBP", wyatt_path)
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE silver_games AS SELECT * FROM (VALUES (?, 1998), (?, 2024), (?, 2020)) t(game_id, season)",
+                [old, new, hybrid])
+    lineups.register_wyatt(con)
+    ev = {}
+    for season in (1998, 2024, 2020):
+        events, people = lineups.load_season(con, season)
+        ev[season] = (events.set_index("seq"), people)
+
+    o, o_people = ev[1998]
+    assert o["kind"].tolist() == ["fg", "foul", "sub", "ft", "ft", "foul", "ft", "foul", "tov"]
+    assert not o["paired"].any() and not o["v3"].any()
+    assert (o.loc[3, "sub_out"], o.loc[3, "sub_in"], o.loc[3, "sub_in_name"]) == (15, 16, "Smith")
+    assert o.loc[[4, 5, 7], "made"].tolist() == [True, False, True]
+    assert o.loc[[4, 5, 7], "ft_type"].tolist() == ["normal", "normal", "technical"]
+    assert o.loc[[2, 6, 8], "tech_foul"].tolist() == [False, True, True]
+    assert o.loc[[2, 6, 8], "court"].tolist() == [True, False, True]     # la técnica no prueba estar en pista
+    assert o["home_score"].tolist() == [2, 2, 2, 3, 3, 3, 4, 4, 4]       # las filas sin marcador lo arrastran
+    assert o.loc[1, "elapsed"] == 60 and o.loc[9, "elapsed"] == 300
+    assert {13} <= set(o_people["person"])                                # asistente, de Wyatt
+
+    n, n_people = ev[2024]
+    assert n["paired"].all() and n["v3"].all()
+    assert (n.loc[2, "sub_out"], n.loc[3, "sub_in"]) == (15, 16) and pd.isna(n.loc[2, "sub_in"])
+    assert n.loc[5, "ft_type"] == "retain" and n.loc[6, "tech_foul"] and n.loc[6, "court"]
+    assert {12, 21} <= set(n_people["person"])
+
+    h, _ = ev[2020]
+    assert h["v3"].all() and not h["paired"].any()
+    assert (h.loc[1, "sub_out"], h.loc[1, "sub_in"], h.loc[1, "sub_in_name"]) == (15, 16, "Ingles")

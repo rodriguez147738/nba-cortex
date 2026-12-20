@@ -1,7 +1,7 @@
 """Capa Gold: modelo dimensional + One Big Tables (OBT) en DuckDB (data/gold/nba_cortex.duckdb).
 
 - Dimensiones: dim_season, dim_franchise, dim_team_season, dim_player.
-- Hechos: fact_game, fact_team_game, fact_player_game, fact_player_game_absence,
+- Hechos: fact_game, fact_team_game, fact_player_game, fact_player_game_absence, fact_lineup_stint,
   fact_player_season(+_shooting, +_pbp), fact_team_season,
   fact_playoff_series, fact_award_vote, fact_finals_mvp, fact_all_league, fact_all_star, fact_draft_pick, fact_salary,
   fact_payroll.
@@ -23,6 +23,7 @@ FACTS_FROM_SILVER = {
     "fact_team_game": "team_games",
     "fact_player_game": "player_games",
     "fact_player_game_absence": "player_game_absences",
+    "fact_lineup_stint": "lineup_stints",
     "fact_player_season": "player_seasons",
     "fact_player_season_shooting": "player_season_shooting",
     "fact_player_season_pbp": "player_season_pbp",

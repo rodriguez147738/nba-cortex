@@ -18,6 +18,7 @@ from src.silver import (
     absences,
     awards,
     games,
+    lineups,
     participation,
     player_seasons,
     players,
@@ -53,6 +54,8 @@ SILVER_TABLES: list[SilverTable] = [
     # después de player_games y player_seasons: los totales que faltan se completan con la suma de sus jugadores,
     # comprobada con los totales de temporada de BBRef
     SilverTable("team_games", games.build_team_games, schemas.TEAM_GAMES, "silver_team_games"),
+    # después de player_games y team_games: el box score completa titulares y valida minutos, +/- y posesiones
+    SilverTable("lineup_stints", lineups.build_lineup_stints, schemas.LINEUP_STINTS, "silver_lineup_stints"),
     SilverTable("team_standings", standings.build_team_standings, schemas.TEAM_STANDINGS, "silver_team_standings"),
     # después de player_games: una ausencia contradicha por una participación se descarta
     SilverTable("player_game_absences", absences.build_player_game_absences, schemas.PLAYER_GAME_ABSENCES,

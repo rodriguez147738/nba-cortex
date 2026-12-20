@@ -26,14 +26,15 @@ de verdad**, la más completa y fiable. Las demás se usan solo para rellenar hu
 | `player_game_absences` (jugador ausente en un partido, 1997+) | Eoin `PlayerStatistics.csv`: filas con `comment` (DNP, DND, NWT…) | Wyatt `inactive_players` (sin motivo) para los pares que Eoin no trae con comentario; filas de Eoin sin comentario ni participación como `dnp`/`unknown` | — |
 | `team_standings` (clasificación final, 1947–2026) | Basketball-Reference (`scrape_bbref.py --only standings`) | La temporada en curso hereda conferencia y división de la anterior (no los puestos) | nba_api `regular_season_standings_seeds_1997_2026`: su `PlayoffRank` mezcla criterios (2021 incluye el play-in) |
 | `player_game_evidence` (¿jugó unos segundos?, 1997+) | Wyatt `play_by_play.csv` (por ID NBA) | hoopR `player_box` (`did_not_play`, cruce por fecha, lado y nombre) | — |
+| `lineup_stints` (tramo de partido con los mismos diez jugadores, 1997+) | Eoin `PlayByPlay.parquet` | Wyatt `play_by_play.csv` (mismo número de jugada): quién entra en las sustituciones del formato antiguo, asistente, ladrón y taponador; sin Wyatt, el nombre de la descripción buscado en la plantilla del partido. El box score (`player_games`, `team_games`) completa titulares silenciosos y valida minutos, +/- y posesiones | Wyatt como fuente principal (le falta ~1 de cada 10 partidos y la regular de 2013); hoopR (IDs de ESPN) |
 | `award_votes`, `all_league_teams` | Sumitro (hasta 2025) | Basketball-Reference para 2026 | — |
 | `finals_mvp` (MVP de las Finales, 1969–2026) | Basketball-Reference `/awards/finals_mvp.html` (`scrape_bbref.py --only finals_mvp`); se comprueba que su equipo jugó la final (`champions`) | — | — |
 | `player_salaries` | Kaggle loganlauton (1991–2022) | Basketball-Reference (2023–2026) | — |
 | `players`, `player_xref` | Sumitro Career Info (ID de BBRef) | Eoin `Players.csv` (ID NBA, país y draft) | Wyatt `player`/`common_player_info`, que son un subconjunto |
 
-**Fuera de Silver de momento:** jugada a jugada (Wyatt 13,6 M filas, Eoin, hoopR). Entrará con T-38 (quintetos en
-pista desde 1997, base del RAPM de T-39). Hasta entonces se lee directamente de Bronze con DuckDB si hace falta (por
-ejemplo, para el mapa de tiro).
+**El jugada a jugada en Silver:** solo como quintetos en pista (`lineup_stints`, T-38, base del RAPM de T-39). Las
+jugadas sueltas no se copian a Silver (19 M filas en Eoin, 13,6 M en Wyatt): si hacen falta (por ejemplo, para el mapa
+de tiro), se leen directamente de Bronze con DuckDB.
 
 ## 2. Limpieza aplicada
 
@@ -194,6 +195,31 @@ ejemplo, para el mapa de tiro).
   - **Cobertura desigual** (ausencias por partido de temporada regular): unas 3,5-4 en 1997-2005, 2013 y 2024-2026
     (comentarios de Eoin) y 8-12 en 2006-2023 (con la lista oficial de inactivos de Wyatt, que casi no cubre 2013 y
     trae unas pocas filas antes de 2006). Para un "con y sin" de un jugador, comparar dentro de la misma temporada.
+- **Quintetos en pista** (`silver.lineup_stints`, 1997+, T-38): un tramo por cada trozo de partido con los mismos diez
+  jugadores, con sus puntos y posesiones. Las reglas están en el docstring de `src/silver/lineups.py`; las que importan
+  al usarlo:
+  - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos.
+    Es el criterio del +/- oficial: con él cuadra el +/- de ≥98 % de los jugadores de cada temporada; dándolos a
+    quien está en pista al lanzarlos, solo el de 33-42 %.
+  - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola, los tiros libres técnicos y
+    los que conservan la posesión (flagrante, *clear path*) no cierran ninguna, y el rebote tras fallar un tiro libre
+    que no es el último no cuenta.
+  - **Validación por partido**, sin descartar nada: `game_validated` (minutos ±1 y +/- exacto de cada jugador frente
+    al box score) y `possessions_validated` (posesiones a menos del 8 % de la estimación del box score). Para el RAPM,
+    filtrar por ellas.
+  - **Partidos que faltan** (100 de 38.378 en 1997-2027, 0,3 %): 3 sin jugada a jugada; 21 con un marcador final que
+    no cuadra con el del partido (jugada a jugada cortado en origen en 9 partidos de 2019-20, marcadores erróneos o
+    puntos que faltan), y 76 con un cambio que no se puede resolver (quinteto imposible).
+  - **Validación medida** (1997-2027): `game_validated` 97,4 % (mínimo: 89,2 % en la regular de 2017-18, con los
+    fallos concentrados al principio de la temporada) y `possessions_validated` 98,7 %; las dos a la vez, 96,1 %. El
+    primer tramo coincide con los titulares del box score en todos los partidos (en parte por construcción: si falta
+    un titular del primer periodo, se prefiere a los del box score).
+  - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos. Hay tramos de 0 segundos con puntos
+    (853 de 1,14 M: técnicos lanzados tras un cambio) y tramos con puntos y 0 posesiones (8.274: el tiro libre va al
+    tramo de la falta y la posesión se cierra después, en el siguiente); 10 tramos tienen puntos negativos (correcciones
+    del marcador). `home_score_start` suma los puntos apuntados a los tramos anteriores, que no siempre es el marcador
+    del instante en que empieza el tramo. Solo 7 jugadores (250 tramos) no tienen `player_id`: dos de 1997 y cinco
+    novatos de 2027; ningún `player_id` aparece con dos IDs NBA.
 - **Clasificación final** (`silver.team_standings`, 1947-2026):
   - Hasta 1970 no había conferencias: la liga se dividía en "divisiones" (Eastern, Western y, en 1949-50, Central) que
     hacían su papel. `conference` y `conference_rank` son nulos y `division` lleva ese grupo.
