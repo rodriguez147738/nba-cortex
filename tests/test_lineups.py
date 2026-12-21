@@ -146,12 +146,24 @@ def test_possession_ends():
         _ev("fg", 1480, HOME, 11, made=True, period=3),              # 25: canasta y adicional, con un técnico
         _ev("ft", 1480, AWAY, 23, made=True, ft_type="technical", ft_n=1, ft_of=1, period=3),  # 26: en medio
         _ev("ft", 1480, HOME, 11, made=True, ft_n=1, ft_of=1, period=3),  # 27: cierra local (una sola vez)
+        # canasta y adicional con un técnico FALLADO en medio y su rebote de equipo (ronda 2: 0022200482)
+        _ev("fg", 2200, HOME, 11, made=True, period=4),              # 28: la cierra el adicional
+        _ev("ft", 2200, HOME, 11, made=False, ft_type="technical", ft_n=1, ft_of=1, period=4),  # 29
+        _ev("reb", 2200, HOME, None, reb_type="offensive", period=4),  # 30: rebote de equipo del técnico: nada
+        _ev("ft", 2200, HOME, 11, made=False, ft_n=1, ft_of=1, period=4),  # 31: adicional fallado
+        _ev("reb", 2201, AWAY, 21, reb_type="defensive", period=4),  # 32: cierra local (una sola vez)
+        # numeración contradictoria tras una violación de carril (ronda 2: 0021700103): "1 de 1" y luego "2 de 2"
+        _ev("ft", 2300, HOME, 12, made=True, ft_n=1, ft_of=1, period=4),  # 33: no acaba la tanda
+        _ev("ft", 2300, HOME, 12, made=False, ft_n=2, ft_of=2, period=4),  # 34
+        _ev("reb", 2301, AWAY, 21, reb_type="defensive", period=4),  # 35: cierra local (una sola vez)
+        _ev("tov", 2310, AWAY, 21, period=4),                        # 36: cierra visitante
     ]
     ev = _events(rows)
     opponent = ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64")
     ends = possession_ends(ev, opponent)
     expected = [None, HOME, None, None, None, AWAY, None, None, None, None, None, HOME, AWAY, HOME, None,
-                HOME, None, None, AWAY, None, None, HOME, AWAY, None, None, None, None, HOME]
+                HOME, None, None, AWAY, None, None, HOME, AWAY, None, None, None, None, HOME,
+                None, None, None, None, HOME, None, None, HOME, AWAY]
     assert [None if pd.isna(v) else int(v) for v in ends] == expected
 
 
@@ -177,19 +189,32 @@ def test_free_throw_trip_possession_goes_to_the_stint_of_the_foul():
     ev["poss_end"] = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
     assert ev["poss_end"].iloc[5] == HOME and ev["seg"].iloc[5] == 1
     assert possession_credit(ev).tolist() == [0, 1, 1, 0, 0, 0]
+    # rebote OFENSIVO que cierra la posesión porque se acaba el periodo: se queda en su tramo (ronda 2: 0020900764)
+    ev.loc[5, ["team", "reb_type"]] = [HOME, "offensive"]
+    ev["poss_end"] = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
+    assert ev["poss_end"].iloc[5] == HOME
+    assert possession_credit(ev).tolist() == [0, 1, 1, 0, 0, 1]
 
 
-def test_old_format_away_from_play_free_throw_keeps_the_ball():
-    """Formato antiguo: el tiro libre de una falta lejos del balón no trae nada especial en su fila; la falta sí."""
-    ev = _events([
-        _ev("foul", 100, AWAY, 21, foul_sub="Away From Play", v3=False, paired=False),
-        _ev("ft", 100, HOME, 12, made=True, ft_n=1, ft_of=1, v3=False, paired=False),
-        _ev("foul", 200, AWAY, 21, foul_sub="Shooting", v3=False, paired=False),
-        _ev("ft", 200, HOME, 12, made=True, ft_n=1, ft_of=1, v3=False, paired=False),
-    ])
+@pytest.mark.parametrize("foul, shots, keeps", [
+    ("Away From Play", 1, True),
+    ("Inbound", 1, True),
+    ("Clear Path", 1, True),          # el tiro libre no dice "Clear Path" (los que sí, ya son 'retain' en load_season)
+    ("Punching", 1, True),
+    ("Away From Play", 2, False),     # con dos tiros libres es una falta normal en bonus (ronda 2: 0020000038)
+    ("Inbound", 2, False),            # (ronda 2: 0020000059)
+    ("Clear Path", 2, False),
+    ("Flagrant Type 1", 2, True),     # flagrante: siempre (ronda 2: 0021700108)
+    ("Shooting", 1, False),
+])
+def test_old_format_free_throws_that_keep_the_ball(foul, shots, keeps):
+    """Formato antiguo: el tiro libre de estas faltas no trae nada especial en su fila; la falta sí."""
+    old = {"v3": False, "paired": False}
+    ev = _events([_ev("foul", 100, AWAY, 21, foul_sub=foul, **old)]
+                 + [_ev("ft", 100, HOME, 12, made=True, ft_n=n, ft_of=shots, **old) for n in range(1, shots + 1)])
     ev["seg"] = segment_ids(ev)
     _, cause = _causing_foul(ev, pd.Series(HOME, index=ev.index))
-    assert retained_free_throws(ev, cause).tolist() == [False, True, False, False]
+    assert retained_free_throws(ev, cause).tolist() == [False] + [keeps] * shots
 
 
 def test_infer_starters_and_impossible_subs():
@@ -227,10 +252,11 @@ def test_merge_segments():
 
 # --- Partido completo --------------------------------------------------------------------------------------------------
 
-def _game(old_format: bool, late_play: bool = False):
+def _game(old_format: bool, late_play: str | None = None):
     """Un periodo: canasta local; falta visitante, cambio local (15 por 16) y dos tiros libres anotados; triple
-    visitante. Los tiros libres son del primer tramo, aunque se lancen después del cambio. Con `late_play`, 15 hace
-    una jugada a mitad del segundo tramo, cuando ya no está en pista."""
+    visitante. Los tiros libres son del primer tramo, aunque se lancen después del cambio. Con `late_play`, 15
+    aparece cuando ya no está en pista: en una jugada suya a mitad del segundo tramo ("own"), recibiendo una falta a
+    mitad del segundo tramo ("drawn", solo en `people`) o en una jugada suya justo al final del periodo ("end")."""
     fmt = {"v3": not old_format, "paired": not old_format}
     starters = [_ev("court", 1, HOME, p, **fmt) for p in (11, 12, 13, 14, 15)]
     starters += [_ev("court", 1, AWAY, p, **fmt) for p in (21, 22, 23, 24, 25)]
@@ -241,12 +267,15 @@ def _game(old_format: bool, late_play: bool = False):
     rows = starters + [_ev("fg", 100, HOME, 11, made=True, pts=2, **fmt), _ev("foul", 200, AWAY, 21, **fmt)] + sub + [
         _ev("ft", 200, HOME, 12, made=True, ft_n=1, ft_of=2, pts=1, **fmt),
         _ev("ft", 200, HOME, 12, made=True, ft_n=2, ft_of=2, pts=1, **fmt),
-    ] + ([_ev("court", 300, HOME, 15, **fmt)] if late_play else []) + [
+    ] + {"own": [_ev("court", 300, HOME, 15, **fmt)], "drawn": [_ev("foul", 300, AWAY, 21, **fmt)]}.get(late_play, []) + [
         _ev("fg", 400, AWAY, 22, made=True, pts=3, **fmt),
-    ]
+    ] + ([_ev("court", 720, HOME, 15, **fmt)] if late_play == "end" else [])
     events = _events(rows)
     people = pd.DataFrame({"game_id": pd.Series(dtype=str), "seq": pd.Series(dtype="int64"),
                            "person": pd.Series(dtype="int64")})
+    if late_play == "drawn":
+        seq = events.loc[events["kind"].eq("foul") & events["elapsed"].eq(300), "seq"]
+        people = pd.DataFrame({"game_id": GID, "seq": seq.astype("int64").to_numpy(), "person": [15]})
     games = pd.DataFrame({"game_id": [GID], "home_id": [HOME], "away_id": [AWAY], "home_pts": [4], "away_pts": [3]})
     # minutos enteros truncados, como Eoin hasta 2023-24 (15 jugó 200 s y 16, 520 s)
     box = [(11, 12, 1), (12, 12, 1), (13, 12, 1), (14, 12, 1), (15, 3, 4), (16, 8, -3)]
@@ -301,11 +330,17 @@ def test_reconstruct_flags_wrong_plus_minus_and_bad_score():
     roster.loc[roster["nba_person_id"].eq(16), "plus_minus"] = -1
     stints, _ = reconstruct(events, people, games, roster, team_box)
     assert not stints["game_validated"].any()
-    # alguien que juega a mitad de un tramo sin estar en pista: minutos y +/- cuadran, pero no se valida (Codex)
-    stints, _ = reconstruct(*_game(False, late_play=True))
-    assert not stints["game_validated"].any() and stints["possessions_validated"].all()
     _, status = reconstruct(events, people, games.assign(home_pts=5), roster, team_box)
     assert status["status"].tolist() == ["score_mismatch"]
+
+
+@pytest.mark.parametrize("late_play", ["own", "drawn", "end"])
+def test_reconstruct_flags_plays_by_players_off_the_court(late_play):
+    """Alguien que juega sin estar en pista: minutos y +/- cuadran, pero el partido no se valida (Codex, rondas 1 y 2).
+    También si solo aparece como participante adicional (recibe la falta) o justo al final del periodo, sin cambios
+    en ese instante."""
+    stints, _ = reconstruct(*_game(False, late_play=late_play))
+    assert not stints["game_validated"].any() and stints["possessions_validated"].all()
 
 
 def test_silent_starter_is_filled_from_the_box_score():
@@ -368,6 +403,9 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         _pbp_row(new, 8, "turnover", "PT06M00.00S", "0", None, sub="shot clock", home=3, away=0, playerteam=t_away),
         # desde 2025-26: tiro desesperado sobre la bocina
         _pbp_row(new, 9, "heave", "PT00M00.50S", "21", t_away, home=3, away=0),
+        # falta lejos del balón con dos tiros libres: falta normal en bonus, no conserva la posesión (ronda 2)
+        _pbp_row(new, 10, "freethrow", "PT00M00.40S", "16", t_home, sub="1 of 2", descriptor="away-from-play",
+                 shot="Missed", home=3, away=0),
         # principios de 2019-20: formato moderno con una sola fila por cambio
         _pbp_row(hybrid, 1, "substitution", "PT11M00.00S", "15", t_home, sub="out",
                  desc="[ATL] substitution O'Neale replaced by Ingles", subsInPersonId="16"),
@@ -410,7 +448,8 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     assert (n.loc[2, "sub_out"], n.loc[3, "sub_in"]) == (15, 16) and pd.isna(n.loc[2, "sub_in"])
     assert n.loc[5, "ft_type"] == "retain" and n.loc[6, "tech_foul"] and n.loc[6, "court"]
     assert {12, 21} <= set(n_people["person"])
-    assert n["home_score"].tolist() == [0, 0, 0, 2, 3, 3, 3, 3, 3]
+    assert n["home_score"].tolist() == [0, 0, 0, 2, 3, 3, 3, 3, 3, 3]
+    assert n.loc[10, "ft_type"] == "normal"
     assert n.loc[8, "kind"] == "tov" and n.loc[8, "team"] == int(t_away) and pd.isna(n.loc[8, "person"])
     assert n.loc[9, "kind"] == "fg" and not n.loc[9, "made"]
     assert o.loc[2, "foul_sub"] == "Personal" and pd.isna(o.loc[1, "foul_sub"])

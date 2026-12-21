@@ -976,7 +976,7 @@ def test_lineup_stints(gold):
     assert first == 1
     # cobertura (partidos con tramos / partidos de fact_game) y validación. Medido en 1997-2027: cobertura 99,75 %
     # (faltan 3 sin jugada a jugada, 15 con un marcador que no cuadra y 77 con un cambio sin resolver);
-    # game_validated 98,4 % y possessions_validated 98,7 %. Mínimos de la regular: 93,5 % y 98,0 %; de los playoffs:
+    # game_validated 98,4 % y possessions_validated 98,7 %. Mínimos de la regular: 93,5 % y 98,1 %; de los playoffs:
     # 94,0 % y 84,5 % (2000-01, con las pérdidas del box score infladas en 20 partidos de equipo)
     games = """SELECT g.season, g.season_type, s.game_id IS NOT NULL AS covered, s.game_validated AS gv,
                       s.possessions_validated AS pv

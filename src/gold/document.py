@@ -47,14 +47,17 @@ TABLES = {
                            "de un partido son seguidos, sin huecos. `home_pts`/`away_pts`: puntos del tramo (≥ 0); los "
                            "tiros libres, y la posesión de su tanda, son del tramo en el que se cometió la falta, como el "
                            "+/- oficial. `home_poss`/`away_poss`: posesiones de ataque que se cierran en el tramo. "
-                           "`game_validated`: minutos (±1) y +/- exacto de cada jugador iguales al box score y ninguna "
-                           "jugada de alguien fuera del quinteto; `possessions_validated`: las posesiones de cada equipo, "
+                           "`game_validated`: minutos (±1) y +/- exacto de cada jugador iguales al box score, y nadie "
+                           "aparece en una jugada (autor, asistente, taponador, ladrón o quien recibe la falta) sin estar "
+                           "en el quinteto, salvo en el instante de un cambio; `possessions_validated`: las posesiones de "
+                           "cada equipo, "
                            "como mucho un 8 % lejos de la estimación del box score, y las de los dos equipos, a una por "
                            "periodo como mucho. Faltan ~0,25 % de los partidos (sin jugada a jugada, marcador que no "
                            "cuadra o un cambio sin resolver). Al agregar, ponderar por posesiones y filtrar por las dos "
-                           "validaciones: hay tramos de 0 segundos con puntos (técnicos tras un cambio) y algunos con "
-                           "puntos y 0 posesiones. `home_score_start` es la suma de los puntos apuntados a los tramos "
-                           "anteriores.")),
+                           "validaciones: hay tramos de 0 segundos con puntos (técnicos tras un cambio, o una canasta y "
+                           "su adicional entre dos tandas de cambios) y algunos con puntos y `home_poss + away_poss = 0`, "
+                           "en los que un valor por 100 posesiones no está definido (excluirlos o no dividir por la "
+                           "exposición). `home_score_start` es la suma de los puntos apuntados a los tramos anteriores.")),
     "fact_player_game": ("1 fila por jugador y partido jugado", "game_id, nba_person_id",
                          "Box score individual (Eoin). Incluye a quien jugó unos segundos sin registrar nada (visto en pista en "
                          "el jugada a jugada de Wyatt o, sin él, en hoopR o con 0 minutos en Eoin). Sin las filas que "

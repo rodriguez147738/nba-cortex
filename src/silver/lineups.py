@@ -1,8 +1,8 @@
 """Silver · quintetos en pista por tramo de partido, desde 1996-97 (T-38). Base del RAPM (T-39).
 
 Un **tramo** es un trozo de partido sin cambios en pista: se corta en cada tanda de sustituciones (las que van
-seguidas, sin ninguna otra jugada entre ellas: si entre dos cambios con el reloj parado hay un tiro libre, son dos
-tandas) y al final de cada periodo. Los tramos sin duración, puntos ni posesiones se descartan, y dos tramos seguidos
+seguidas, sin ninguna otra jugada entre ellas, y en el mismo instante: si entre dos cambios con el reloj parado hay un
+tiro libre, o el reloj es distinto, son dos tandas) y al final de cada periodo. Los tramos sin duración, puntos ni posesiones se descartan, y dos tramos seguidos
 del mismo periodo con los mismos diez jugadores se unen.
 
 Fuente: el jugada a jugada de Eoin Moore (`PlayByPlay.parquet`), en dos formatos según el partido:
@@ -30,7 +30,9 @@ cambios en ese periodo a los que el box score les atribuye ese periodo entero de
 
 **Marcador**: el máximo hasta cada jugada del marcador de las jugadas anotadas (tiros de campo y tiros libres). Las
 demás filas (inicio y fin de periodo, cambios, revisiones) traen a veces un marcador atrasado, y dos canastas seguidas
-pueden venir en orden inverso: con el máximo, el marcador nunca baja.
+pueden venir en orden inverso: con el máximo, el marcador nunca baja. Límite: si una canasta se anula de verdad y el
+marcador baja, los puntos siguientes hasta recuperar ese máximo no suben el marcador, y pueden quedar en otro tramo (en
+el formato moderno, las revisiones vienen ya corregidas en la fila del tiro).
 
 **Puntos**: lo que sube el marcador en las jugadas del tramo (nunca negativos). Los tiros libres son del tramo en el
 que se cometió la falta que los provoca, aunque haya cambios antes de lanzarlos: es el criterio del +/- oficial (ver
@@ -41,23 +43,29 @@ ya están sumados).
 **Posesiones** (de ataque, por equipo): las que se cierran en el tramo. Cierran una posesión la canasta (salvo que la
 siga su tiro libre adicional, que es entonces el que la cierra), el último tiro libre de una tanda si entra, el rebote
 defensivo justo después de un fallo vivo (tiro de campo o último tiro libre; no tras otro rebote, una canasta o un
-tiro libre técnico) y la pérdida. No la cierran los tiros libres técnicos ni los que conservan la posesión (flagrante,
-clear path, falta lejos del balón, saque de banda y falta táctica en transición; en el formato antiguo, las dos
-primeras las dice el tiro libre y las demás, la falta). La posesión de una tanda de tiros libres va al tramo de la falta
-como sus puntos, también si el último se falla y la cierra el rebote del rival (ver `possession_credit`). Al final del
-periodo se cierra la posesión abierta solo si tuvo alguna jugada (un fallo, un rebote ofensivo o un tiro libre anotado
-que no la cierra).
+tiro libre técnico) y la pérdida. El último tiro libre no acaba la tanda si le sigue otro del mismo equipo en la misma
+parada (numeración contradictoria tras una violación de carril, o un tiro libre repetido). No cierran nada los tiros
+libres técnicos, el rebote de equipo tras un técnico fallado (bola muerta) ni los tiros libres que conservan la
+posesión: flagrante, clear path y falta táctica en transición siempre; falta lejos del balón, de saque y puñetazo
+solo con un tiro libre (con dos son faltas normales en bonus; ver `RETAIN_ONE_SHOT_FOULS`). El formato moderno lo dice
+en la fila del tiro libre y el antiguo, a veces solo en la de la falta (una falta "Clear Path" cuyos tiros libres no
+lo dicen solo conserva la posesión con un tiro libre: con dos, el rival ataca después en el 91 % de las tandas). La posesión de una tanda de tiros libres va al
+tramo de la falta como sus puntos, también si el último se falla y la cierra el rebote defensivo del rival (ver
+`possession_credit`). Al final del periodo se cierra la posesión abierta solo si tuvo alguna jugada (un fallo, un
+rebote ofensivo o un tiro libre anotado que no la cierra).
 
 **Validación** (por partido, la misma en todos sus tramos):
 - `game_validated`: cada jugador suma en sus tramos los minutos del box score (±1 min; Eoin los da truncados a minutos
   enteros hasta 2023-24) y exactamente su +/-; ningún jugador en pista falta en el box score, ningún cambio es
-  imposible (sale quien no está o entra quien ya está) y nadie hace una jugada de pista a mitad de un tramo en el que
-  no está en el quinteto de su equipo (ver `off_lineup_games`).
+  imposible (sale quien no está o entra quien ya está) y nadie aparece en una jugada de pista (como autor, asistente,
+  taponador, ladrón, quien recibe la falta o disputa el salto) sin estar en el quinteto de su equipo, salvo en el
+  instante de un cambio (ver `off_lineup_games`).
 - `possessions_validated`: se cumplen las dos condiciones: las posesiones de cada equipo difieren como mucho un
   `POSS_TOLERANCE` (8 %, incluido) de la estimación del box score del equipo (tiros de campo − rebotes ofensivos +
-  pérdidas + 0,44 · tiros libres), y las de los dos equipos difieren como mucho en una por periodo jugado. En 2021-22 se cuentan ~2 por equipo y partido (~2 %) menos que los cambios
-  de la columna `possession` del formato moderno; unas tres cuartas partes de esa diferencia son rachas de esa columna
-  sin ninguna jugada (solo tiempos muertos, cambios o el final del periodo).
+  pérdidas + 0,44 · tiros libres), y las de los dos equipos difieren como mucho en una por periodo jugado. En 2021-22
+  se cuentan ~2 por equipo y partido (~2 %) menos que los cambios de la columna `possession` del formato moderno; unas
+  tres cuartas partes de esa diferencia son rachas de esa columna sin ninguna jugada (solo tiempos muertos, cambios o
+  el final del periodo).
 """
 from __future__ import annotations
 
@@ -84,10 +92,14 @@ FILL_TOLERANCE = 90  # segundos de margen para dar a un titular silencioso un pe
 POSS_TOLERANCE = 0.08  # diferencia relativa máxima con la estimación de posesiones del box score
 # Faltas técnicas de Wyatt (EVENTMSGACTIONTYPE) que no prueban estar en pista (ver participation.py)
 TECHNICAL_FOULS = ("11", "12", "16", "17", "18", "19", "25", "30")
-# Tiros libres que conservan la posesión (moderno: `descriptor`; antiguo: `subType`)
-RETAIN_DESCRIPTORS = ("flagrant", "clear-path", "clearpath", "away-from-play", "awayfromplay", "transition take")
-# Faltas del formato antiguo (`subType` de la falta) cuyos tiros libres conservan la posesión
-RETAIN_FOULS = ("Away From Play", "Inbound")
+# Tiros libres que conservan la posesión. Moderno: el `descriptor` del tiro libre; antiguo: el `subType` del tiro libre
+# (flagrante, clear path) o, si no lo dice, el de la falta que lo provoca. Las faltas lejos del balón, de saque, clear
+# path del formato antiguo y puñetazo solo la conservan con un tiro libre: con dos son faltas normales en bonus (el
+# siguiente ataque es del mismo equipo en 75-91 % de las tandas de uno y en 9-14 % de las de dos; ver la PR #18)
+RETAIN_DESCRIPTORS = ("flagrant", "clear-path", "clearpath", "transition take")
+RETAIN_ONE_SHOT_DESCRIPTORS = ("away-from-play", "awayfromplay")
+RETAIN_FOULS = ("Flagrant Type 1", "Flagrant Type 2")
+RETAIN_ONE_SHOT_FOULS = ("Inbound", "Away From Play", "Clear Path", "Punching")
 SIDES = ("home", "away")
 
 
@@ -204,7 +216,7 @@ def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFra
                CASE WHEN kind <> 'ft' THEN NULL
                     WHEN sub_type ILIKE '%technical%' OR descriptor = 'technical' THEN 'technical'
                     WHEN ft_of IS NULL OR sub_type ILIKE '%flagrant%' OR sub_type ILIKE '%clear path%'
-                         OR list_contains(?, descriptor) THEN 'retain'
+                         OR list_contains(?, descriptor) OR (ft_of = 1 AND list_contains(?, descriptor)) THEN 'retain'
                     ELSE 'normal' END AS ft_type,
                -- falta que se castiga con un tiro libre técnico: técnicas y tres segundos defensivos
                kind = 'foul' AND (technical_foul OR sub_type = 'technical' OR sub_type ILIKE '%3 second%') AS tech_foul,
@@ -221,7 +233,7 @@ def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFra
                              AND w.msg = 8 AND w.p1 = f.person
         WINDOW upto AS (PARTITION BY f.game_id ORDER BY f.seq ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
         ORDER BY f.game_id, f.seq
-    """, [list(RETAIN_DESCRIPTORS)]).df()
+    """, [list(RETAIN_DESCRIPTORS), list(RETAIN_ONE_SHOT_DESCRIPTORS)]).df()
     people = con.execute(f"""
         WITH x AS (
             SELECT game_id, seq, ast_id AS person FROM pbp_season
@@ -409,20 +421,35 @@ def _causing_foul(ev: pd.DataFrame, home: pd.Series) -> tuple[pd.Series, pd.Seri
     return credit.astype(int), cause
 
 
+def _possession_plays(ev: pd.DataFrame) -> pd.DataFrame:
+    """Jugadas que abren o cierran posesiones, en orden de partido: tiros de campo, tiros libres, rebotes y pérdidas.
+    Sin los tiros libres técnicos ni el rebote de equipo que sigue a un técnico fallado (bola muerta): si no, ese
+    rebote separa la canasta de su tiro libre adicional y la posesión se cierra dos veces."""
+    plays = ev[ev["kind"].isin(["fg", "ft", "reb", "tov"])]
+    tech = plays["ft_type"].eq("technical").fillna(False).astype(bool)
+    tech_miss = (tech & ~plays["made"].fillna(False).astype(bool)).astype(bool)
+    after_tech_miss = tech_miss.groupby([plays["game_id"], plays["period"]]).shift(fill_value=False).astype(bool)
+    return plays[~tech & ~(plays["kind"].eq("reb") & after_tech_miss)]
+
+
 def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
     """Equipo cuya posesión se cierra en cada jugada (NA si ninguna). `ev` en orden de partido; `opponent`, alineado
     con `ev`, es el rival del equipo de la jugada."""
     ends = pd.Series(pd.NA, index=ev.index, dtype="Int64")
-    rel = ev[ev["kind"].isin(["fg", "ft", "reb", "tov"]) & ~ev["ft_type"].eq("technical")]
+    rel = _possession_plays(ev)
     if rel.empty:
         return ends
     key = [rel["game_id"], rel["period"]]
     made = rel["made"].fillna(False).astype(bool)
     is_fg, is_ft = rel["kind"].eq("fg"), rel["kind"].eq("ft")
-    last_ft = (is_ft & rel["ft_type"].eq("normal") & rel["ft_n"].eq(rel["ft_of"])).fillna(False).astype(bool)
+    nxt = rel.groupby(key)[["kind", "ft_type", "ft_n", "ft_of", "team", "elapsed"]].shift(-1)
+    same_stop = (nxt["team"].eq(rel["team"]) & nxt["elapsed"].eq(rel["elapsed"])).fillna(False).astype(bool)
+    # el último tiro libre de una tanda no la acaba si le sigue otro tiro libre normal del mismo equipo en la misma
+    # parada: numeración contradictoria en origen tras una violación de carril, o un tiro libre que se repite
+    repeated = (nxt["kind"].eq("ft") & nxt["ft_type"].eq("normal")).fillna(False).astype(bool) & same_stop
+    last_ft = (is_ft & rel["ft_type"].eq("normal") & rel["ft_n"].eq(rel["ft_of"])).fillna(False).astype(bool) & ~repeated
     # un rebote solo es vivo justo después de un fallo vivo (tiro de campo o último tiro libre normal de una tanda):
-    # no tras otro rebote del mismo fallo, una canasta, una pérdida o un tiro libre que no es el último (los técnicos
-    # no están en `rel`: el rebote de equipo tras un técnico fallado mira la jugada anterior al técnico)
+    # no tras otro rebote del mismo fallo, una canasta, una pérdida o un tiro libre que no es el último
     live_miss = ((is_fg | last_ft) & ~made).astype(bool)
     prev_live = live_miss.groupby(key).shift(fill_value=False).astype(bool)
     miss_team = rel["team"].astype("Int64").groupby(key).shift()
@@ -430,9 +457,8 @@ def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
     offensive = rel["reb_type"].eq("offensive") | (rel["reb_type"].isna() & rel["team"].astype("Int64").eq(miss_team))
     def_reb = (is_reb & ~offensive.fillna(False)).astype(bool)
     # canasta y tiro libre adicional: la cierra el tiro libre (mismo equipo, mismo instante, 1 de 1)
-    nxt = rel.groupby(key)[["kind", "ft_type", "ft_n", "ft_of", "team", "elapsed"]].shift(-1)
-    and_one = (nxt["kind"].eq("ft") & nxt["ft_type"].eq("normal") & nxt["ft_n"].eq(1) & nxt["ft_of"].eq(1)
-               & nxt["team"].eq(rel["team"]) & nxt["elapsed"].eq(rel["elapsed"])).fillna(False).astype(bool)
+    and_one = (nxt["kind"].eq("ft") & nxt["ft_type"].eq("normal") & nxt["ft_n"].eq(1)
+               & nxt["ft_of"].eq(1)).fillna(False).astype(bool) & same_stop
     end_own = (is_fg & made & ~and_one) | (last_ft & made) | rel["kind"].eq("tov")
     team = rel["team"].astype("Int64")
     out = pd.Series(pd.NA, index=rel.index, dtype="Int64")
@@ -449,42 +475,58 @@ def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
 
 
 def retained_free_throws(ev: pd.DataFrame, cause: pd.Series) -> pd.Series:
-    """Tiros libres normales del formato antiguo que conservan la posesión: los de una falta lejos del balón o en el
-    saque de banda. El moderno lo dice en la fila del tiro libre (`descriptor`); el antiguo solo en la de la falta
-    (`cause`, ver `_causing_foul`)."""
+    """Tiros libres normales del formato antiguo que conservan la posesión según la falta que los provoca (`cause`,
+    ver `_causing_foul`): las flagrantes siempre, y las de `RETAIN_ONE_SHOT_FOULS` solo si la tanda es de un tiro
+    libre. El formato moderno lo dice en la fila del tiro libre (`descriptor`, ver `load_season`)."""
+    one_shot = ev["ft_of"].eq(1).fillna(False).astype(bool)
+    retains = cause.isin(RETAIN_FOULS) | (one_shot & cause.isin(RETAIN_ONE_SHOT_FOULS))
     return (ev["kind"].eq("ft") & ~ev["v3"].astype(bool) & ev["ft_type"].eq("normal")
-            & cause.isin(RETAIN_FOULS)).fillna(False).astype(bool)
+            & retains).fillna(False).astype(bool)
 
 
 def possession_credit(ev: pd.DataFrame) -> pd.Series:
     """Tramo al que se apunta la posesión de cada jugada: el de crédito (`credit_seg`), salvo el rebote defensivo que
     cierra la posesión tras fallar el último tiro libre, que va con ese tiro libre. Así la posesión de una tanda de
-    tiros libres va siempre al tramo de la falta, como sus puntos, entren o no."""
+    tiros libres va siempre al tramo de la falta, como sus puntos, entren o no. Un rebote ofensivo que cierra la
+    posesión porque se acaba el periodo no se mueve."""
     credit = ev["credit_seg"].copy()
-    rel = ev[ev["kind"].isin(["fg", "ft", "reb", "tov"]) & ~ev["ft_type"].eq("technical")]
+    rel = _possession_plays(ev)
     key = [rel["game_id"], rel["period"]]
+    team = rel["team"].astype("Int64")
     prev_kind = rel["kind"].groupby(key).shift()
+    prev_team = team.groupby(key).shift()
     prev_credit = rel["credit_seg"].groupby(key).shift()
-    fix = (rel["kind"].eq("reb") & rel["poss_end"].notna() & prev_kind.eq("ft")).fillna(False).astype(bool)
+    defensive = rel["reb_type"].eq("defensive") | (rel["reb_type"].isna() & team.ne(prev_team))
+    fix = (rel["kind"].eq("reb") & rel["poss_end"].notna() & prev_kind.eq("ft")
+           & defensive).fillna(False).astype(bool)
     credit.loc[fix[fix].index] = prev_credit[fix].astype(int)
     return credit
 
 
-def off_lineup_games(ev: pd.DataFrame, segs: pd.DataFrame, games: pd.DataFrame) -> set:
-    """Partidos con alguna jugada de pista de un jugador que no está en el quinteto de su equipo, en mitad de un
-    tramo (no en el instante de un cambio, donde el orden de las filas es ambiguo). Suele ser una jugada mal
-    atribuida en origen o un cambio que falta: los minutos y el +/- pueden cuadrar igual."""
+def off_lineup_games(ev: pd.DataFrame, people: pd.DataFrame, segs: pd.DataFrame, games: pd.DataFrame,
+                     roster: pd.DataFrame) -> set:
+    """Partidos con alguna jugada de pista de un jugador que no está en el quinteto de su equipo: el autor de la
+    jugada o uno de sus participantes adicionales (`people`: asistente, taponador, ladrón, quien recibe la falta o
+    disputa el salto, con su equipo del box score). Salvo en el instante de un cambio, donde el orden de las filas es
+    ambiguo. Suele ser una jugada mal atribuida en origen o un cambio que falta: los minutos y el +/- pueden cuadrar
+    igual."""
     g = games.set_index("game_id")
-    own = ev.loc[ev["court"].fillna(False).astype(bool) & ev["person"].notna() & ev["team"].notna(),
-                 ["game_id", "period", "seg", "elapsed", "person", "team"]]
-    m = own.merge(segs[["game_id", "period", "seg", "home", "away", "start", "end"]],
-                  on=["game_id", "period", "seg"])
+    cols = ["game_id", "period", "seg", "elapsed", "person", "team"]
+    own = ev.loc[ev["court"].fillna(False).astype(bool) & ev["person"].notna() & ev["team"].notna(), cols]
+    teams = roster[["game_id", "nba_person_id", "franchise_id"]].rename(
+        columns={"nba_person_id": "person", "franchise_id": "team"})
+    extra = (people.merge(ev[["game_id", "seq", "period", "seg", "elapsed"]], on=["game_id", "seq"])
+             .astype({"person": "int64"}).merge(teams, on=["game_id", "person"])[cols])
+    plays = pd.concat([own.astype({"person": "int64", "team": "int64"}), extra.astype({"team": "int64"})])
+    sub_at = ev.loc[ev["kind"].eq("sub"), ["game_id", "period", "elapsed"]].drop_duplicates().assign(at_sub=True)
+    m = (plays.merge(segs[["game_id", "period", "seg", "home", "away"]], on=["game_id", "period", "seg"])
+         .merge(sub_at, on=["game_id", "period", "elapsed"], how="left"))
+    m = m[m["at_sub"].isna()]
     if m.empty:
         return set()
-    inside = (m["elapsed"] > m["start"]) & (m["elapsed"] < m["end"])
     is_home = m["team"].eq(m["game_id"].map(g["home_id"])).astype(bool)
     on_court = [p in (h if ih else a) for p, h, a, ih in zip(m["person"], m["home"], m["away"], is_home)]
-    return set(m.loc[inside & ~pd.Series(on_court, index=m.index, dtype=bool), "game_id"])
+    return set(m.loc[~pd.Series(on_court, index=m.index, dtype=bool), "game_id"])
 
 
 def infer_starters(appear: pd.DataFrame, subs: pd.DataFrame) -> pd.DataFrame:
@@ -749,7 +791,8 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
     status.loc[broken] = "incomplete_lineup"
     stints = stints[~stints["game_id"].isin(broken)].reset_index(drop=True)
     checks = validate_games(stints, games, roster, team_box)
-    checks.loc[checks["game_id"].isin(off_lineup_games(ev, segs, games)), "game_validated"] = False
+    off = off_lineup_games(ev, people, segs, games, roster)
+    checks.loc[checks["game_id"].isin(off), "game_validated"] = False
     stints = stints.merge(checks, on="game_id", how="left")
     return stints, status.rename("status").reset_index()
 

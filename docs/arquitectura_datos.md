@@ -201,16 +201,22 @@ de tiro), se leen directamente de Bronze con DuckDB.
   - **Marcador**: el máximo hasta cada jugada del de las jugadas anotadas. Otras filas (inicio y fin de periodo,
     cambios, revisiones) traen a veces un marcador atrasado y dos canastas pueden venir en orden inverso. Tomando el
     marcador de cada fila, retrocedía en algunos partidos, y en 2017-18 solo validaba el 89,8 % de ellos (ahora, el
-    96,6 %).
+    96,6 %). Límite: si una canasta se anula de verdad, los puntos siguientes hasta recuperar el máximo pueden quedar
+    en otro tramo (no se ha encontrado ningún caso: en el formato moderno, las revisiones vienen corregidas en la fila
+    del tiro).
   - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos, y
     la posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival). Es el criterio del
     +/- oficial: con él cuadra el +/- de ≥98 % de los jugadores de cada temporada; dándolos a quien está en pista al
     lanzarlos, solo el de 33-42 %.
-  - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola; los tiros libres técnicos y
-    los que conservan la posesión (flagrante, *clear path*, falta lejos del balón, saque de banda) no cierran ninguna;
-    el rebote solo cierra justo después de un fallo vivo (no tras otro rebote, una canasta o un técnico fallado).
+  - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola, aunque haya un técnico
+    fallado en medio; el rebote solo cierra justo después de un fallo vivo (no tras otro rebote, una canasta o un
+    técnico fallado). No cierran ninguna los tiros libres técnicos ni los que conservan la posesión: flagrante,
+    *clear path* y falta táctica en transición siempre; falta lejos del balón, de saque y puñetazo solo con un tiro
+    libre. Con dos tiros libres esas faltas son faltas normales en bonus: medido en el jugada a jugada, el siguiente
+    ataque es del mismo equipo en el 75-91 % de las tandas de uno y en el 9-14 % de las de dos.
   - **Validación por partido**, sin descartar nada. `game_validated`: minutos ±1 y +/- exacto de cada jugador frente al
-    box score, y nadie hace una jugada a mitad de un tramo en el que no está en pista. `possessions_validated`: las
+    box score, y nadie aparece en una jugada (autor, asistente, taponador, ladrón o quien recibe la falta) sin estar en
+    pista, salvo en el instante de un cambio. `possessions_validated`: las
     posesiones de cada equipo, como mucho un 8 % lejos de la estimación del box score, y las de los dos equipos, a una
     por periodo como mucho. Para el RAPM, filtrar por las dos.
   - **Partidos que faltan** (95 de 38.378 en 1997-2027, 0,25 %): 3 sin jugada a jugada (uno es el play-in de 2020
@@ -218,14 +224,16 @@ de tiro), se leen directamente de Bronze con DuckDB.
     jugada cortado en origen, y marcadores erróneos o puntos que faltan en origen), y 77 con un cambio que no se puede
     resolver (quinteto imposible).
   - **Validación medida** (1997-2027): `game_validated` 98,4 % y `possessions_validated` 98,7 %; las dos a la vez,
-    97,2 %. Mínimos por temporada regular: 93,5 % (2022-23) y 98,0 % (1997-98). En los playoffs de 2000-01,
+    97,2 %. Mínimos por temporada regular: 93,5 % (2022-23) y 98,1 % (2011-12). En los playoffs de 2000-01,
     `possessions_validated` baja al 84,5 % porque el box score trae las pérdidas infladas en 20 partidos de equipo
     (30 por equipo en `0040000047`, con 14 y 13 en el jugada a jugada); el conteo de posesiones es coherente entre
     los dos equipos. El primer tramo coincide con los titulares del box score en todos los partidos (en parte por
     construcción: si falta un titular del primer periodo, se prefiere a los del box score).
   - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos, y filtrar por las dos validaciones. Hay
-    tramos de 0 segundos con puntos (871 de 1,14 M: técnicos lanzados tras un cambio) o con posesiones (976) y tramos
-    con puntos y 0 posesiones (2.452); los puntos nunca son negativos. `home_score_start` suma los puntos apuntados a
+    tramos de 0 segundos con puntos (871 de 1,14 M: técnicos lanzados tras un cambio, o una canasta y su adicional
+    entre dos tandas de cambios) o con posesiones (1.026), y tramos con puntos y `home_poss + away_poss = 0` (2.424;
+    2.325 en partidos con las dos validaciones): en ellos un valor por 100 posesiones no está definido, así que hay que
+    excluirlos o plantear la regresión sin dividir por la exposición. Los puntos nunca son negativos. `home_score_start` suma los puntos apuntados a
     los tramos anteriores, que no siempre es el marcador del instante en que empieza el tramo. Solo 7 jugadores (258
     apariciones en tramos) no tienen `player_id`: dos de 1997 y cinco novatos de 2027; ningún `player_id` aparece con
     dos IDs NBA.
