@@ -43,16 +43,21 @@ ya están sumados).
 **Posesiones** (de ataque, por equipo): las que se cierran en el tramo. Cierran una posesión la canasta (salvo que la
 siga su tiro libre adicional, que es entonces el que la cierra), el último tiro libre de una tanda si entra, el rebote
 defensivo justo después de un fallo vivo (tiro de campo o último tiro libre; no tras otro rebote, una canasta o un
-tiro libre técnico) y la pérdida. El último tiro libre no acaba la tanda si le sigue otro del mismo equipo en la misma
-parada (numeración contradictoria tras una violación de carril, o un tiro libre repetido). No cierran nada los tiros
-libres técnicos, el rebote de equipo tras un técnico fallado (bola muerta) ni los tiros libres que conservan la
-posesión: flagrante, clear path y falta táctica en transición siempre; falta lejos del balón, de saque y puñetazo
-solo con un tiro libre (con dos son faltas normales en bonus; ver `RETAIN_ONE_SHOT_FOULS`). El formato moderno lo dice
-en la fila del tiro libre y el antiguo, a veces solo en la de la falta (una falta "Clear Path" cuyos tiros libres no
-lo dicen solo conserva la posesión con un tiro libre: con dos, el rival ataca después en el 91 % de las tandas). La posesión de una tanda de tiros libres va al
-tramo de la falta como sus puntos, también si el último se falla y la cierra el rebote defensivo del rival (ver
+tiro libre técnico) y la pérdida, salvo la del equipo cuya posesión acaba de cerrar un rebote defensivo en el mismo
+instante (violación de posesión anotada como rebote de equipo y pérdida: es el mismo final). Una tanda acaba en el
+último de los tiros libres normales seguidos del mismo equipo en la misma parada, si alguno es "N de N": resuelve la
+numeración contradictoria de origen ("1 de 1" y "2 de 2" tras una violación de carril, "1 de 2", "2 de 2" y otro
+"1 de 2", "2 de 2" antes de "1 de 2"). Los tiros libres normales del formato moderno sin numerar se numeran por su
+orden en la parada. No cierran nada los tiros libres técnicos, el rebote de equipo que les sigue en el mismo instante
+si se fallan (bola muerta) ni los tiros libres que conservan la posesión: flagrante, clear path y falta táctica en
+transición siempre; falta lejos del balón, de saque y puñetazo solo con un tiro libre (con dos son faltas normales en
+bonus; ver `RETAIN_ONE_SHOT_FOULS`). El formato moderno lo dice en la fila del tiro libre y el antiguo, a veces solo
+en la de la falta: en el antiguo, una falta "Clear Path" cuyos tiros libres no lo dicen solo conserva la posesión con
+un tiro libre (con dos, el rival ataca después en el 91 % de las tandas). La posesión de una tanda de tiros libres va
+al tramo de la falta como sus puntos, también si el último se falla y la cierra el rebote defensivo del rival (ver
 `possession_credit`). Al final del periodo se cierra la posesión abierta solo si tuvo alguna jugada (un fallo, un
-rebote ofensivo o un tiro libre anotado que no la cierra).
+rebote ofensivo o un tiro libre anotado que no la cierra). Las jugadas de equipo de Charlotte de 1996-97 a 2001-02
+traen el ID antiguo de la franquicia (ver `TEAM_ID_ALIASES`).
 
 **Validación** (por partido, la misma en todos sus tramos):
 - `game_validated`: cada jugador suma en sus tramos los minutos del box score (±1 min; Eoin los da truncados a minutos
@@ -62,7 +67,8 @@ rebote ofensivo o un tiro libre anotado que no la cierra).
   instante de un cambio (ver `off_lineup_games`).
 - `possessions_validated`: se cumplen las dos condiciones: las posesiones de cada equipo difieren como mucho un
   `POSS_TOLERANCE` (8 %, incluido) de la estimación del box score del equipo (tiros de campo − rebotes ofensivos +
-  pérdidas + 0,44 · tiros libres), y las de los dos equipos difieren como mucho en una por periodo jugado. En 2021-22
+  pérdidas + 0,44 · tiros libres), y el total de los dos equipos en el partido difiere como mucho en tantas
+  posesiones como periodos se jugaron (no se mira cada periodo por separado). En 2021-22
   se cuentan ~2 por equipo y partido (~2 %) menos que los cambios de la columna `possession` del formato moderno; unas
   tres cuartas partes de esa diferencia son rachas de esa columna sin ninguna jugada (solo tiempos muertos, cambios o
   el final del periodo).
@@ -85,6 +91,10 @@ FIRST_LINEUP_SEASON = 1997
 EOIN_PBP = paths.EOIN / "PlayByPlay.parquet"
 WYATT_PBP = paths.WYATT / "csv" / "play_by_play.csv"
 MAX_PERSON_ID = 1_600_000_000  # los IDs de equipo (1610612xxx) también aparecen como "jugador" en jugadas de equipo
+# Jugadas de equipo con el ID antiguo de la franquicia: en 1996-97 a 2001-02, las de los Charlotte Hornets traen el
+# 1610612740 (hoy New Orleans), y `silver.games` les da el 1610612766 (Charlotte). Es el único caso en todo Bronze
+# (7.770 jugadas en 495 partidos); sin él, sus rebotes de equipo y pérdidas de equipo se quedan sin equipo
+TEAM_ID_ALIASES = {1610612740: 1610612766}
 PERIOD_SECONDS = 720
 OVERTIME_SECONDS = 300
 MINUTES_TOLERANCE = 60  # segundos: Eoin da minutos enteros hasta 2023-24
@@ -93,9 +103,10 @@ POSS_TOLERANCE = 0.08  # diferencia relativa máxima con la estimación de poses
 # Faltas técnicas de Wyatt (EVENTMSGACTIONTYPE) que no prueban estar en pista (ver participation.py)
 TECHNICAL_FOULS = ("11", "12", "16", "17", "18", "19", "25", "30")
 # Tiros libres que conservan la posesión. Moderno: el `descriptor` del tiro libre; antiguo: el `subType` del tiro libre
-# (flagrante, clear path) o, si no lo dice, el de la falta que lo provoca. Las faltas lejos del balón, de saque, clear
-# path del formato antiguo y puñetazo solo la conservan con un tiro libre: con dos son faltas normales en bonus (el
-# siguiente ataque es del mismo equipo en 75-91 % de las tandas de uno y en 9-14 % de las de dos; ver la PR #18)
+# (flagrante, clear path) o, si no lo dice, el de la falta que lo provoca. Las faltas lejos del balón, de saque y clear
+# path del formato antiguo solo la conservan con un tiro libre: con dos son faltas normales en bonus (el siguiente
+# ataque es del mismo equipo en 75-91 % de las tandas de uno y en 9-14 % de las de dos; ver la PR #18). El puñetazo va
+# con ellas por la regla de su época (1 tiro libre y posesión): solo hay 2 tandas medidas
 RETAIN_DESCRIPTORS = ("flagrant", "clear-path", "clearpath", "transition take")
 RETAIN_ONE_SHOT_DESCRIPTORS = ("away-from-play", "awayfromplay")
 RETAIN_FOULS = ("Flagrant Type 1", "Flagrant Type 2")
@@ -186,7 +197,7 @@ def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFra
         FROM r WHERE ord IS NOT NULL
     """, [season])
     events = con.execute(f"""
-        WITH f AS (
+        WITH f0 AS (
             SELECT p.*, {_ELAPSED} AS elapsed,
                    CASE WHEN team_raw > 0 THEN team_raw WHEN person_raw > {MAX_PERSON_ID} THEN person_raw END AS team,
                    CASE WHEN person_raw BETWEEN 1 AND {MAX_PERSON_ID} THEN person_raw END AS person,
@@ -199,6 +210,21 @@ def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFra
                         WHEN kind = 'ft' THEN CASE WHEN v3 THEN shot_result LIKE '%Made%'
                                                    ELSE NOT starts_with(description, 'MISS') END END AS made
             FROM pbp_season p
+        ),
+        -- moderno: unos pocos tiros libres normales sin numerar ("Free Throw shot"); su número y el tamaño de la tanda
+        -- salen de su orden entre los del mismo jugador en la misma parada. En el antiguo, sin numerar son 'retain'
+        u AS (
+            SELECT *, v3 AND kind = 'ft' AND ft_of IS NULL AND sub_type NOT ILIKE '%technical%'
+                      AND descriptor <> 'technical' AS unnumbered
+            FROM f0
+        ),
+        f AS (
+            SELECT * EXCLUDE (unnumbered) REPLACE (
+                       CASE WHEN unnumbered THEN ROW_NUMBER() OVER (PARTITION BY game_id, period, clock, person, unnumbered
+                                                                    ORDER BY seq) ELSE ft_n END AS ft_n,
+                       CASE WHEN unnumbered THEN COUNT(*) OVER (PARTITION BY game_id, period, clock, person, unnumbered)
+                            ELSE ft_of END AS ft_of)
+            FROM u
         )
         SELECT f.game_id, f.period, f.seq, f.v3, f.paired, f.elapsed, f.kind, f.made,
                f.team, f.person,
@@ -423,13 +449,27 @@ def _causing_foul(ev: pd.DataFrame, home: pd.Series) -> tuple[pd.Series, pd.Seri
 
 def _possession_plays(ev: pd.DataFrame) -> pd.DataFrame:
     """Jugadas que abren o cierran posesiones, en orden de partido: tiros de campo, tiros libres, rebotes y pérdidas.
-    Sin los tiros libres técnicos ni el rebote de equipo que sigue a un técnico fallado (bola muerta): si no, ese
-    rebote separa la canasta de su tiro libre adicional y la posesión se cierra dos veces."""
+    Sin los tiros libres técnicos ni el rebote de equipo (sin jugador) que sigue en el mismo instante a un técnico
+    fallado (bola muerta): si no, ese rebote separa la canasta de su tiro libre adicional y la posesión se cierra dos
+    veces."""
     plays = ev[ev["kind"].isin(["fg", "ft", "reb", "tov"])]
+    key = [plays["game_id"], plays["period"]]
     tech = plays["ft_type"].eq("technical").fillna(False).astype(bool)
     tech_miss = (tech & ~plays["made"].fillna(False).astype(bool)).astype(bool)
-    after_tech_miss = tech_miss.groupby([plays["game_id"], plays["period"]]).shift(fill_value=False).astype(bool)
-    return plays[~tech & ~(plays["kind"].eq("reb") & after_tech_miss)]
+    after_tech_miss = tech_miss.groupby(key).shift(fill_value=False).astype(bool)
+    same_time = plays["elapsed"].eq(plays["elapsed"].groupby(key).shift()).fillna(False).astype(bool)
+    dead_reb = plays["kind"].eq("reb") & plays["person"].isna() & after_tech_miss & same_time
+    return plays[~tech & ~dead_reb]
+
+
+def _offensive_rebound(rel: pd.DataFrame) -> pd.Series:
+    """Rebotes ofensivos de `rel` (ver `_possession_plays`): los que lo dicen o, sin tipo, los del equipo de la
+    jugada anterior. Un rebote sin tipo ni equipo cuenta como defensivo. Lo comparten `possession_ends` y
+    `possession_credit`."""
+    team = rel["team"].astype("Int64")
+    prev_team = team.groupby([rel["game_id"], rel["period"]]).shift()
+    offensive = rel["reb_type"].eq("offensive") | (rel["reb_type"].isna() & team.eq(prev_team))
+    return (rel["kind"].eq("reb") & offensive).fillna(False).astype(bool)
 
 
 def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
@@ -440,30 +480,40 @@ def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
     if rel.empty:
         return ends
     key = [rel["game_id"], rel["period"]]
+    team = rel["team"].astype("Int64")
     made = rel["made"].fillna(False).astype(bool)
     is_fg, is_ft = rel["kind"].eq("fg"), rel["kind"].eq("ft")
+    prev_team = team.groupby(key).shift()
+    same_time = rel["elapsed"].eq(rel["elapsed"].groupby(key).shift()).fillna(False).astype(bool)
     nxt = rel.groupby(key)[["kind", "ft_type", "ft_n", "ft_of", "team", "elapsed"]].shift(-1)
     same_stop = (nxt["team"].eq(rel["team"]) & nxt["elapsed"].eq(rel["elapsed"])).fillna(False).astype(bool)
-    # el último tiro libre de una tanda no la acaba si le sigue otro tiro libre normal del mismo equipo en la misma
-    # parada: numeración contradictoria en origen tras una violación de carril, o un tiro libre que se repite
-    repeated = (nxt["kind"].eq("ft") & nxt["ft_type"].eq("normal")).fillna(False).astype(bool) & same_stop
-    last_ft = (is_ft & rel["ft_type"].eq("normal") & rel["ft_n"].eq(rel["ft_of"])).fillna(False).astype(bool) & ~repeated
+    # la tanda acaba en el último de los tiros libres normales seguidos del mismo equipo en la misma parada, si alguno
+    # es "N de N": así se resuelve la numeración contradictoria en origen ("1 de 1" y "2 de 2" tras una violación de
+    # carril; "1 de 2", "2 de 2" y otro "1 de 2"; "2 de 2" antes de "1 de 2") y el tiro libre que se repite
+    normal_ft = (is_ft & rel["ft_type"].eq("normal")).fillna(False).astype(bool)
+    prev_normal_ft = normal_ft.groupby(key).shift(fill_value=False).astype(bool)
+    block = (~(normal_ft & prev_normal_ft & team.eq(prev_team).fillna(False).astype(bool) & same_time)).cumsum()
+    numbered_last = (normal_ft & rel["ft_n"].eq(rel["ft_of"])).fillna(False).astype(bool)
+    last_ft = (normal_ft & numbered_last.groupby(block).transform("any").astype(bool)
+               & ~block.duplicated(keep="last")).astype(bool)
     # un rebote solo es vivo justo después de un fallo vivo (tiro de campo o último tiro libre normal de una tanda):
     # no tras otro rebote del mismo fallo, una canasta, una pérdida o un tiro libre que no es el último
     live_miss = ((is_fg | last_ft) & ~made).astype(bool)
     prev_live = live_miss.groupby(key).shift(fill_value=False).astype(bool)
-    miss_team = rel["team"].astype("Int64").groupby(key).shift()
     is_reb = (rel["kind"].eq("reb") & prev_live).astype(bool)
-    offensive = rel["reb_type"].eq("offensive") | (rel["reb_type"].isna() & rel["team"].astype("Int64").eq(miss_team))
-    def_reb = (is_reb & ~offensive.fillna(False)).astype(bool)
+    def_reb = (is_reb & ~_offensive_rebound(rel)).astype(bool)
+    reb_end = prev_team.where(prev_team.notna(), opponent.loc[rel.index].astype("Int64"))
     # canasta y tiro libre adicional: la cierra el tiro libre (mismo equipo, mismo instante, 1 de 1)
     and_one = (nxt["kind"].eq("ft") & nxt["ft_type"].eq("normal") & nxt["ft_n"].eq(1)
                & nxt["ft_of"].eq(1)).fillna(False).astype(bool) & same_stop
-    end_own = (is_fg & made & ~and_one) | (last_ft & made) | rel["kind"].eq("tov")
-    team = rel["team"].astype("Int64")
+    # pérdida del equipo cuya posesión acaba de cerrar un rebote defensivo en el mismo instante: es el mismo final
+    # (violación de posesión tras un tiro que no toca el aro, que se anota como rebote de equipo y pérdida; falta en
+    # ataque en la lucha por el rebote)
+    closed_by_reb = reb_end.where(def_reb).groupby(key).shift()
+    dup_tov = (rel["kind"].eq("tov") & closed_by_reb.eq(team) & same_time).fillna(False).astype(bool)
+    end_own = (is_fg & made & ~and_one) | (last_ft & made) | (rel["kind"].eq("tov") & ~dup_tov)
     out = pd.Series(pd.NA, index=rel.index, dtype="Int64")
     out[end_own] = team[end_own]
-    reb_end = miss_team.where(miss_team.notna(), opponent.loc[rel.index].astype("Int64"))
     out[def_reb] = reb_end[def_reb]
     # fin de periodo: la posesión abierta se cierra solo si tuvo alguna jugada (fallo, rebote ofensivo o tiro libre
     # anotado que no la cierra)
@@ -492,13 +542,10 @@ def possession_credit(ev: pd.DataFrame) -> pd.Series:
     credit = ev["credit_seg"].copy()
     rel = _possession_plays(ev)
     key = [rel["game_id"], rel["period"]]
-    team = rel["team"].astype("Int64")
     prev_kind = rel["kind"].groupby(key).shift()
-    prev_team = team.groupby(key).shift()
     prev_credit = rel["credit_seg"].groupby(key).shift()
-    defensive = rel["reb_type"].eq("defensive") | (rel["reb_type"].isna() & team.ne(prev_team))
     fix = (rel["kind"].eq("reb") & rel["poss_end"].notna() & prev_kind.eq("ft")
-           & defensive).fillna(False).astype(bool)
+           & ~_offensive_rebound(rel)).fillna(False).astype(bool)
     credit.loc[fix[fix].index] = prev_credit[fix].astype(int)
     return credit
 
@@ -748,6 +795,10 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
     ev["team"] = ev["team"].fillna(pd.Series(team_of.reindex(idx).to_numpy(), index=ev.index).astype("Int64"))
     home = ev["game_id"].map(g["home_id"]).astype("Int64")
     away = ev["game_id"].map(g["away_id"]).astype("Int64")
+    for old_id, new_id in TEAM_ID_ALIASES.items():
+        plays = (ev["team"].eq(old_id) & (home.eq(new_id) | away.eq(new_id))
+                 & ~(home.eq(old_id) | away.eq(old_id))).fillna(False).astype(bool)
+        ev.loc[plays, "team"] = new_id
     ev.loc[~(ev["team"].eq(home) | ev["team"].eq(away)).fillna(False), "team"] = pd.NA
     ev["sub_in"], name_candidates = resolve_sub_names(ev, roster)
     ev["elapsed"] = ev["elapsed"].clip(period_start(ev["period"]), period_end(ev["period"]))

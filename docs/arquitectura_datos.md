@@ -210,28 +210,36 @@ de tiro), se leen directamente de Bronze con DuckDB.
     lanzarlos, solo el de 33-42 %.
   - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola, aunque haya un técnico
     fallado en medio; el rebote solo cierra justo después de un fallo vivo (no tras otro rebote, una canasta o un
-    técnico fallado). No cierran ninguna los tiros libres técnicos ni los que conservan la posesión: flagrante,
-    *clear path* y falta táctica en transición siempre; falta lejos del balón, de saque y puñetazo solo con un tiro
-    libre. Con dos tiros libres esas faltas son faltas normales en bonus: medido en el jugada a jugada, el siguiente
-    ataque es del mismo equipo en el 75-91 % de las tandas de uno y en el 9-14 % de las de dos.
+    técnico fallado), y una violación de posesión anotada como rebote de equipo y pérdida cierra una sola. Con la
+    numeración de los tiros libres contradictoria en origen (violación de carril, "1 de 2", "2 de 2" y otro "1 de 2"),
+    la tanda acaba en el último tiro libre de la parada.
+  - **Tiros libres que conservan la posesión** (no cierran ninguna, como los técnicos): flagrante, falta táctica en
+    transición y *clear path* marcado en el propio tiro libre, siempre; falta lejos del balón, de saque y *clear path*
+    del formato antiguo sin marcar en el tiro libre, solo con un tiro libre. Con dos son faltas normales en bonus:
+    medido en el jugada a jugada, el siguiente ataque es del mismo equipo en el 75-91 % de las tandas de uno y en el
+    9-14 % de las de dos. El puñetazo (1 tiro libre y posesión en su época) va con estas últimas por la regla: solo
+    hay 2 tandas medidas.
+  - **Charlotte 1997-2002**: sus jugadas de equipo (rebotes, pérdidas y faltas de equipo) traen en Bronze el ID antiguo
+    de la franquicia, 1610612740 (hoy New Orleans), y `silver.games` usa el 1610612766. Se traducen; es el único caso
+    en todo Bronze. Sin traducirlas, Charlotte sumaba ~1,5 posesiones de más por partido.
   - **Validación por partido**, sin descartar nada. `game_validated`: minutos ±1 y +/- exacto de cada jugador frente al
     box score, y nadie aparece en una jugada (autor, asistente, taponador, ladrón o quien recibe la falta) sin estar en
-    pista, salvo en el instante de un cambio. `possessions_validated`: las
-    posesiones de cada equipo, como mucho un 8 % lejos de la estimación del box score, y las de los dos equipos, a una
-    por periodo como mucho. Para el RAPM, filtrar por las dos.
+    pista, salvo en el instante de un cambio. `possessions_validated`: las posesiones de cada equipo, como mucho un
+    8 % lejos de la estimación del box score, y la diferencia entre los totales de los dos equipos en el partido, no
+    mayor que el número de periodos jugados (no se mira cada periodo por separado). Para el RAPM, filtrar por las dos.
   - **Partidos que faltan** (95 de 38.378 en 1997-2027, 0,25 %): 3 sin jugada a jugada (uno es el play-in de 2020
     `0051900111`); 15 con un marcador final que no cuadra con el del partido (9 partidos de 2019-20 con el jugada a
     jugada cortado en origen, y marcadores erróneos o puntos que faltan en origen), y 77 con un cambio que no se puede
     resolver (quinteto imposible).
-  - **Validación medida** (1997-2027): `game_validated` 98,4 % y `possessions_validated` 98,7 %; las dos a la vez,
-    97,2 %. Mínimos por temporada regular: 93,5 % (2022-23) y 98,1 % (2011-12). En los playoffs de 2000-01,
+  - **Validación medida** (1997-2027): `game_validated` 98,4 % y `possessions_validated` 98,8 %; las dos a la vez,
+    97,3 %. Mínimos por temporada regular: 93,5 % (2022-23) y 98,1 % (2011-12). En los playoffs de 2000-01,
     `possessions_validated` baja al 84,5 % porque el box score trae las pérdidas infladas en 20 partidos de equipo
     (30 por equipo en `0040000047`, con 14 y 13 en el jugada a jugada); el conteo de posesiones es coherente entre
     los dos equipos. El primer tramo coincide con los titulares del box score en todos los partidos (en parte por
     construcción: si falta un titular del primer periodo, se prefiere a los del box score).
   - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos, y filtrar por las dos validaciones. Hay
     tramos de 0 segundos con puntos (871 de 1,14 M: técnicos lanzados tras un cambio, o una canasta y su adicional
-    entre dos tandas de cambios) o con posesiones (1.026), y tramos con puntos y `home_poss + away_poss = 0` (2.424;
+    entre dos tandas de cambios) o con posesiones (1.026), y tramos con puntos y `home_poss + away_poss = 0` (2.423;
     2.325 en partidos con las dos validaciones): en ellos un valor por 100 posesiones no está definido, así que hay que
     excluirlos o plantear la regresión sin dividir por la exposición. Los puntos nunca son negativos. `home_score_start` suma los puntos apuntados a
     los tramos anteriores, que no siempre es el marcador del instante en que empieza el tramo. Solo 7 jugadores (258
