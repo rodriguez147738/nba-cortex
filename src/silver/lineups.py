@@ -47,14 +47,18 @@ tiro libre técnico) y la pérdida, salvo la del equipo cuya posesión acaba de 
 instante (violación de posesión anotada como rebote de equipo y pérdida: es el mismo final). Una tanda acaba en el
 último de los tiros libres normales seguidos del mismo equipo en la misma parada, si alguno es "N de N": resuelve la
 numeración contradictoria de origen ("1 de 1" y "2 de 2" tras una violación de carril, "1 de 2", "2 de 2" y otro
-"1 de 2", "2 de 2" antes de "1 de 2"). Los tiros libres normales del formato moderno sin numerar se numeran por su
-orden en la parada. No cierran nada los tiros libres técnicos, el rebote de equipo que les sigue en el mismo instante
+"1 de 2", "2 de 2" antes de "1 de 2"). Si ninguno lo es ("1 de 2" dos veces, o falta el último tras una violación de
+carril sin pérdida o una doble violación con salto), la cierra el último tiro libre normal del equipo en la parada si
+la siguiente jugada es del rival y la última posesión cerrada no era ya suya (el adicional de una canasta, mal
+numerado). Los tiros libres normales del formato moderno sin numerar se numeran por su orden en la parada. No cierran
+nada los tiros libres técnicos, el rebote de equipo que les sigue en el mismo instante
 si se fallan (bola muerta) ni los tiros libres que conservan la posesión: flagrante, clear path y falta táctica en
 transición siempre; falta lejos del balón, de saque y puñetazo solo con un tiro libre (con dos son faltas normales en
 bonus; ver `RETAIN_ONE_SHOT_FOULS`). El formato moderno lo dice en la fila del tiro libre y el antiguo, a veces solo
 en la de la falta: en el antiguo, una falta "Clear Path" cuyos tiros libres no lo dicen solo conserva la posesión con
 un tiro libre (con dos, el rival ataca después en el 91 % de las tandas). La posesión de una tanda de tiros libres va
-al tramo de la falta como sus puntos, también si el último se falla y la cierra el rebote defensivo del rival (ver
+al tramo de la falta como sus puntos, también si el último se falla y la cierra el rebote defensivo del rival o si la
+cierra una violación de carril del equipo que lanza, anotada como pérdida en la misma parada (ver
 `possession_credit`). Al final del periodo se cierra la posesión abierta solo si tuvo alguna jugada (un fallo, un
 rebote ofensivo o un tiro libre anotado que no la cierra). Las jugadas de equipo de Charlotte de 1996-97 a 2001-02
 traen el ID antiguo de la franquicia (ver `TEAM_ID_ALIASES`).
@@ -412,8 +416,9 @@ def credit_segments(ev: pd.DataFrame, home: pd.Series) -> pd.Series:
     """Tramo al que se apuntan los puntos y la posesión de cada jugada: el suyo, salvo los tiros libres, que son del
     tramo en el que el rival cometió la falta que los provoca (su última falta antes del tiro libre, en la misma
     parada: mismo instante del periodo). Los cambios hechos entre la falta y sus tiros libres no cuentan para ellos,
-    y los hechos antes de la falta sí: es el criterio del +/- oficial (2014-15: cuadra el de 98,7 % de los jugadores,
-    frente al 39,8 % dándolos a quien está en pista al lanzarlos). Los tiros libres técnicos van con la última falta
+    y los hechos antes de la falta sí: es el criterio del +/- oficial (2014-15, sumando los tramos de cada jugador en los
+    partidos reconstruidos: cuadra el de 27.528 de 27.572 jugadores-partido, el 99,8 %, frente al 39,8 % dándolos a
+    quien está en pista al lanzarlos; medido en la PR #18). Los tiros libres técnicos van con la última falta
     técnica (o de tres segundos defensivos) y los demás con la última que no lo es. Sin esa falta en la parada, el
     tramo al empezar la parada. Los quintetos siguen el orden real: quien acaba de entrar puede lanzar un técnico.
     `ev` en orden de partido; `home`, alineado con `ev`, es el equipo local."""
@@ -515,6 +520,18 @@ def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
     out = pd.Series(pd.NA, index=rel.index, dtype="Int64")
     out[end_own] = team[end_own]
     out[def_reb] = reb_end[def_reb]
+    # tanda sin "N de N" a la que sigue una jugada del rival: la cierra su último tiro libre ("1 de 2" dos veces, o
+    # falta el último tras una violación de carril sin pérdida o una doble violación con salto que gana el rival).
+    # Solo el último tiro libre normal del equipo en esa parada (un rebote de equipo del rival tras fallar el primero
+    # es bola muerta) y salvo si la última posesión cerrada ya era de ese equipo (el adicional de una canasta, mal
+    # numerado)
+    rival = opponent.loc[rel.index].astype("Int64")
+    closed_before = out.groupby(key).ffill().groupby(key).shift()
+    stop_fts = rel.loc[normal_ft, ["game_id", "period", "elapsed", "team"]]
+    stop_last = (~stop_fts.duplicated(keep="last")).reindex(rel.index, fill_value=False).astype(bool)
+    unfinished = (stop_last & ~last_ft & nxt["team"].eq(rival)
+                  & ~closed_before.eq(team).fillna(False)).fillna(False).astype(bool)
+    out[unfinished] = team[unfinished]
     # fin de periodo: la posesión abierta se cierra solo si tuvo alguna jugada (fallo, rebote ofensivo o tiro libre
     # anotado que no la cierra)
     last = ~rel.duplicated(["game_id", "period"], keep="last")
@@ -535,18 +552,21 @@ def retained_free_throws(ev: pd.DataFrame, cause: pd.Series) -> pd.Series:
 
 
 def possession_credit(ev: pd.DataFrame) -> pd.Series:
-    """Tramo al que se apunta la posesión de cada jugada: el de crédito (`credit_seg`), salvo el rebote defensivo que
-    cierra la posesión tras fallar el último tiro libre, que va con ese tiro libre. Así la posesión de una tanda de
-    tiros libres va siempre al tramo de la falta, como sus puntos, entren o no. Un rebote ofensivo que cierra la
-    posesión porque se acaba el periodo no se mueve."""
+    """Tramo al que se apunta la posesión de cada jugada: el de crédito (`credit_seg`), salvo dos jugadas que cierran
+    una tanda de tiros libres y van con su tiro libre anterior: el rebote defensivo tras fallar el último y la pérdida
+    del equipo que lanza en la misma parada antes de su último tiro libre (violación de carril). Así la posesión de una
+    tanda de tiros libres va siempre al tramo de la falta, como sus puntos, entren o no. Un rebote ofensivo que cierra
+    la posesión porque se acaba el periodo no se mueve."""
     credit = ev["credit_seg"].copy()
     rel = _possession_plays(ev)
-    key = [rel["game_id"], rel["period"]]
-    prev_kind = rel["kind"].groupby(key).shift()
-    prev_credit = rel["credit_seg"].groupby(key).shift()
-    fix = (rel["kind"].eq("reb") & rel["poss_end"].notna() & prev_kind.eq("ft")
-           & ~_offensive_rebound(rel)).fillna(False).astype(bool)
-    credit.loc[fix[fix].index] = prev_credit[fix].astype(int)
+    prev = rel.groupby([rel["game_id"], rel["period"]])[
+        ["kind", "ft_type", "team", "elapsed", "poss_end", "credit_seg"]].shift()
+    after_ft = prev["kind"].eq("ft")
+    def_reb = rel["kind"].eq("reb") & rel["poss_end"].notna() & after_ft & ~_offensive_rebound(rel)
+    trip_tov = (rel["kind"].eq("tov") & rel["poss_end"].eq(rel["team"]) & after_ft & prev["ft_type"].eq("normal")
+                & prev["poss_end"].isna() & prev["team"].eq(rel["team"]) & prev["elapsed"].eq(rel["elapsed"]))
+    fix = (def_reb | trip_tov).fillna(False).astype(bool)
+    credit.loc[fix[fix].index] = prev.loc[fix, "credit_seg"].astype(int)
     return credit
 
 

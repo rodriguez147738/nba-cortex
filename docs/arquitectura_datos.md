@@ -205,14 +205,18 @@ de tiro), se leen directamente de Bronze con DuckDB.
     en otro tramo (no se ha encontrado ningún caso: en el formato moderno, las revisiones vienen corregidas en la fila
     del tiro).
   - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos, y
-    la posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival). Es el criterio del
+    la posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival, o la cierre una
+    violación de carril del equipo que lanza, anotada como pérdida). Es el criterio del
     +/- oficial: con él cuadra el +/- de ≥98 % de los jugadores de cada temporada; dándolos a quien está en pista al
     lanzarlos, solo el de 33-42 %.
   - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola, aunque haya un técnico
     fallado en medio; el rebote solo cierra justo después de un fallo vivo (no tras otro rebote, una canasta o un
     técnico fallado), y una violación de posesión anotada como rebote de equipo y pérdida cierra una sola. Con la
     numeración de los tiros libres contradictoria en origen (violación de carril, "1 de 2", "2 de 2" y otro "1 de 2"),
-    la tanda acaba en el último tiro libre de la parada.
+    la tanda acaba en el último tiro libre de la parada. Si ningún tiro libre de la tanda es el último ("1 de 2" dos
+    veces, o falta el último tras una violación de carril sin pérdida o una doble violación con salto), la cierra su
+    último tiro libre solo si la siguiente jugada es del rival y la posesión del equipo no estaba ya cerrada (el
+    adicional de una canasta, mal numerado).
   - **Tiros libres que conservan la posesión** (no cierran ninguna, como los técnicos): flagrante, falta táctica en
     transición y *clear path* marcado en el propio tiro libre, siempre; falta lejos del balón, de saque y *clear path*
     del formato antiguo sin marcar en el tiro libre, solo con un tiro libre. Con dos son faltas normales en bonus:
@@ -235,12 +239,13 @@ de tiro), se leen directamente de Bronze con DuckDB.
     97,3 %. Mínimos por temporada regular: 93,5 % (2022-23) y 98,1 % (2011-12). En los playoffs de 2000-01,
     `possessions_validated` baja al 84,5 % porque el box score trae las pérdidas infladas en 20 partidos de equipo
     (30 por equipo en `0040000047`, con 14 y 13 en el jugada a jugada); el conteo de posesiones es coherente entre
-    los dos equipos. El primer tramo coincide con los titulares del box score en todos los partidos (en parte por
-    construcción: si falta un titular del primer periodo, se prefiere a los del box score).
+    los dos equipos. El primer tramo coincide con los diez titulares del box score en los 10.550 partidos
+    reconstruidos que los traen (desde 2017-18, y en 2021-22 solo uno; antes, el box score no marca los titulares).
+    En parte es por construcción: si falta un titular del primer periodo, se prefiere a los del box score.
   - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos, y filtrar por las dos validaciones. Hay
     tramos de 0 segundos con puntos (871 de 1,14 M: técnicos lanzados tras un cambio, o una canasta y su adicional
-    entre dos tandas de cambios) o con posesiones (1.026), y tramos con puntos y `home_poss + away_poss = 0` (2.423;
-    2.325 en partidos con las dos validaciones): en ellos un valor por 100 posesiones no está definido, así que hay que
+    entre dos tandas de cambios) o con posesiones (1.011), y tramos con puntos y `home_poss + away_poss = 0` (2.410;
+    2.313 en partidos con las dos validaciones): en ellos un valor por 100 posesiones no está definido, así que hay que
     excluirlos o plantear la regresión sin dividir por la exposición. Los puntos nunca son negativos. `home_score_start` suma los puntos apuntados a
     los tramos anteriores, que no siempre es el marcador del instante en que empieza el tramo. Solo 7 jugadores (258
     apariciones en tramos) no tienen `player_id`: dos de 1997 y cinco novatos de 2027; ningún `player_id` aparece con

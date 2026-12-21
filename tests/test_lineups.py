@@ -176,6 +176,25 @@ def test_possession_ends():
         _ev("ft", 2500, AWAY, 22, made=False, ft_type="technical", ft_n=1, ft_of=1, period=4),  # 48
         _ev("reb", 2501, AWAY, 21, reb_type="defensive", period=4),  # 49: cierra local
         _ev("tov", 2510, AWAY, 21, period=4),                        # 50: cierra visitante
+        # tandas sin "N de N" (ronda 4): las cierra su último tiro libre si sigue una jugada del rival
+        _ev("ft", 2600, HOME, 12, made=True, ft_n=1, ft_of=2, period=4),  # 51: "1 de 2" dos veces (0020301086)
+        _ev("ft", 2600, HOME, 12, made=True, ft_n=1, ft_of=2, period=4),  # 52: cierra local
+        _ev("fg", 2610, AWAY, 21, made=True, period=4),              # 53: cierra visitante
+        _ev("ft", 2620, HOME, 12, made=False, ft_n=1, ft_of=2, period=4),  # 54: control: el rebote de equipo del
+        _ev("reb", 2620, AWAY, None, period=4),                      # 55: rival tras el primero es bola muerta
+        _ev("ft", 2620, HOME, 12, made=False, ft_n=2, ft_of=2, period=4),  # 56   (0021300716)
+        _ev("reb", 2621, AWAY, 21, reb_type="defensive", period=4),  # 57: cierra local (una sola vez)
+        _ev("tov", 2630, AWAY, 21, period=4),                        # 58: cierra visitante
+        _ev("ft", 2640, HOME, 12, made=True, ft_n=1, ft_of=2, period=4),  # 59: doble violación de carril y salto que
+        _ev("court", 2640, HOME, 12, period=4),                      # 60: gana el rival (0021300735): cierra local
+        _ev("court", 2640, AWAY, 22, period=4),                      # 61
+        _ev("fg", 2650, AWAY, 21, made=True, period=4),              # 62: cierra visitante
+        _ev("ft", 2660, HOME, 12, made=True, ft_n=1, ft_of=2, period=4),  # 63: el salto lo gana quien lanza: sigue
+        _ev("court", 2660, AWAY, 22, period=4),                      # 64
+        _ev("fg", 2670, HOME, 11, made=True, period=4),              # 65: cierra local (una sola vez)
+        _ev("fg", 2680, AWAY, 21, made=True, period=4),              # 66: control: canasta con el adicional numerado
+        _ev("ft", 2680, AWAY, 21, made=True, ft_n=1, ft_of=2, period=4),  # 67: "1 de 2" (0022600070): ya cerrada
+        _ev("fg", 2690, HOME, 11, made=True, period=4),              # 68: cierra local
     ]
     ev = _events(rows)
     opponent = ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64")
@@ -183,7 +202,9 @@ def test_possession_ends():
     expected = [None, HOME, None, None, None, AWAY, None, None, None, None, None, HOME, AWAY, HOME, None,
                 HOME, None, None, AWAY, None, None, HOME, AWAY, None, None, None, None, HOME,
                 None, None, None, None, HOME, None, None, HOME, AWAY,
-                None, None, None, HOME, AWAY, None, HOME, None, AWAY, None, None, None, HOME, AWAY]
+                None, None, None, HOME, AWAY, None, HOME, None, AWAY, None, None, None, HOME, AWAY,
+                None, HOME, AWAY, None, None, None, HOME, AWAY, HOME, None, None, AWAY, None, None, HOME,
+                AWAY, None, HOME]
     assert [None if pd.isna(v) else int(v) for v in ends] == expected
 
 
@@ -219,6 +240,32 @@ def test_free_throw_trip_possession_goes_to_the_stint_of_the_foul():
     ev["poss_end"] = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
     assert ev["poss_end"].iloc[5] == HOME
     assert possession_credit(ev).tolist() == [0, 1, 1, 0, 0, 0]
+
+
+@pytest.mark.parametrize("old_format", [True, False])
+def test_lane_violation_turnover_possession_goes_to_the_stint_of_the_foul(old_format):
+    """Violación de carril del equipo que lanza tras el primer tiro libre, anotada como pérdida, con cambios en medio:
+    la posesión va al tramo de la falta, como el punto (ronda 4: 0022301133 y, en el formato antiguo, 0020100818).
+    Una pérdida en otro instante se queda en su tramo."""
+    fmt = {"v3": not old_format, "paired": not old_format}
+    ev = _events([
+        _ev("foul", 50, AWAY, 21, **fmt),                            # 0
+        _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2, **fmt),  # 1: del tramo 0
+        _ev("sub", 50, HOME, 15, sub_out=15, **fmt), _ev("sub", 50, HOME, 16, sub_in=16, **fmt),  # 2-3
+        _ev("tov", 50, HOME, 16, **fmt),                             # 4: violación de carril: cierra local
+        _ev("fg", 60, AWAY, 21, made=True, **fmt),                   # 5: cierra visitante
+        _ev("foul", 80, AWAY, 22, **fmt),                            # 6
+        _ev("ft", 80, HOME, 12, made=True, ft_n=1, ft_of=2, **fmt),  # 7: del tramo 1
+        _ev("sub", 80, AWAY, 25, sub_out=25, **fmt), _ev("sub", 80, AWAY, 26, sub_in=26, **fmt),  # 8-9
+        _ev("tov", 85, HOME, 11, **fmt),                             # 10: pérdida en otro instante: cierra local
+    ])
+    ev["seg"] = segment_ids(ev)
+    ev["credit_seg"] = credit_segments(ev, pd.Series(HOME, index=ev.index))
+    ev["poss_end"] = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
+    assert [None if pd.isna(v) else int(v) for v in ev["poss_end"]] == [
+        None, None, None, None, HOME, AWAY, None, None, None, None, HOME]
+    assert ev["seg"].tolist() == [0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2]
+    assert possession_credit(ev).tolist() == [0, 0, 1, 1, 0, 1, 1, 1, 2, 2, 2]
 
 
 @pytest.mark.parametrize("foul, shots, keeps", [
