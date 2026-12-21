@@ -81,6 +81,12 @@ const statColumns: Record<View, Column<StatLine>[]> = {
   ],
 }
 
+// la tabla entera de cada vista: la temporada y el equipo, y luego sus estadísticas
+const tableColumns: Record<View, Column<PlayerSeason>[]> = {
+  per_game: [...seasonColumns, ...statColumns.per_game],
+  totals: [...seasonColumns, ...statColumns.totals],
+}
+
 /** Fila de la carrera al pie de la tabla, por clave de columna: con las mismas columnas que cada temporada. */
 function careerRow(columns: Column<StatLine>[], c: PlayerCareer): Partial<Record<string, ReactNode>> {
   return {
@@ -118,7 +124,6 @@ function PlayerView({ p }: { p: PlayerDetail }) {
   const [type, setType] = useState<'regular' | 'playoffs'>(hasRegular ? 'regular' : 'playoffs')
   const [view, setView] = useState<View>('per_game')
   const rows = p.seasons.filter((s) => s.season_type === type)
-  const columns = statColumns[view]
   const careerLine = p.career.find((c) => c.season_type === type)
   const palmares = honours(p)
   const facts: [string, ReactNode][] = [
@@ -176,21 +181,28 @@ function PlayerView({ p }: { p: PlayerDetail }) {
               <Segmented label="Tipo de temporada" value={type} onChange={setType}
                 options={[{ key: 'regular', label: 'Temporada regular' }, { key: 'playoffs', label: 'Playoffs' }]} />
             )}
-            <Segmented label="Estadísticas" value={view} onChange={setView}
-              options={[{ key: 'per_game', label: 'Promedios' }, { key: 'totals', label: 'Totales' }]} />
+            {careerLine && (
+              <Segmented label="Estadísticas" value={view} onChange={setView}
+                options={[{ key: 'per_game', label: 'Promedios' }, { key: 'totals', label: 'Totales' }]} />
+            )}
           </div>
         </div>
         <p className="section-note">
           {view === 'per_game' ? 'Promedios por partido.' : 'Totales de cada temporada.'} Los traspasados tienen una
-          fila con el total de la temporada y otra por equipo. En la carrera, cada dato cuenta solo las temporadas en las
-          que se registró (los robos y los tapones, desde 1973-74)
-          {view === 'per_game' ? ', y el PER y el BPM son la media de sus temporadas ponderada por minutos.' : '.'}
+          fila con el total de la temporada y otra por equipo.
+          {careerLine && (
+            <>
+              {' '}En la carrera (solo NBA y BAA), cada dato cuenta solo las temporadas en las que se registró (los robos y
+              los tapones, desde 1973-74)
+              {view === 'per_game' ? ', y el PER y el BPM son la media de sus temporadas ponderada por minutos.' : '.'}
+            </>
+          )}
         </p>
         <StatTable caption={`${type === 'regular' ? 'Temporada regular' : 'Playoffs'}${view === 'totals' ? ', totales' : ''}`}
-          hideCaption columns={[...seasonColumns, ...columns]} rows={rows} sortable={false}
+          hideCaption columns={tableColumns[view]} rows={rows} sortable={false}
           rowKey={(s) => `${s.season}-${s.season_type}-${s.stint}`}
           rowClassName={(s) => (isTradedTotal(s) ? 'total-row' : isTradedPart(s) ? 'sub-row' : undefined)}
-          footer={careerLine && careerRow(columns, careerLine)} />
+          footer={careerLine && careerRow(statColumns[view], careerLine)} />
       </section>
       {p.awards.length > 0 && (
         <section aria-labelledby="votaciones">

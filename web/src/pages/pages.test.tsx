@@ -101,7 +101,7 @@ describe('jugador', () => {
     const perGame = bodyRows(await screen.findByRole('table', { name: 'Temporada regular' }))
     expect(cells(perGame[perGame.length - 1])).toEqual(['Carrera', '18 temporadas', '', '', '1123', '1121', '37,0',
       '27,2', '7,0', '4,3', '1,1', '1,1', '50,0', '39,6', '87,6', '61,8', '24,6', '210,8', '6,1', '89,4'])
-    expect(screen.getByText(/el PER y el BPM son la media de sus temporadas ponderada por minutos/)).toBeInTheDocument()
+    expect(screen.getByText(/En la carrera \(solo NBA y BAA\).*el PER y el BPM son la media de sus temporadas ponderada por minutos/)).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: 'Totales' }))
     const totals = bodyRows(screen.getByRole('table', { name: 'Temporada regular, totales' }))
     expect(totals.map(cells)).toEqual([
@@ -127,6 +127,9 @@ describe('jugador', () => {
     expect(await screen.findByText('No drafteado')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Palmarés' })).toBeNull()
     expect(screen.queryByRole('radio', { name: 'Playoffs' })).toBeNull()
+    // sin temporadas no hay carrera: ni promedios o totales que elegir ni nota sobre ella
+    expect(screen.queryByRole('radiogroup', { name: 'Estadísticas' })).toBeNull()
+    expect(screen.queryByText(/En la carrera/)).toBeNull()
   })
 })
 
@@ -585,7 +588,10 @@ describe('jugador: filas y temporadas', () => {
   })
 
   it('solo jugó playoffs: empieza por los playoffs, sin conmutador', async () => {
-    const playoffsOnly = { ...durant, player_id: 'vildolu01', seasons: durant.seasons.filter((s) => s.season_type === 'playoffs') }
+    const playoffsOnly = {
+      ...durant, player_id: 'vildolu01', seasons: durant.seasons.filter((s) => s.season_type === 'playoffs'),
+      career: durant.career.filter((c) => c.season_type === 'playoffs'),
+    }
     mockApi({ '/players/vildolu01': playoffsOnly })
     renderAt('/jugador/vildolu01')
     expect(bodyRows(await screen.findByRole('table', { name: 'Playoffs' }))).toHaveLength(2)  // la temporada y la carrera

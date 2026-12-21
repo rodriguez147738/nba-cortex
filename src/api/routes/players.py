@@ -18,7 +18,9 @@ TOTALS = ["g", "gs", "mp", "fg", "fga", "fg3", "fg3a", "ft", "fta", "trb", "ast"
 # Carrera en un tipo de temporada: la suma de sus temporadas completas (de un traspasado, la fila TOT, no sus equipos).
 # Como en Basketball-Reference, cada dato cuenta solo las temporadas en las que se registró: el promedio divide entre
 # los partidos de esas temporadas (Kareem Abdul-Jabbar: robos y tapones desde 1974) y cada porcentaje sale de las
-# temporadas con anotados e intentados. PER y BPM: media de sus temporadas ponderada por minutos. WS y VORP: la suma.
+# temporadas con anotados e intentados. PER y BPM: media de sus temporadas ponderada por minutos. WS y VORP: la suma,
+# a una décima como cada temporada (suma valores ya redondeados: puede diferir en una o dos décimas de BBRef). Solo NBA
+# y BAA: de quien jugó en la ABA (Julius Erving), no es la carrera completa. Va sobre `fact_player_season s`.
 _TS = "pts IS NOT NULL AND fga IS NOT NULL AND fta IS NOT NULL"
 CAREER = ", ".join([
     "count(*) AS n_seasons",
@@ -28,10 +30,10 @@ CAREER = ", ".join([
       for m, a in SHOTS),
     (f"sum(pts) FILTER (WHERE {_TS}) "
      f"/ nullif(2 * (sum(fga) FILTER (WHERE {_TS}) + 0.44 * sum(fta) FILTER (WHERE {_TS})), 0) AS ts_pct"),
-    # en el SQL, `mp` es la columna de cada temporada (tiene prioridad sobre el alias de la suma)
-    *(f"sum({c} * mp) / nullif(sum(mp) FILTER (WHERE {c} IS NOT NULL AND mp IS NOT NULL), 0) AS {c}"
+    # `s.mp`: los minutos de cada temporada, no el alias `mp` de su suma
+    *(f"sum(s.{c} * s.mp) / nullif(sum(s.mp) FILTER (WHERE s.{c} IS NOT NULL AND s.mp IS NOT NULL), 0) AS {c}"
       for c in ("per", "bpm")),
-    "sum(ws) AS ws", "sum(vorp) AS vorp",
+    *(f"round(sum({c}), 1) AS {c}" for c in ("ws", "vorp")),
 ])
 # letras que strip_accents (NFKD) no descompone: las mismas que el cruce de jugadores (T-05), en minúscula
 _FOLD = {letter.lower(): plain.lower() for letter, plain in SPECIAL_LETTERS.items()}
@@ -121,7 +123,7 @@ def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
         FROM fact_player_season WHERE player_id = ?
         ORDER BY season, season_type DESC, stint""", [player_id])
     # la temporada regular y luego los playoffs, como en `seasons`
-    career = rows(db, f"""SELECT season_type, {CAREER} FROM fact_player_season
+    career = rows(db, f"""SELECT season_type, {CAREER} FROM fact_player_season s
                           WHERE player_id = ? AND is_season_total GROUP BY season_type
                           ORDER BY season_type DESC""", [player_id])
     awards = rows(db, """SELECT season, award, award_share, first_place_votes, COALESCE(winner, FALSE) AS winner
@@ -134,5 +136,5 @@ def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
         db, "SELECT season FROM fact_finals_mvp WHERE player_id = ? ORDER BY 1", [player_id])]
     championships = rows(db, f"SELECT season, team_abbr FROM ({CHAMPION_ROSTERS}) WHERE player_id = ? ORDER BY season",
                          [player_id])
-    return {**bio, "seasons": seasons, "career": career, "awards": awards, "all_league": all_league, "all_star_seasons": all_star,
-            "finals_mvp_seasons": finals_mvp, "championships": championships}
+    return {**bio, "seasons": seasons, "career": career, "awards": awards, "all_league": all_league,
+            "all_star_seasons": all_star, "finals_mvp_seasons": finals_mvp, "championships": championships}

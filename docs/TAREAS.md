@@ -34,7 +34,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-40 | Promedios por partido de cada jugador de los dos equipos en una serie de playoffs: API (`/playoffs/series/{series_id}/players`) y página de la serie | F4 | Claude | Codex | hecha (PR #14) |
 | T-41 | Simulador en la web: API (`/playoffs/{season}/odds`, `/playoffs/series/{series_id}/odds`) sobre la salida de T-12; probabilidad de superar cada ronda en el cuadro, desde el inicio o desde un día, y la de ganar la serie antes de cada partido | F1 | Claude | Codex | hecha (PR #16) |
 | T-42 | Anillos en el palmarés de cada jugador: API (`championships` en `/players/{player_id}`: las temporadas en las que estuvo en la plantilla del campeón en los playoffs, con su equipo) y web | F4 | Claude | Codex | hecha (PR #17) |
-| T-43 | Totales y carrera en la ficha de cada jugador: API (totales de cada temporada y `career` en `/players/{player_id}`) y web (promedios o totales, con la carrera al pie, en temporada regular y playoffs) | F4 | Claude | Codex | en curso (Claude) |
+| T-43 | Totales y carrera en la ficha de cada jugador: API (totales de cada temporada y `career` en `/players/{player_id}`) y web (promedios o totales, con la carrera al pie, en temporada regular y playoffs) | F4 | Claude | Codex | en revisión (PR #19) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |

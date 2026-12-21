@@ -198,7 +198,8 @@ def test_every_champion_has_its_rings(gold):
 def test_player_career(client):
     """La carrera, como en Basketball-Reference: Jordan, 30,1 puntos y PER 27,9 (33,4 puntos en playoffs). Kareem,
     robos y tapones por partido de las temporadas que los registraron (desde 1974: 0,9 y 2,6, no 0,7 y 2,0 entre
-    todos sus partidos). De un traspasado cuenta la fila TOT, no sus equipos (Mutombo, 2001)."""
+    todos sus partidos); Mikan, rebotes desde 1951 y minutos desde 1952. De un traspasado cuenta la fila TOT, no sus
+    equipos (Mutombo, 2001). Quien solo jugó playoffs solo tiene su carrera (Vildoza). WS y VORP, a una décima."""
     def career(player_id):
         body = get(client, f"/players/{player_id}")
         return {c["season_type"]: c for c in body["career"]}, body["seasons"]
@@ -210,6 +211,13 @@ def test_player_career(client):
     assert (playoffs["g"], playoffs["pts"], round(playoffs["pts_per_g"], 1)) == (179, 5987, 33.4)
     kareem = career("abdulka01")[0]["regular"]
     assert (kareem["g"], round(kareem["stl_per_g"], 1), round(kareem["blk_per_g"], 1)) == (1560, 0.9, 2.6)
+    mikan = career("mikange01")[0]["regular"]
+    assert (mikan["g"], mikan["mp"], round(mikan["mp_per_g"], 1), round(mikan["trb_per_g"], 1)) == \
+        (439, 8350, 34.4, 13.4)
+    vildoza = get(client, "/players/vildolu01")["career"]
+    assert [(c["season_type"], c["n_seasons"]) for c in vildoza] == [("playoffs", 1)]
+    erving = career("ervinju01")[0]["regular"]   # solo su carrera en la NBA, sin la ABA
+    assert (erving["g"], erving["ws"], erving["vorp"]) == (836, 106.1, 51.7)
     mutombo, seasons = career("mutomdi01")
     full = [s for s in seasons if s["season_type"] == "regular" and s["is_season_total"]]
     assert any(s["team_abbr"] == "TOT" for s in full)
