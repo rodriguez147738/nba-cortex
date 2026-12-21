@@ -26,7 +26,7 @@ por defecto `http://127.0.0.1:8000`).
 | `/temporada/:season` | Clasificación por conferencias (o divisiones antes de 1971), campeón, líderes y premios |
 | `/dia/:date` (`/dia` = último día con partidos) | Partidos del día, con paso al día anterior y siguiente con partidos |
 | `/partido/:gameId` | Marcador, estadísticas de equipo, box score y bajas |
-| `/jugador/:playerId` | Ficha, palmarés (con los anillos), temporadas (con el total de los traspasados), votaciones y quintetos |
+| `/jugador/:playerId` | Ficha, palmarés (con los anillos), temporadas en promedios o totales (con el total de los traspasados y la carrera al pie), votaciones y quintetos |
 | `/equipo/:teamAbbr/:season` | Balance, puesto, rendimiento, series de playoffs y plantilla |
 | `/playoffs/:season` (`?desde=<partido>`) y `/playoffs/:season/:seriesId` | Cuadro de playoffs con las probabilidades del simulador de superar cada ronda, desde el inicio o desde un día; partidos de una serie con la probabilidad de ganarla antes de cada uno, y promedios de cada jugador de los dos equipos |
 | `/lideres/:season` (`/lideres` = última temporada terminada) | Líderes por estadística, promedio o total y fase |

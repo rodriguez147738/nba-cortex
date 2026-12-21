@@ -47,6 +47,7 @@ describe('partidos', () => {
     expect(shots(8, 17)).toBe('8-17')
     expect(shots(null, null)).toBe('—')
     expect(shots(5, null)).toBe('5-—')
+    expect(shots(12192, 24537)).toBe('12.192-24.537')  // los totales de una carrera
     expect(shotsPerGame(11.714286, 23.714286)).toBe('11,7-23,7')
     expect(shotsPerGame(0, 0)).toBe('0,0-0,0')
     expect(shotsPerGame(null, null)).toBe('—')

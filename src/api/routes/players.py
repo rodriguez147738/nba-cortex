@@ -13,6 +13,26 @@ router = APIRouter(tags=["jugadores"])
 
 PLAYER_ID = Path(pattern=r"^[a-z.'-]{1,12}\d{2}$", description="ID de Basketball-Reference (jamesle01)")
 PER_GAME = ["mp", "pts", "trb", "ast", "stl", "blk"]
+SHOTS = [("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta")]
+TOTALS = ["g", "gs", "mp", "fg", "fga", "fg3", "fg3a", "ft", "fta", "trb", "ast", "stl", "blk", "tov", "pf", "pts"]
+# Carrera en un tipo de temporada: la suma de sus temporadas completas (de un traspasado, la fila TOT, no sus equipos).
+# Como en Basketball-Reference, cada dato cuenta solo las temporadas en las que se registró: el promedio divide entre
+# los partidos de esas temporadas (Kareem Abdul-Jabbar: robos y tapones desde 1974) y cada porcentaje sale de las
+# temporadas con anotados e intentados. PER y BPM: media de sus temporadas ponderada por minutos. WS y VORP: la suma.
+_TS = "pts IS NOT NULL AND fga IS NOT NULL AND fta IS NOT NULL"
+CAREER = ", ".join([
+    "count(*) AS n_seasons",
+    *(f"sum({c}) AS {c}" for c in TOTALS),
+    *(f"sum({c}) / nullif(sum(g) FILTER (WHERE {c} IS NOT NULL), 0) AS {c}_per_g" for c in PER_GAME),
+    *(f"sum({m}) FILTER (WHERE {a} IS NOT NULL) / nullif(sum({a}) FILTER (WHERE {m} IS NOT NULL), 0) AS {m}_pct"
+      for m, a in SHOTS),
+    (f"sum(pts) FILTER (WHERE {_TS}) "
+     f"/ nullif(2 * (sum(fga) FILTER (WHERE {_TS}) + 0.44 * sum(fta) FILTER (WHERE {_TS})), 0) AS ts_pct"),
+    # en el SQL, `mp` es la columna de cada temporada (tiene prioridad sobre el alias de la suma)
+    *(f"sum({c} * mp) / nullif(sum(mp) FILTER (WHERE {c} IS NOT NULL AND mp IS NOT NULL), 0) AS {c}"
+      for c in ("per", "bpm")),
+    "sum(ws) AS ws", "sum(vorp) AS vorp",
+])
 # letras que strip_accents (NFKD) no descompone: las mismas que el cruce de jugadores (T-05), en minúscula
 _FOLD = {letter.lower(): plain.lower() for letter, plain in SPECIAL_LETTERS.items()}
 # Anillos: quién estuvo en la plantilla del campeón en los playoffs (en playoffs, un solo equipo por temporada). Porque
@@ -80,7 +100,7 @@ def search_players(q: Annotated[str, Query(min_length=2, max_length=60, descript
 @router.get("/players/{player_id}", response_model=PlayerDetail, responses=NOT_FOUND)
 def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
     """Ficha, temporadas (regular y playoffs; de un traspasado, la fila TOT y luego una fila por equipo en el orden
-    de Basketball-Reference, `stint`), premios y anillos."""
+    de Basketball-Reference, `stint`), carrera en cada tipo de temporada, premios y anillos."""
     bio = one(db, f"""
         WITH bbref_pick AS ({BBREF_PICK})
         SELECT p.player_id, p.player_name, p.nba_person_id, p.position, p.height_in, p.weight_lb,
@@ -96,10 +116,14 @@ def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
     per_game = ", ".join(f"CASE WHEN g > 0 THEN {c} / g END AS {c}_per_g" for c in PER_GAME)
     # stint: 0 la fila TOT y 1, 2… sus equipos en el orden de BBRef; es único por temporada y tipo
     seasons = rows(db, f"""
-        SELECT season, season_type, team_abbr, is_season_total, n_teams, stint, age, pos, g, gs, mp,
-               pts, trb, ast, stl, blk, tov, {per_game}, fg_pct, fg3_pct, ft_pct, efg_pct, ts_pct, per, ws, bpm, vorp
+        SELECT season, season_type, team_abbr, is_season_total, n_teams, stint, age, pos, {", ".join(TOTALS)},
+               {per_game}, fg_pct, fg3_pct, ft_pct, efg_pct, ts_pct, per, ws, bpm, vorp
         FROM fact_player_season WHERE player_id = ?
         ORDER BY season, season_type DESC, stint""", [player_id])
+    # la temporada regular y luego los playoffs, como en `seasons`
+    career = rows(db, f"""SELECT season_type, {CAREER} FROM fact_player_season
+                          WHERE player_id = ? AND is_season_total GROUP BY season_type
+                          ORDER BY season_type DESC""", [player_id])
     awards = rows(db, """SELECT season, award, award_share, first_place_votes, COALESCE(winner, FALSE) AS winner
                          FROM fact_award_vote WHERE player_id = ? ORDER BY season, award""", [player_id])
     all_league = rows(db, """SELECT season, selection_type, team_number FROM fact_all_league WHERE player_id = ?
@@ -110,5 +134,5 @@ def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
         db, "SELECT season FROM fact_finals_mvp WHERE player_id = ? ORDER BY 1", [player_id])]
     championships = rows(db, f"SELECT season, team_abbr FROM ({CHAMPION_ROSTERS}) WHERE player_id = ? ORDER BY season",
                          [player_id])
-    return {**bio, "seasons": seasons, "awards": awards, "all_league": all_league, "all_star_seasons": all_star,
+    return {**bio, "seasons": seasons, "career": career, "awards": awards, "all_league": all_league, "all_star_seasons": all_star,
             "finals_mvp_seasons": finals_mvp, "championships": championships}

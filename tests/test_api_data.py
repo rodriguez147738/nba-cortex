@@ -195,6 +195,28 @@ def test_every_champion_has_its_rings(gold):
     assert len(rings) > played
 
 
+def test_player_career(client):
+    """La carrera, como en Basketball-Reference: Jordan, 30,1 puntos y PER 27,9 (33,4 puntos en playoffs). Kareem,
+    robos y tapones por partido de las temporadas que los registraron (desde 1974: 0,9 y 2,6, no 0,7 y 2,0 entre
+    todos sus partidos). De un traspasado cuenta la fila TOT, no sus equipos (Mutombo, 2001)."""
+    def career(player_id):
+        body = get(client, f"/players/{player_id}")
+        return {c["season_type"]: c for c in body["career"]}, body["seasons"]
+
+    jordan, _ = career("jordami01")
+    regular, playoffs = jordan["regular"], jordan["playoffs"]
+    assert (regular["g"], regular["pts"], round(regular["pts_per_g"], 1), round(regular["per"], 1)) == \
+        (1072, 32292, 30.1, 27.9)
+    assert (playoffs["g"], playoffs["pts"], round(playoffs["pts_per_g"], 1)) == (179, 5987, 33.4)
+    kareem = career("abdulka01")[0]["regular"]
+    assert (kareem["g"], round(kareem["stl_per_g"], 1), round(kareem["blk_per_g"], 1)) == (1560, 0.9, 2.6)
+    mutombo, seasons = career("mutomdi01")
+    full = [s for s in seasons if s["season_type"] == "regular" and s["is_season_total"]]
+    assert any(s["team_abbr"] == "TOT" for s in full)
+    assert mutombo["regular"]["g"] == sum(s["g"] for s in full)
+    assert mutombo["regular"]["n_seasons"] == len(full) == len({s["season"] for s in full})
+
+
 @pytest.mark.parametrize(("player_id", "draft"), [
     ("vildolu01", (None, None, None)), ("scolafr01", (None, None, None)),  # -1 en Gold
     ("mccontj01", (None, None, None)),  # 2015, 0, -1: no drafteado

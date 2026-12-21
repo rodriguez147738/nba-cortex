@@ -1,5 +1,5 @@
 import type { GameSummary, TeamBox } from '../api/types.gen'
-import { DASH, num } from './format'
+import { DASH, int, num } from './format'
 import { seasonTypeLabel } from './labels'
 
 /**
@@ -35,10 +35,10 @@ export function gameTag(g: GameSummary): string {
   return g.game_label ?? seasonTypeLabel(g.season_type)
 }
 
-/** Anotados-intentados (8-17); sin ningún dato, raya. */
+/** Anotados-intentados (8-17; en los totales de una carrera, 12.192-24.537); sin ningún dato, raya. */
 export function shots(made: number | null, att: number | null): string {
-  if (made === null && att === null) return '—'
-  return `${made ?? '—'}-${att ?? '—'}`
+  if (made === null && att === null) return DASH
+  return `${int(made)}-${int(att)}`
 }
 
 /** Anotados-intentados por partido, con un decimal (11,7-23,7); sin ningún dato, raya. */

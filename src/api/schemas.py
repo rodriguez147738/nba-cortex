@@ -162,24 +162,25 @@ class PlayerSearchItem(BaseModel):
     hall_of_fame: bool | None
 
 
-class PlayerSeason(BaseModel):
-    season: int
-    season_type: str
-    team_abbr: str  # "TOT" en la fila de temporada completa de un traspasado
-    is_season_total: bool  # también true en un jugador de un solo equipo: para no enlazar "TOT", usar n_teams > 1
-    n_teams: int | None
-    stint: int  # orden de las filas de BBRef, cronológico: 0 en la fila "TOT", 1, 2… sus equipos (una fila por equipo)
-    age: int | None
-    pos: str | None
+class StatLine(BaseModel):
+    """Lo que comparten una temporada y la carrera, con los mismos nombres: totales, promedios por partido,
+    porcentajes y avanzadas. Null si no se registró (los robos y tapones, antes de 1974)."""
     g: int | None
     gs: int | None
     mp: float | None
-    pts: int | None
+    fg: int | None
+    fga: int | None
+    fg3: int | None
+    fg3a: int | None
+    ft: int | None
+    fta: int | None
     trb: int | None
     ast: int | None
     stl: int | None
     blk: int | None
     tov: int | None
+    pf: int | None
+    pts: int | None
     mp_per_g: float | None
     pts_per_g: float | None
     trb_per_g: float | None
@@ -189,12 +190,31 @@ class PlayerSeason(BaseModel):
     fg_pct: float | None
     fg3_pct: float | None
     ft_pct: float | None
-    efg_pct: float | None
     ts_pct: float | None
     per: float | None
     ws: float | None
     bpm: float | None
     vorp: float | None
+
+
+class PlayerSeason(StatLine):
+    season: int
+    season_type: str
+    team_abbr: str  # "TOT" en la fila de temporada completa de un traspasado
+    is_season_total: bool  # también true en un jugador de un solo equipo: para no enlazar "TOT", usar n_teams > 1
+    n_teams: int | None
+    stint: int  # orden de las filas de BBRef, cronológico: 0 en la fila "TOT", 1, 2… sus equipos (una fila por equipo)
+    age: int | None
+    pos: str | None
+    efg_pct: float | None
+
+
+class PlayerCareer(StatLine):
+    """Carrera en un tipo de temporada: la suma de sus temporadas completas (de un traspasado, la fila TOT). Cada dato
+    cuenta solo las temporadas en las que se registró: el promedio divide entre sus partidos y el porcentaje sale de
+    sus tiros. PER y BPM: media de sus temporadas ponderada por minutos; WS y VORP: la suma."""
+    season_type: str
+    n_seasons: int
 
 
 class AwardVote(BaseModel):
@@ -278,6 +298,7 @@ class PlayerDetail(BaseModel):
     draft_round: int | None
     draft_number: int | None
     seasons: list[PlayerSeason]
+    career: list[PlayerCareer]  # una línea por tipo de temporada que jugó: la regular y luego los playoffs
     awards: list[AwardVote]
     all_league: list[Selection]
     all_star_seasons: list[int]

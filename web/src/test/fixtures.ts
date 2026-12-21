@@ -1,6 +1,7 @@
 // Respuestas de la API para los tests, tipadas con el contrato (types.gen.ts): si la API cambia, no compilan.
 import type {
-  AwardWinner, Draft, GameDays, GameDetail, GameSummary, LeadersPage, Page, PlayerBox, PlayerDetail, PlayerSearchItem,
+  AwardWinner, Draft, GameDays, GameDetail, GameSummary, LeadersPage, Page, PlayerBox, PlayerCareer, PlayerDetail,
+  PlayerSearchItem,
   PlayerSeason, PlayoffBracket, PlayoffOdds, Season, SeasonDetail, Series, SeriesGame, SeriesOdds, SeriesPlayer,
   SeriesPlayers, Standing, TeamBox, TeamSeasonDetail,
 } from '../api/types.gen'
@@ -121,9 +122,17 @@ export const oldGame: GameDetail = {
 
 const seasonRow = (s: Partial<PlayerSeason> & Pick<PlayerSeason, 'season' | 'team_abbr'>): PlayerSeason => ({
   season_type: 'regular', is_season_total: true, n_teams: 1, stint: 1, age: 34, pos: 'PF', g: 47, gs: 47,
-  mp: 1672, pts: 1366, trb: 314, ast: 235, stl: 33, blk: 64, tov: 157, mp_per_g: 35.6, pts_per_g: 29.1,
+  mp: 1672, fg: 479, fga: 855, fg3: 82, fg3a: 203, ft: 326, fta: 355, pts: 1366, trb: 314, ast: 235, stl: 33,
+  blk: 64, tov: 157, pf: 100, mp_per_g: 35.6, pts_per_g: 29.1,
   trb_per_g: 6.7, ast_per_g: 5, stl_per_g: 0.7, blk_per_g: 1.4, fg_pct: 0.56, fg3_pct: 0.404, ft_pct: 0.919,
   efg_pct: 0.614, ts_pct: 0.677, per: 25.9, ws: 8.6, bpm: 6.5, vorp: 3.9, ...s,
+})
+
+const careerRow = (c: Partial<PlayerCareer> & Pick<PlayerCareer, 'season_type' | 'n_seasons'>): PlayerCareer => ({
+  g: 1123, gs: 1121, mp: 41562, fg: 10569, fga: 21128, fg3: 2156, fg3a: 5440, ft: 6929, fta: 7909, trb: 7863,
+  ast: 4797, stl: 1229, blk: 1255, tov: 3568, pf: 2186, pts: 30223, mp_per_g: 37, pts_per_g: 27.2, trb_per_g: 7,
+  ast_per_g: 4.3, stl_per_g: 1.1, blk_per_g: 1.1, fg_pct: 0.5, fg3_pct: 0.396, ft_pct: 0.876, ts_pct: 0.618,
+  per: 24.6, ws: 210.8, bpm: 6.1, vorp: 89.4, ...c,
 })
 
 // traspasado en 2023: la fila TOT y, debajo, sus equipos en el orden de BBRef (stint)
@@ -137,6 +146,10 @@ export const durant: PlayerDetail = {
     seasonRow({ season: 2023, team_abbr: 'PHO', is_season_total: false, n_teams: 2, stint: 2, g: 8 }),
     seasonRow({ season: 2023, team_abbr: 'PHO', season_type: 'playoffs', g: 11 }),
   ],
+  career: [
+    careerRow({ season_type: 'regular', n_seasons: 18 }),
+    careerRow({ season_type: 'playoffs', n_seasons: 1, g: 11, gs: 11, pts: 320, pts_per_g: 29.1 }),
+  ],
   awards: [
     { season: 2014, award: 'mvp', award_share: 0.986, first_place_votes: 119, winner: true },
     { season: 2016, award: 'mvp', award_share: 0.112, first_place_votes: 0, winner: false },
@@ -149,8 +162,8 @@ export const durant: PlayerDetail = {
 
 export const undrafted: PlayerDetail = {
   ...durant, player_id: 'mccontj01', player_name: 'T.J. McConnell', draft_year: null, draft_round: null,
-  draft_number: null, seasons: [], awards: [], all_league: [], all_star_seasons: [], finals_mvp_seasons: [],
-  championships: [],
+  draft_number: null, seasons: [], career: [], awards: [], all_league: [], all_star_seasons: [],
+  finals_mvp_seasons: [], championships: [],
 }
 
 const sgame = (n: number, date: string, home: string, hp: number, away: string, ap: number): SeriesGame => ({

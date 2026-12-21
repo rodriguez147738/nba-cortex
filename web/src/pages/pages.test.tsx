@@ -69,7 +69,8 @@ describe('jugador', () => {
     renderAt('/jugador/duranke01')
     expect(await screen.findByRole('heading', { level: 1, name: 'Kevin Durant' })).toBeInTheDocument()
     const rows = bodyRows(screen.getByRole('table', { name: 'Temporada regular' }))
-    expect(rows.map((r) => r.children[1].textContent)).toEqual(['Total (2 eq.)', 'BRK', 'PHO'])
+    // y al pie, la carrera
+    expect(rows.map((r) => r.children[1].textContent)).toEqual(['Total (2 eq.)', 'BRK', 'PHO', '18 temporadas'])
     expect(within(rows[0]).queryAllByRole('link').map((a) => a.textContent)).toEqual(['2022-23'])
     expect(within(rows[1]).getByRole('link', { name: 'BRK' })).toHaveAttribute('href', '/equipo/BRK/2023')
     expect(rows[1]).toHaveClass('sub-row')
@@ -90,8 +91,34 @@ describe('jugador', () => {
     renderAt('/jugador/duranke01')
     await userEvent.setup().click(await screen.findByRole('radio', { name: 'Playoffs' }))
     const rows = bodyRows(screen.getByRole('table', { name: 'Playoffs' }))
-    expect(rows).toHaveLength(1)
-    expect(rows[0].children[1].textContent).toBe('PHO')
+    expect(rows.map((r) => r.children[1].textContent)).toEqual(['PHO', '1 temporada'])  // y su carrera en playoffs
+  })
+
+  it('la carrera, al pie: en promedios y, al cambiar, en totales, con los totales de cada temporada', async () => {
+    mockApi({ '/players/duranke01': durant })
+    renderAt('/jugador/duranke01')
+    const user = userEvent.setup()
+    const perGame = bodyRows(await screen.findByRole('table', { name: 'Temporada regular' }))
+    expect(cells(perGame[perGame.length - 1])).toEqual(['Carrera', '18 temporadas', '', '', '1123', '1121', '37,0',
+      '27,2', '7,0', '4,3', '1,1', '1,1', '50,0', '39,6', '87,6', '61,8', '24,6', '210,8', '6,1', '89,4'])
+    expect(screen.getByText(/el PER y el BPM son la media de sus temporadas ponderada por minutos/)).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Totales' }))
+    const totals = bodyRows(screen.getByRole('table', { name: 'Temporada regular, totales' }))
+    expect(totals.map(cells)).toEqual([
+      ['2022-23', 'Total (2 eq.)', '34', 'PF', '47', '47', '1672', '479-855', '56,0', '82-203', '40,4', '326-355', '91,9',
+        '314', '235', '33', '64', '157', '100', '1366'],
+      ['2022-23 · BRK', 'BRK', '34', 'PF', '39', '47', '1672', '479-855', '56,0', '82-203', '40,4', '326-355', '91,9',
+        '314', '235', '33', '64', '157', '100', '1366'],
+      ['2022-23 · PHO', 'PHO', '34', 'PF', '8', '47', '1672', '479-855', '56,0', '82-203', '40,4', '326-355', '91,9',
+        '314', '235', '33', '64', '157', '100', '1366'],
+      ['Carrera', '18 temporadas', '', '', '1123', '1121', '41.562', '10.569-21.128', '50,0', '2156-5440', '39,6',
+        '6929-7909', '87,6', '7863', '4797', '1229', '1255', '3568', '2186', '30.223'],
+    ])
+    expect(screen.getByText(/Totales de cada temporada/)).toBeInTheDocument()
+    // sigue en totales al pasar a los playoffs
+    await user.click(screen.getByRole('radio', { name: 'Playoffs' }))
+    const playoffs = bodyRows(screen.getByRole('table', { name: 'Playoffs, totales' }))
+    expect(cells(playoffs[1]).slice(0, 5)).toEqual(['Carrera', '1 temporada', '', '', '11'])
   })
 
   it('no drafteado y sin premios', async () => {
@@ -561,7 +588,7 @@ describe('jugador: filas y temporadas', () => {
     const playoffsOnly = { ...durant, player_id: 'vildolu01', seasons: durant.seasons.filter((s) => s.season_type === 'playoffs') }
     mockApi({ '/players/vildolu01': playoffsOnly })
     renderAt('/jugador/vildolu01')
-    expect(bodyRows(await screen.findByRole('table', { name: 'Playoffs' }))).toHaveLength(1)
+    expect(bodyRows(await screen.findByRole('table', { name: 'Playoffs' }))).toHaveLength(2)  // la temporada y la carrera
     expect(screen.queryByRole('radiogroup', { name: 'Tipo de temporada' })).toBeNull()
   })
 })

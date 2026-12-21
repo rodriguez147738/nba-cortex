@@ -154,6 +154,41 @@ export interface PlayerBox {
   plus_minus: number | null;
 }
 
+export interface PlayerCareer {
+  g: number | null;
+  gs: number | null;
+  mp: number | null;
+  fg: number | null;
+  fga: number | null;
+  fg3: number | null;
+  fg3a: number | null;
+  ft: number | null;
+  fta: number | null;
+  trb: number | null;
+  ast: number | null;
+  stl: number | null;
+  blk: number | null;
+  tov: number | null;
+  pf: number | null;
+  pts: number | null;
+  mp_per_g: number | null;
+  pts_per_g: number | null;
+  trb_per_g: number | null;
+  ast_per_g: number | null;
+  stl_per_g: number | null;
+  blk_per_g: number | null;
+  fg_pct: number | null;
+  fg3_pct: number | null;
+  ft_pct: number | null;
+  ts_pct: number | null;
+  per: number | null;
+  ws: number | null;
+  bpm: number | null;
+  vorp: number | null;
+  season_type: string;
+  n_seasons: number;
+}
+
 export interface PlayerDetail {
   player_id: string;
   player_name: string;
@@ -171,6 +206,7 @@ export interface PlayerDetail {
   draft_round: number | null;
   draft_number: number | null;
   seasons: PlayerSeason[];
+  career: PlayerCareer[];
   awards: AwardVote[];
   all_league: Selection[];
   all_star_seasons: number[];
@@ -188,23 +224,22 @@ export interface PlayerSearchItem {
 }
 
 export interface PlayerSeason {
-  season: number;
-  season_type: string;
-  team_abbr: string;
-  is_season_total: boolean;
-  n_teams: number | null;
-  stint: number;
-  age: number | null;
-  pos: string | null;
   g: number | null;
   gs: number | null;
   mp: number | null;
-  pts: number | null;
+  fg: number | null;
+  fga: number | null;
+  fg3: number | null;
+  fg3a: number | null;
+  ft: number | null;
+  fta: number | null;
   trb: number | null;
   ast: number | null;
   stl: number | null;
   blk: number | null;
   tov: number | null;
+  pf: number | null;
+  pts: number | null;
   mp_per_g: number | null;
   pts_per_g: number | null;
   trb_per_g: number | null;
@@ -214,12 +249,20 @@ export interface PlayerSeason {
   fg_pct: number | null;
   fg3_pct: number | null;
   ft_pct: number | null;
-  efg_pct: number | null;
   ts_pct: number | null;
   per: number | null;
   ws: number | null;
   bpm: number | null;
   vorp: number | null;
+  season: number;
+  season_type: string;
+  team_abbr: string;
+  is_season_total: boolean;
+  n_teams: number | null;
+  stint: number;
+  age: number | null;
+  pos: string | null;
+  efg_pct: number | null;
 }
 
 export interface PlayoffBracket {

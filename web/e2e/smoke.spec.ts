@@ -51,6 +51,22 @@ test('jugador traspasado: Durant 2023 con su total y sus dos equipos', async ({ 
   await expect(table.locator('a[href="/equipo/PHO/2023"]')).toHaveText('PHO')
 })
 
+test('jugador: la carrera de Jordan al pie, en promedios y en totales', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/jugador/jordami01')
+  const perGame = page.getByRole('table', { name: 'Temporada regular' }).locator('tfoot tr')
+  await expect(perGame).toContainText('Carrera15 temporadas')
+  await expect(perGame).toContainText('30,1')  // puntos por partido
+  // se pulsa la etiqueta, como una persona: el círculo de la opción está oculto
+  await page.getByRole('radiogroup', { name: 'Estadísticas' }).getByText('Totales').click()
+  await expect(page.getByRole('table', { name: 'Temporada regular, totales' }).locator('tfoot tr')).toContainText('32.292')
+  await page.getByRole('radiogroup', { name: 'Tipo de temporada' }).getByText('Playoffs').click()
+  const playoffs = page.getByRole('table', { name: 'Playoffs, totales' }).locator('tfoot tr')
+  await expect(playoffs).toContainText('13 temporadas')
+  await expect(playoffs).toContainText('5987')
+  expect(errors).toEqual([])
+})
+
 test('equipo: los Warriors del 73-9', async ({ page }) => {
   await page.goto('/equipo/GSW/2016')
   await expect(page.getByText('73-9').first()).toBeVisible()
