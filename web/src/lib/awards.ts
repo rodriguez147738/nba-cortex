@@ -9,7 +9,7 @@ export type AwardCode = AwardWinner['award']
  * generado, un premio nuevo en la API no compila hasta tener aquí su cabecera.
  */
 export const AWARD_SHORT: Record<AwardCode, string> = {
-  mvp: 'MVP', finals_mvp: 'MVP Finales', dpoy: 'Defensor', roy: 'Novato', smoy: 'Sexto hombre', mip: 'Más mejorado',
+  mvp: 'MVP', finals_mvp: 'MVP Finales', dpoy: 'DPOY', roy: 'ROY', smoy: 'Sexto hombre', mip: 'Más mejorado',
   clutch_poy: 'Clutch',
 }
 
@@ -18,7 +18,7 @@ export const AWARD_CODES = Object.keys(AWARD_SHORT) as AwardCode[]
 
 /** La NBA entrega el premio al mejor novato desde 1952-53; los de 1948 a 1952 son los que recoge Basketball-Reference. */
 export const ROY_OFFICIAL_SINCE = 1953
-export const ROY_NOTE = 'La NBA entrega el premio al mejor novato desde 1952-53: los de antes son los que recoge '
+export const ROY_NOTE = 'La NBA entrega el ROY desde 1952-53: los de antes son los que recoge '
   + 'Basketball-Reference.'
 
 /** `todos`: una fila por temporada con su campeón y sus premios; `campeones`: las finales; o un solo premio. */

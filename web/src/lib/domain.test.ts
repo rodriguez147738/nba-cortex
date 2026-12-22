@@ -47,6 +47,7 @@ describe('partidos', () => {
     expect(shots(8, 17)).toBe('8-17')
     expect(shots(null, null)).toBe('—')
     expect(shots(5, null)).toBe('5-—')
+    expect(shots(12192, 24537)).toBe('12.192-24.537')  // los totales de una carrera
     expect(shotsPerGame(11.714286, 23.714286)).toBe('11,7-23,7')
     expect(shotsPerGame(0, 0)).toBe('0,0-0,0')
     expect(shotsPerGame(null, null)).toBe('—')
@@ -110,7 +111,7 @@ describe('jugadores', () => {
       ],
       finals_mvp_seasons: [2012, 2013], all_star_seasons: [], all_league: [], championships: [],
     }
-    expect(honours(lebron).map((h) => h.label)).toEqual(['MVP', 'MVP de las Finales', 'Mejor novato'])
+    expect(honours(lebron).map((h) => h.label)).toEqual(['MVP', 'MVP de las Finales', 'ROY'])
     expect(honours(lebron)[0].seasons).toEqual([2009, 2010])
   })
 
@@ -135,7 +136,7 @@ describe('jugadores', () => {
   it('quintetos: el número en el nombre; uno desconocido, tal cual', () => {
     expect(selectionLabel('All-NBA', 3)).toBe('Tercer quinteto de la NBA')
     expect(selectionLabel('All-BAA', 1)).toBe('Primer quinteto de la BAA')
-    expect(selectionLabel('All-Rookie', 2)).toBe('Segundo quinteto de novatos')
+    expect(selectionLabel('All-Rookie', 2)).toBe('Segundo quinteto de rookies')
     expect(selectionLabel('All-NBA', null)).toBe('Quinteto de la NBA')
     expect(selectionLabel('All-NBA', 4)).toBe('Quinteto de la NBA (4.º)')
     expect(selectionLabel('All-Europe', 1)).toBe('All-Europe (1.º)')

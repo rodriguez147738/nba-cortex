@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 
@@ -42,8 +43,9 @@ SCHEMA = {
                           "team_abbr VARCHAR, is_season_total BOOLEAN, n_teams BIGINT, stint BIGINT, age BIGINT, "
                           "pos VARCHAR, "
                           "g BIGINT, gs BIGINT, "
-                          "mp DOUBLE, fg BIGINT, fg3 BIGINT, ft BIGINT, orb BIGINT, drb BIGINT, trb BIGINT, ast BIGINT, "
-                          "stl BIGINT, blk BIGINT, tov BIGINT, pts BIGINT, fg_pct DOUBLE, fg3_pct DOUBLE, "
+                          "mp DOUBLE, fg BIGINT, fga BIGINT, fg3 BIGINT, fg3a BIGINT, ft BIGINT, fta BIGINT, "
+                          "orb BIGINT, drb BIGINT, trb BIGINT, ast BIGINT, stl BIGINT, blk BIGINT, tov BIGINT, "
+                          "pf BIGINT, pts BIGINT, fg_pct DOUBLE, fg3_pct DOUBLE, "
                           "ft_pct DOUBLE, efg_pct DOUBLE, ts_pct DOUBLE, per DOUBLE, ws DOUBLE, ws_per_48 DOUBLE, "
                           "bpm DOUBLE, vorp DOUBLE",
     "fact_team_season": "season BIGINT, season_type VARCHAR, team_abbr VARCHAR, g BIGINT, w BIGINT, l BIGINT, "
@@ -525,6 +527,45 @@ def test_player_detail_with_traded_seasons_and_awards(client):
     assert durant[0]["n_teams"] == 2
     assert get(client, "/players/nadie99", 404) == {"detail": "No existe el jugador nadie99"}
     get(client, "/players/DROP TABLE", 422)
+
+
+def test_player_career_sums_full_seasons_and_only_what_was_recorded(tmp_path):
+    """Carrera por tipo de temporada: la suma de sus temporadas completas (de un traspasado, la fila TOT y no sus
+    equipos). Cada promedio divide entre los partidos de las temporadas que registraron el dato (sin robos en 1973:
+    2 por partido en 1975, no 1 entre las dos), los porcentajes salen de los totales, PER y BPM se ponderan por los
+    minutos, y WS y VORP se suman a una décima, sin -0.0 cuando sus décimas se anulan (Randolph Morris: -0.1 - 0.2 +
+    0.0 + 0.3 da -2.8e-17 en coma flotante)."""
+    old = {"fg": 300, "fga": 600, "ft": 100, "fta": 200, "trb": 500, "ast": 100, "pf": 150, "per": 10.0, "ws": 2.0,
+           "mp": 1000.0}
+    new = {"fg": 200, "fga": 500, "fg3": 50, "fg3a": 100, "ft": 80, "fta": 100, "trb": 300, "ast": 200, "stl": 100,
+           "blk": 20, "pf": 100, "per": 20.0, "ws": 5.0, "bpm": 3.0, "vorp": 1.5, "mp": 3000.0}
+    data = {**DATA,
+            "dim_player": [*DATA["dim_player"],
+                           {"player_id": "careeca01", "player_name": "Career Case", "from_season": 1973,
+                            "to_season": 1975},
+                           {"player_id": "morrira01", "player_name": "Randolph Morris", "from_season": 2006,
+                            "to_season": 2009}],
+            "fact_player_season": [
+                *DATA["fact_player_season"],
+                _season_row("careeca01", "Career Case", "BOS", 50, 700, season=1973, **{**old, "gs": None}),
+                _season_row("careeca01", "Career Case", "TOT", 50, 480, season=1975, n_teams=2, **new),
+                _season_row("careeca01", "Career Case", "BOS", 20, 200, season=1975, total=False, stint=1, stl=40),
+                _season_row("careeca01", "Career Case", "NYK", 30, 280, season=1975, total=False, stint=2, stl=60),
+                _season_row("careeca01", "Career Case", "BOS", 4, 40, season=1973, season_type="playoffs"),
+                *(_season_row("morrira01", "Randolph Morris", "NYK", 10, 20, season=season, ws=ws, vorp=ws)
+                  for season, ws in [(2006, -0.1), (2007, -0.2), (2008, 0.0), (2009, 0.3)])]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        regular, playoffs = get(c, "/players/careeca01")["career"]
+        assert get(c, "/players/doncilu01")["career"] == []  # sin temporadas, sin carrera
+        (morris,) = get(c, "/players/morrira01")["career"]
+    assert [(morris[c], math.copysign(1, morris[c])) for c in ("ws", "vorp")] == [(0.0, 1), (0.0, 1)]
+    assert regular == pytest.approx({
+        "season_type": "regular", "n_seasons": 2, "g": 100, "gs": 50, "mp": 4000.0, "fg": 500, "fga": 1100,
+        "fg3": 50, "fg3a": 100, "ft": 180, "fta": 300, "trb": 800, "ast": 300, "stl": 100, "blk": 20, "tov": None,
+        "pf": 250, "pts": 1180, "mp_per_g": 40.0, "pts_per_g": 11.8, "trb_per_g": 8.0, "ast_per_g": 3.0,
+        "stl_per_g": 2.0, "blk_per_g": 0.4, "fg_pct": 500 / 1100, "fg3_pct": 0.5, "ft_pct": 0.6,
+        "ts_pct": 1180 / (2 * (1100 + 0.44 * 300)), "per": 17.5, "ws": 7.0, "bpm": 3.0, "vorp": 1.5})
+    assert (playoffs["season_type"], playoffs["n_seasons"], playoffs["g"], playoffs["pts"]) == ("playoffs", 1, 4, 40)
 
 
 def test_draft_by_round_with_links_only_where_they_exist(client):
