@@ -54,7 +54,7 @@ export const divisionLabel = (code: string) => `División ${lookup(DIVISIONS, co
 const AWARDS: Record<string, string> = {
   mvp: 'MVP',
   finals_mvp: 'MVP de las Finales',
-  dpoy: 'Mejor defensor',
+  dpoy: 'DPOY',
   roy: 'ROY',
   smoy: 'Mejor sexto hombre',
   mip: 'Jugador más mejorado',

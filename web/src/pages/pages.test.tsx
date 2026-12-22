@@ -828,7 +828,7 @@ describe('campeones y premios', () => {
   it('traspasado: todos sus equipos de esa temporada', async () => {
     mockApi({ [WINNERS]: awardWinners })
     renderAt('/premios?ver=dpoy')
-    const table = await screen.findByRole('table', { name: 'Ganadores: Mejor defensor' })
+    const table = await screen.findByRole('table', { name: 'Ganadores: DPOY' })
     const [mutombo] = bodyRows(table)
     expect(within(mutombo).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['2000-01', '/temporada/2001'], ['Dikembe Mutombo', '/jugador/mutomdi01'],
