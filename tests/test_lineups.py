@@ -245,6 +245,55 @@ def test_possession_ends():
     assert [None if pd.isna(v) else int(v) for v in ends] == expected
 
 
+TRIP_CASES = {
+    # falta, violación de carril y solo el "2 de 2" (ronda 6: 0022300173): una sola posesión
+    "pérdida antes del tiro libre": (
+        [_ev("foul", 50, AWAY, 21), _ev("tov", 50, HOME, 15), _ev("ft", 50, HOME, 12, made=True, ft_n=2, ft_of=2),
+         _ev("fg", 60, AWAY, 21, made=True)],
+        [None, None, HOME, AWAY]),
+    "pérdida antes del tiro libre fallado": (
+        [_ev("foul", 50, AWAY, 21), _ev("tov", 50, HOME, 15), _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2),
+         _ev("reb", 51, AWAY, 22, reb_type="defensive"), _ev("fg", 60, AWAY, 21, made=True)],
+        [None, None, None, HOME, AWAY]),
+    # canasta, falta, pérdida y adicional (ronda 6: 0022600225 y 0020300088): lo cierra el adicional
+    "canasta, pérdida y adicional": (
+        [_ev("fg", 50, HOME, 12, made=True), _ev("foul", 50, AWAY, 21), _ev("tov", 50, HOME, 15),
+         _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=1), _ev("fg", 60, AWAY, 21, made=True)],
+        [None, None, None, HOME, AWAY]),
+    "canasta, pérdida y adicional fallado": (
+        [_ev("fg", 50, HOME, 12, made=True), _ev("foul", 50, AWAY, 21), _ev("tov", 50, HOME, 15),
+         _ev("ft", 50, HOME, 12, made=False, ft_n=1, ft_of=1), _ev("reb", 51, AWAY, 22, reb_type="defensive"),
+         _ev("fg", 60, AWAY, 21, made=True)],
+        [None, None, None, None, HOME, AWAY]),
+    # el rebote tras el último tiro libre llega un segundo después: cuenta en la parada del tiro libre
+    "rebote un segundo después": (
+        [_ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2), _ev("tov", 50, HOME, 15),
+         _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2), _ev("reb", 51, AWAY, 22, reb_type="defensive"),
+         _ev("fg", 60, AWAY, 21, made=True)],
+        [None, None, None, None, HOME, AWAY]),
+    # control: pérdida y DESPUÉS la falta del rival en el balón suelto: son dos posesiones
+    "pérdida y falta en el balón suelto": (
+        [_ev("tov", 50, HOME, 15), _ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2),
+         _ev("ft", 50, HOME, 12, made=True, ft_n=2, ft_of=2), _ev("fg", 60, AWAY, 21, made=True)],
+        [HOME, None, None, HOME, AWAY]),
+    # control: al final del periodo, un tiro libre que conserva la posesión sí la cierra aunque la anterior fuera suya
+    "tiro libre que conserva la posesión al final": (
+        [_ev("fg", 700, HOME, 12, made=True), _ev("foul", 710, AWAY, 21),
+         _ev("ft", 710, HOME, 12, made=True, ft_type="retain", ft_n=1, ft_of=1)],
+        [HOME, None, HOME]),
+}
+
+
+@pytest.mark.parametrize("case", list(TRIP_CASES))
+def test_free_throw_trip_closes_once(case):
+    """Una tanda de tiros libres (o una canasta y su adicional) con una pérdida del mismo equipo en la misma parada
+    cierra una sola posesión (ronda 6 de la PR #18), con sus controles."""
+    rows, expected = TRIP_CASES[case]
+    ev = _events(rows)
+    ends = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
+    assert [None if pd.isna(v) else int(v) for v in ends] == expected
+
+
 def test_subs_at_different_times_are_different_batches():
     """Dos cambios seguidos sin jugadas entre ellos, pero con el reloj distinto, son dos tramos (Antigravity)."""
     ev = _events([_ev("sub", 100, HOME, 15, sub_out=15), _ev("sub", 100, HOME, 16, sub_in=16),

@@ -218,8 +218,12 @@ de tiro), se leen directamente de Bronze con DuckDB.
     veces, o falta el último tras una violación de carril sin pérdida o una doble violación con salto), la cierra su
     último tiro libre solo si la siguiente jugada es del rival y la posesión del equipo no estaba ya cerrada (el
     adicional de una canasta, mal numerado). La violación de carril o la interferencia del equipo que lanza, anotada
-    como pérdida, cierra la tanda solo si nada más la cierra (si se anota el último tiro libre, o se falla y el rival
-    coge el rebote, o anula el adicional de una canasta, es el mismo final).
+    como pérdida (antes o después de sus tiros libres, o entre la canasta y el adicional), cierra la tanda solo si nada
+    más la cierra (si se anota el último tiro libre, o se falla y el rival coge el rebote, o anula el adicional de una
+    canasta, es el mismo final).
+  - **Límite conocido de 2026-27** (temporada en curso, que no se usa en los modelos): el tiro libre del formato
+    moderno a menudo no trae el descriptor de su falta (técnica de tres segundos defensivos o *flopping*, falta táctica
+    en transición o lejos del balón) y cuenta como normal: unas 58 posesiones de más en 49 partidos validados.
   - **Tiros libres que conservan la posesión** (no cierran ninguna, como los técnicos): flagrante, falta táctica en
     transición y *clear path* marcado en el propio tiro libre, siempre; falta lejos del balón, de saque y *clear path*
     del formato antiguo sin marcar en el tiro libre, solo con un tiro libre. Con dos son faltas normales en bonus:
