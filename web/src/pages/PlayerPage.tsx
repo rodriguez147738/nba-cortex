@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { ApiError, endpoints } from '../api/client'
-import type { AwardVote, PlayerCareer, PlayerDetail, PlayerSeason, Selection } from '../api/types.gen'
+import type { AwardVote, PlayerCareer, PlayerDetail, PlayerSeason } from '../api/types.gen'
 import { useApi } from '../api/useApi'
 import { Async, ErrorView } from '../components/Async'
 import { SeasonLink, TeamLink } from '../components/links'
@@ -10,7 +10,7 @@ import { StatTable, type Column } from '../components/StatTable'
 import { Segmented } from '../components/Tabs'
 import { day, height, int, num, pct, seasonLabel, votes, weight } from '../lib/format'
 import { shots } from '../lib/games'
-import { awardLabel, selectionLabel } from '../lib/labels'
+import { awardLabel } from '../lib/labels'
 import { draftText, honourSeasons, honours, isTradedPart, isTradedTotal } from '../lib/players'
 import { isPlayerId, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
@@ -106,16 +106,6 @@ const awardColumns: Column<AwardVote>[] = [
   { key: 'winner', label: 'Ganador', value: (a) => (a.winner ? 1 : 0),
     render: (a) => (a.winner ? <span className="badge ok">Ganador</span> : '') },
 ]
-
-function Selections({ selections }: { selections: Selection[] }) {
-  const columns: Column<Selection>[] = [
-    { key: 'season', label: 'Temporada', value: (s) => s.season, render: (s) => <SeasonLink season={s.season} /> },
-    // el número va en el nombre: «Segundo quinteto de la NBA», no «Mejor quinteto» con un 2.º aparte
-    { key: 'type', label: 'Quinteto', value: (s) => selectionLabel(s.selection_type, s.team_number) },
-  ]
-  return <StatTable caption="Quintetos ideales" columns={columns} rows={selections} sortable={false}
-    rowKey={(s) => `${s.season}-${s.selection_type}-${s.team_number}`} />
-}
 
 function PlayerView({ p }: { p: PlayerDetail }) {
   const hasRegular = p.seasons.some((s) => s.season_type === 'regular')
@@ -213,7 +203,6 @@ function PlayerView({ p }: { p: PlayerDetail }) {
             rowKey={(a) => `${a.season}-${a.award}`} />
         </section>
       )}
-      {p.all_league.length > 0 && <Selections selections={p.all_league} />}
     </>
   )
 }

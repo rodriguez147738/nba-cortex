@@ -146,7 +146,7 @@ test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', a
   await expect(season2016).toContainText('CLE')
   await expect(season2016).toContainText('Stephen Curry')
   await page.getByRole('combobox', { name: 'Ver' }).selectOption('roy')
-  const roy = page.getByRole('table', { name: 'Ganadores: Mejor novato' })
+  const roy = page.getByRole('table', { name: 'Ganadores: ROY' })
   await expect(roy.getByRole('row').filter({ has: page.getByRole('link', { name: '1999-00' }) }))
     .toHaveText([/Elton Brand/, /Steve Francis/])
   await page.goto('/premios?ver=mvp')

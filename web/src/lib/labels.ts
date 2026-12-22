@@ -55,7 +55,7 @@ const AWARDS: Record<string, string> = {
   mvp: 'MVP',
   finals_mvp: 'MVP de las Finales',
   dpoy: 'Mejor defensor',
-  roy: 'Mejor novato',
+  roy: 'ROY',
   smoy: 'Mejor sexto hombre',
   mip: 'Jugador más mejorado',
   clutch_poy: 'Mejor jugador en los finales igualados',
@@ -68,7 +68,7 @@ const SELECTIONS: Record<string, string> = {
   'All-NBA': 'quinteto de la NBA',
   'All-BAA': 'quinteto de la BAA',
   'All-Defense': 'quinteto defensivo',
-  'All-Rookie': 'quinteto de novatos',
+  'All-Rookie': 'quinteto de rookies',
 }
 export const SELECTION_CODES = Object.keys(SELECTIONS)
 const NTH_TEAM = ['Primer', 'Segundo', 'Tercer']

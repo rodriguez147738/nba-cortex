@@ -111,7 +111,7 @@ describe('jugadores', () => {
       ],
       finals_mvp_seasons: [2012, 2013], all_star_seasons: [], all_league: [], championships: [],
     }
-    expect(honours(lebron).map((h) => h.label)).toEqual(['MVP', 'MVP de las Finales', 'Mejor novato'])
+    expect(honours(lebron).map((h) => h.label)).toEqual(['MVP', 'MVP de las Finales', 'ROY'])
     expect(honours(lebron)[0].seasons).toEqual([2009, 2010])
   })
 
@@ -136,7 +136,7 @@ describe('jugadores', () => {
   it('quintetos: el número en el nombre; uno desconocido, tal cual', () => {
     expect(selectionLabel('All-NBA', 3)).toBe('Tercer quinteto de la NBA')
     expect(selectionLabel('All-BAA', 1)).toBe('Primer quinteto de la BAA')
-    expect(selectionLabel('All-Rookie', 2)).toBe('Segundo quinteto de novatos')
+    expect(selectionLabel('All-Rookie', 2)).toBe('Segundo quinteto de rookies')
     expect(selectionLabel('All-NBA', null)).toBe('Quinteto de la NBA')
     expect(selectionLabel('All-NBA', 4)).toBe('Quinteto de la NBA (4.º)')
     expect(selectionLabel('All-Europe', 1)).toBe('All-Europe (1.º)')
