@@ -211,12 +211,15 @@ de tiro), se leen directamente de Bronze con DuckDB.
     lanzarlos, solo el de 33-42 %.
   - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola, aunque haya un técnico
     fallado en medio; el rebote solo cierra justo después de un fallo vivo (no tras otro rebote, una canasta o un
-    técnico fallado), y una violación de posesión anotada como rebote de equipo y pérdida cierra una sola. Con la
+    técnico fallado), y una violación de posesión anotada como rebote de equipo y pérdida cierra una sola. El rebote de
+    equipo tras fallar un tiro libre que no es el último ("1 de 2") es bola muerta y no cuenta. Con la
     numeración de los tiros libres contradictoria en origen (violación de carril, "1 de 2", "2 de 2" y otro "1 de 2"),
     la tanda acaba en el último tiro libre de la parada. Si ningún tiro libre de la tanda es el último ("1 de 2" dos
     veces, o falta el último tras una violación de carril sin pérdida o una doble violación con salto), la cierra su
     último tiro libre solo si la siguiente jugada es del rival y la posesión del equipo no estaba ya cerrada (el
-    adicional de una canasta, mal numerado).
+    adicional de una canasta, mal numerado). La violación de carril o la interferencia del equipo que lanza, anotada
+    como pérdida, cierra la tanda solo si nada más la cierra (si se anota el último tiro libre, o se falla y el rival
+    coge el rebote, o anula el adicional de una canasta, es el mismo final).
   - **Tiros libres que conservan la posesión** (no cierran ninguna, como los técnicos): flagrante, falta táctica en
     transición y *clear path* marcado en el propio tiro libre, siempre; falta lejos del balón, de saque y *clear path*
     del formato antiguo sin marcar en el tiro libre, solo con un tiro libre. Con dos son faltas normales en bonus:
@@ -240,11 +243,12 @@ de tiro), se leen directamente de Bronze con DuckDB.
     `possessions_validated` baja al 84,5 % porque el box score trae las pérdidas infladas en 20 partidos de equipo
     (30 por equipo en `0040000047`, con 14 y 13 en el jugada a jugada); el conteo de posesiones es coherente entre
     los dos equipos. El primer tramo coincide con los diez titulares del box score en los 10.550 partidos
-    reconstruidos que los traen (desde 2017-18, y en 2021-22 solo uno; antes, el box score no marca los titulares).
+    reconstruidos que los traen (desde 2017-18, y en 2021-22 solo uno; antes, ninguno trae los diez: 7 traen los de un
+    solo equipo y el resto, ninguno).
     En parte es por construcción: si falta un titular del primer periodo, se prefiere a los del box score.
   - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos, y filtrar por las dos validaciones. Hay
     tramos de 0 segundos con puntos (871 de 1,14 M: técnicos lanzados tras un cambio, o una canasta y su adicional
-    entre dos tandas de cambios) o con posesiones (1.011), y tramos con puntos y `home_poss + away_poss = 0` (2.410;
+    entre dos tandas de cambios) o con posesiones (998), y tramos con puntos y `home_poss + away_poss = 0` (2.410;
     2.313 en partidos con las dos validaciones): en ellos un valor por 100 posesiones no está definido, así que hay que
     excluirlos o plantear la regresión sin dividir por la exposición. Los puntos nunca son negativos. `home_score_start` suma los puntos apuntados a
     los tramos anteriores, que no siempre es el marcador del instante en que empieza el tramo. Solo 7 jugadores (258

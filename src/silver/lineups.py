@@ -44,15 +44,20 @@ ya están sumados).
 siga su tiro libre adicional, que es entonces el que la cierra), el último tiro libre de una tanda si entra, el rebote
 defensivo justo después de un fallo vivo (tiro de campo o último tiro libre; no tras otro rebote, una canasta o un
 tiro libre técnico) y la pérdida, salvo la del equipo cuya posesión acaba de cerrar un rebote defensivo en el mismo
-instante (violación de posesión anotada como rebote de equipo y pérdida: es el mismo final). Una tanda acaba en el
-último de los tiros libres normales seguidos del mismo equipo en la misma parada, si alguno es "N de N": resuelve la
+instante (violación de posesión anotada como rebote de equipo y pérdida: es el mismo final) y la que sigue en la misma
+parada a un tiro libre normal o a la canasta del mismo equipo cuando esa tanda ya cierra la posesión de otra forma
+(violación de carril o interferencia del que lanza con el último tiro libre anotado, o fallado y con el rebote del
+rival, o que anula el adicional de una canasta: es el mismo final; si nada más cierra la tanda, la cierra ella). Una
+tanda acaba en el último de los tiros libres normales seguidos del mismo equipo en la misma parada, si alguno es "N de
+N": resuelve la
 numeración contradictoria de origen ("1 de 1" y "2 de 2" tras una violación de carril, "1 de 2", "2 de 2" y otro
 "1 de 2", "2 de 2" antes de "1 de 2"). Si ninguno lo es ("1 de 2" dos veces, o falta el último tras una violación de
 carril sin pérdida o una doble violación con salto), la cierra el último tiro libre normal del equipo en la parada si
 la siguiente jugada es del rival y la última posesión cerrada no era ya suya (el adicional de una canasta, mal
 numerado). Los tiros libres normales del formato moderno sin numerar se numeran por su orden en la parada. No cierran
-nada los tiros libres técnicos, el rebote de equipo que les sigue en el mismo instante
-si se fallan (bola muerta) ni los tiros libres que conservan la posesión: flagrante, clear path y falta táctica en
+nada los tiros libres técnicos, el rebote de equipo que sigue en el mismo instante a un técnico fallado o a un tiro
+libre normal fallado que no es el último ("1 de 2"; bola muerta: no cuenta como jugada) ni los tiros libres que
+conservan la posesión: flagrante, clear path y falta táctica en
 transición siempre; falta lejos del balón, de saque y puñetazo solo con un tiro libre (con dos son faltas normales en
 bonus; ver `RETAIN_ONE_SHOT_FOULS`). El formato moderno lo dice en la fila del tiro libre y el antiguo, a veces solo
 en la de la falta: en el antiguo, una falta "Clear Path" cuyos tiros libres no lo dicen solo conserva la posesión con
@@ -60,7 +65,8 @@ un tiro libre (con dos, el rival ataca después en el 91 % de las tandas). La po
 al tramo de la falta como sus puntos, también si el último se falla y la cierra el rebote defensivo del rival o si la
 cierra una violación de carril del equipo que lanza, anotada como pérdida en la misma parada (ver
 `possession_credit`). Al final del periodo se cierra la posesión abierta solo si tuvo alguna jugada (un fallo, un
-rebote ofensivo o un tiro libre anotado que no la cierra). Las jugadas de equipo de Charlotte de 1996-97 a 2001-02
+rebote ofensivo o un tiro libre anotado que no la cierra), y no con un tiro libre normal si la última posesión cerrada
+ya era de ese equipo (filas desordenadas). Las jugadas de equipo de Charlotte de 1996-97 a 2001-02
 traen el ID antiguo de la franquicia (ver `TEAM_ID_ALIASES`).
 
 **Validación** (por partido, la misma en todos sus tramos):
@@ -455,15 +461,17 @@ def _causing_foul(ev: pd.DataFrame, home: pd.Series) -> tuple[pd.Series, pd.Seri
 def _possession_plays(ev: pd.DataFrame) -> pd.DataFrame:
     """Jugadas que abren o cierran posesiones, en orden de partido: tiros de campo, tiros libres, rebotes y pérdidas.
     Sin los tiros libres técnicos ni el rebote de equipo (sin jugador) que sigue en el mismo instante a un técnico
-    fallado (bola muerta): si no, ese rebote separa la canasta de su tiro libre adicional y la posesión se cierra dos
-    veces."""
+    fallado o a un tiro libre normal fallado que no es el último de su tanda ("1 de 2"): es bola muerta. Si no, ese
+    rebote separa la canasta de su tiro libre adicional, o el tiro libre de la jugada que acaba la tanda (una
+    violación de carril, el salto tras una doble violación), y la posesión se cierra dos veces o ninguna."""
     plays = ev[ev["kind"].isin(["fg", "ft", "reb", "tov"])]
     key = [plays["game_id"], plays["period"]]
     tech = plays["ft_type"].eq("technical").fillna(False).astype(bool)
-    tech_miss = (tech & ~plays["made"].fillna(False).astype(bool)).astype(bool)
-    after_tech_miss = tech_miss.groupby(key).shift(fill_value=False).astype(bool)
+    missed = ~plays["made"].fillna(False).astype(bool)
+    first_miss = (plays["ft_type"].eq("normal") & plays["ft_n"].lt(plays["ft_of"])).fillna(False).astype(bool) & missed
+    after_dead_miss = ((tech & missed) | first_miss).groupby(key).shift(fill_value=False).astype(bool)
     same_time = plays["elapsed"].eq(plays["elapsed"].groupby(key).shift()).fillna(False).astype(bool)
-    dead_reb = plays["kind"].eq("reb") & plays["person"].isna() & after_tech_miss & same_time
+    dead_reb = plays["kind"].eq("reb") & plays["person"].isna() & after_dead_miss & same_time
     return plays[~tech & ~dead_reb]
 
 
@@ -514,17 +522,32 @@ def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
     # pérdida del equipo cuya posesión acaba de cerrar un rebote defensivo en el mismo instante: es el mismo final
     # (violación de posesión tras un tiro que no toca el aro, que se anota como rebote de equipo y pérdida; falta en
     # ataque en la lucha por el rebote)
+    is_tov = rel["kind"].eq("tov")
     closed_by_reb = reb_end.where(def_reb).groupby(key).shift()
-    dup_tov = (rel["kind"].eq("tov") & closed_by_reb.eq(team) & same_time).fillna(False).astype(bool)
-    end_own = (is_fg & made & ~and_one) | (last_ft & made) | (rel["kind"].eq("tov") & ~dup_tov)
+    dup_tov = (is_tov & closed_by_reb.eq(team) & same_time).fillna(False).astype(bool)
+    fg_end = (is_fg & made & ~and_one).astype(bool)
+    end_own = fg_end | (last_ft & made) | (is_tov & ~dup_tov)
     out = pd.Series(pd.NA, index=rel.index, dtype="Int64")
     out[end_own] = team[end_own]
     out[def_reb] = reb_end[def_reb]
+    # pérdida del equipo justo después de su tiro libre normal o de su canasta, en la misma parada, cuando esa tanda ya
+    # cierra la posesión de otra forma (último tiro libre anotado, rebote del rival tras fallarlo, o la canasta cuyo
+    # adicional anula la violación): la violación de carril o la interferencia del equipo que lanza es el mismo final.
+    # Si la tanda no la cierra nada más (falta el último tiro libre, o se falla y no hay rebote), la cierra la pérdida
+    after_trip = (prev_normal_ft | fg_end.groupby(key).shift(fill_value=False).astype(bool)) & same_time
+    trip_tov = (is_tov & after_trip & prev_team.eq(team)).fillna(False).astype(bool)
+    prev_kind = rel["kind"].groupby(key).shift()
+    stop_time = rel["elapsed"].where(~(def_reb & prev_kind.eq("ft")), rel["elapsed"].groupby(key).shift())
+    stops = pd.DataFrame({"game_id": rel["game_id"], "period": rel["period"], "elapsed": stop_time, "team": out})
+    closed = stops[out.notna() & ~is_tov].drop_duplicates().assign(closed=True)
+    trips = pd.DataFrame({"game_id": rel["game_id"], "period": rel["period"], "elapsed": rel["elapsed"], "team": team})
+    has_close = trips.merge(closed, on=["game_id", "period", "elapsed", "team"], how="left")["closed"]
+    dup_trip_tov = trip_tov & pd.Series(has_close.fillna(False).astype(bool).to_numpy(), index=rel.index)
+    out[dup_trip_tov] = pd.NA
     # tanda sin "N de N" a la que sigue una jugada del rival: la cierra su último tiro libre ("1 de 2" dos veces, o
     # falta el último tras una violación de carril sin pérdida o una doble violación con salto que gana el rival).
-    # Solo el último tiro libre normal del equipo en esa parada (un rebote de equipo del rival tras fallar el primero
-    # es bola muerta) y salvo si la última posesión cerrada ya era de ese equipo (el adicional de una canasta, mal
-    # numerado)
+    # Solo el último tiro libre normal del equipo en esa parada (una jugada del rival en medio no parte la tanda) y
+    # salvo si la última posesión cerrada ya era de ese equipo (el adicional de una canasta, mal numerado)
     rival = opponent.loc[rel.index].astype("Int64")
     closed_before = out.groupby(key).ffill().groupby(key).shift()
     stop_fts = rel.loc[normal_ft, ["game_id", "period", "elapsed", "team"]]
@@ -533,9 +556,12 @@ def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
                   & ~closed_before.eq(team).fillna(False)).fillna(False).astype(bool)
     out[unfinished] = team[unfinished]
     # fin de periodo: la posesión abierta se cierra solo si tuvo alguna jugada (fallo, rebote ofensivo o tiro libre
-    # anotado que no la cierra)
+    # anotado que no la cierra), y no con un tiro libre normal de un equipo cuya posesión ya estaba cerrada (filas
+    # desordenadas: "2 de 2" antes que "1 de 2" con relojes distintos)
     last = ~rel.duplicated(["game_id", "period"], keep="last")
-    open_end = last & out.isna() & ((is_fg | is_ft) & ~made | (is_reb & ~def_reb) | (is_ft & made))
+    closed_before = out.groupby(key).ffill().groupby(key).shift()
+    already = (normal_ft & closed_before.eq(team)).fillna(False).astype(bool)
+    open_end = last & out.isna() & ~already & ((is_fg | is_ft) & ~made | (is_reb & ~def_reb) | (is_ft & made))
     out[open_end] = team[open_end]
     ends.loc[rel.index] = out
     return ends

@@ -195,6 +195,39 @@ def test_possession_ends():
         _ev("fg", 2680, AWAY, 21, made=True, period=4),              # 66: control: canasta con el adicional numerado
         _ev("ft", 2680, AWAY, 21, made=True, ft_n=1, ft_of=2, period=4),  # 67: "1 de 2" (0022600070): ya cerrada
         _ev("fg", 2690, HOME, 11, made=True, period=4),              # 68: cierra local
+        # rebote de equipo con el balón muerto tras fallar el "1 de 2" (ronda 5): no cuenta como jugada
+        _ev("ft", 2700, AWAY, 21, made=False, ft_n=1, ft_of=2, period=4),  # 69: doble violación y salto que gana el
+        _ev("reb", 2700, AWAY, None, period=4),                      # 70: rival (0021500497): cierra visitante
+        _ev("court", 2700, AWAY, 22, period=4),                      # 71
+        _ev("court", 2700, HOME, 12, period=4),                      # 72
+        _ev("fg", 2710, HOME, 11, made=True, period=4),              # 73: cierra local
+        # pérdida que es el mismo final que la tanda (ronda 5): no cierra otra vez
+        _ev("ft", 2720, AWAY, 21, made=True, ft_n=1, ft_of=2, period=4),  # 74: (0049700011)
+        _ev("tov", 2720, AWAY, 21, period=4),                        # 75: violación de carril del que lanza: nada
+        _ev("ft", 2720, AWAY, 21, made=False, ft_n=2, ft_of=2, period=4),  # 76
+        _ev("reb", 2720, HOME, None, period=4),                      # 77: cierra visitante
+        _ev("tov", 2730, HOME, 11, period=4),                        # 78: cierra local
+        _ev("ft", 2740, AWAY, 21, made=True, ft_n=1, ft_of=1, period=4),  # 79: cierra visitante (0022500054)
+        _ev("tov", 2740, AWAY, 22, period=4),                        # 80: violación de carril: nada
+        _ev("fg", 2750, HOME, 11, made=True, period=4),              # 81: cierra local
+        _ev("fg", 2760, AWAY, 21, made=True, period=4),              # 82: cierra visitante (0022201133)
+        _ev("foul", 2760, HOME, 12, period=4),                       # 83: falta del adicional
+        _ev("tov", 2760, AWAY, 22, period=4),                        # 84: violación de carril en el adicional: nada
+        _ev("fg", 2770, HOME, 11, made=True, period=4),              # 85: cierra local
+        _ev("ft", 2780, AWAY, 21, made=True, ft_n=1, ft_of=2, period=4),  # 86: control: último fallado y sin rebote
+        _ev("ft", 2780, AWAY, 21, made=False, ft_n=2, ft_of=2, period=4),  # 87
+        _ev("tov", 2780, AWAY, 22, period=4),                        # 88: la cierra la pérdida
+        _ev("fg", 2790, HOME, 11, made=True, period=4),              # 89: cierra local
+        _ev("ft", 2810, AWAY, 21, made=False, ft_n=1, ft_of=2, period=4),  # 90: control: el rebote de equipo tras el
+        _ev("reb", 2810, AWAY, None, period=4),                      # 91: primero es bola muerta, pero el que
+        _ev("ft", 2810, AWAY, 21, made=False, ft_n=2, ft_of=2, period=4),  # 92: sigue al último es vivo
+        _ev("reb", 2810, HOME, None, period=4),                      # 93: cierra visitante
+        _ev("fg", 2820, HOME, 11, made=True, period=4),              # 94: cierra local
+        # fin de periodo con las filas desordenadas: "2 de 2" y después "1 de 2" (ronda 5: 0029700184)
+        _ev("fg", 2900, HOME, 11, made=True, period=5),              # 95: cierra local
+        _ev("ft", 3170, AWAY, 21, made=True, ft_n=2, ft_of=2, period=5),  # 96: cierra visitante
+        _ev("foul", 3171, HOME, 12, period=5),                       # 97
+        _ev("ft", 3171, AWAY, 21, made=True, ft_n=1, ft_of=2, period=5),  # 98: ya cerrada: nada
     ]
     ev = _events(rows)
     opponent = ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64")
@@ -204,7 +237,11 @@ def test_possession_ends():
                 None, None, None, None, HOME, None, None, HOME, AWAY,
                 None, None, None, HOME, AWAY, None, HOME, None, AWAY, None, None, None, HOME, AWAY,
                 None, HOME, AWAY, None, None, None, HOME, AWAY, HOME, None, None, AWAY, None, None, HOME,
-                AWAY, None, HOME]
+                AWAY, None, HOME,
+                AWAY, None, None, None, HOME,
+                None, None, None, AWAY, HOME, AWAY, None, HOME, AWAY, None, None, HOME, None, None, AWAY, HOME,
+                None, None, None, AWAY, HOME,
+                HOME, AWAY, None, None]
     assert [None if pd.isna(v) else int(v) for v in ends] == expected
 
 
@@ -243,29 +280,40 @@ def test_free_throw_trip_possession_goes_to_the_stint_of_the_foul():
 
 
 @pytest.mark.parametrize("old_format", [True, False])
-def test_lane_violation_turnover_possession_goes_to_the_stint_of_the_foul(old_format):
+@pytest.mark.parametrize("first_missed", [False, True])
+def test_lane_violation_turnover_possession_goes_to_the_stint_of_the_foul(old_format, first_missed):
     """Violación de carril del equipo que lanza tras el primer tiro libre, anotada como pérdida, con cambios en medio:
     la posesión va al tramo de la falta, como el punto (ronda 4: 0022301133 y, en el formato antiguo, 0020100818).
-    Una pérdida en otro instante se queda en su tramo."""
+    También si el primero se falla y le sigue un rebote de equipo con el balón muerto (ronda 5: 0020200046 y, en el
+    moderno, 0022301030). Una pérdida en otro instante se queda en su tramo."""
     fmt = {"v3": not old_format, "paired": not old_format}
+
+    def sub(t, team, out_, in_):
+        """Formato antiguo: una fila por cambio; moderno: una por jugador que sale o entra."""
+        if old_format:
+            return [_ev("sub", t, team, out_, sub_out=out_, sub_in=in_, **fmt)]
+        return [_ev("sub", t, team, out_, sub_out=out_, **fmt), _ev("sub", t, team, in_, sub_in=in_, **fmt)]
+
+    first = [_ev("ft", 50, HOME, 12, made=not first_missed, ft_n=1, ft_of=2, **fmt)]   # del tramo 0
+    if first_missed:
+        first.append(_ev("reb", 50, HOME, None, **fmt))                                 # bola muerta
     ev = _events([
-        _ev("foul", 50, AWAY, 21, **fmt),                            # 0
-        _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2, **fmt),  # 1: del tramo 0
-        _ev("sub", 50, HOME, 15, sub_out=15, **fmt), _ev("sub", 50, HOME, 16, sub_in=16, **fmt),  # 2-3
-        _ev("tov", 50, HOME, 16, **fmt),                             # 4: violación de carril: cierra local
-        _ev("fg", 60, AWAY, 21, made=True, **fmt),                   # 5: cierra visitante
-        _ev("foul", 80, AWAY, 22, **fmt),                            # 6
-        _ev("ft", 80, HOME, 12, made=True, ft_n=1, ft_of=2, **fmt),  # 7: del tramo 1
-        _ev("sub", 80, AWAY, 25, sub_out=25, **fmt), _ev("sub", 80, AWAY, 26, sub_in=26, **fmt),  # 8-9
-        _ev("tov", 85, HOME, 11, **fmt),                             # 10: pérdida en otro instante: cierra local
+        _ev("foul", 50, AWAY, 21, **fmt), *first, *sub(50, HOME, 15, 16),
+        _ev("tov", 50, HOME, 16, **fmt),                             # violación de carril: cierra local
+        _ev("fg", 60, AWAY, 21, made=True, **fmt),                   # cierra visitante
+        _ev("foul", 80, AWAY, 22, **fmt),
+        _ev("ft", 80, HOME, 12, made=True, ft_n=1, ft_of=2, **fmt),  # del tramo 1
+        *sub(80, AWAY, 25, 26),
+        _ev("tov", 85, HOME, 11, **fmt),                             # pérdida en otro instante: cierra local
     ])
     ev["seg"] = segment_ids(ev)
     ev["credit_seg"] = credit_segments(ev, pd.Series(HOME, index=ev.index))
     ev["poss_end"] = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
-    assert [None if pd.isna(v) else int(v) for v in ev["poss_end"]] == [
-        None, None, None, None, HOME, AWAY, None, None, None, None, HOME]
-    assert ev["seg"].tolist() == [0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2]
-    assert possession_credit(ev).tolist() == [0, 0, 1, 1, 0, 1, 1, 1, 2, 2, 2]
+    tov = ev.index[ev["kind"].eq("tov")]
+    assert ev.loc[ev["poss_end"].notna(), "kind"].tolist() == ["tov", "fg", "tov"]
+    assert ev.loc[tov, "poss_end"].tolist() == [HOME, HOME]
+    assert ev.loc[tov, "seg"].tolist() == [1, 2]
+    assert possession_credit(ev)[tov].tolist() == [0, 2]
 
 
 @pytest.mark.parametrize("foul, shots, keeps", [
