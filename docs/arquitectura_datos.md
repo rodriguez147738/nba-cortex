@@ -220,7 +220,8 @@ de tiro), se leen directamente de Bronze con DuckDB.
     adicional de una canasta, mal numerado). La violación de carril o la interferencia del equipo que lanza, anotada
     como pérdida (antes o después de sus tiros libres, o entre la canasta y el adicional), cierra la tanda solo si nada
     más la cierra (si se anota el último tiro libre, o se falla y el rival coge el rebote, o anula el adicional de una
-    canasta, es el mismo final).
+    canasta, es el mismo final) y la tanda no sigue (si se falla el último tiro libre, el mismo equipo coge el rebote
+    ofensivo y vuelve a jugar él, el ataque continúa).
   - **Límite conocido de 2026-27** (temporada en curso, que no se usa en los modelos): el tiro libre del formato
     moderno a menudo no trae el descriptor de su falta (técnica de tres segundos defensivos o *flopping*, falta táctica
     en transición o lejos del balón) y cuenta como normal: unas 58 posesiones de más en 49 partidos validados.

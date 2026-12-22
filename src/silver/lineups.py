@@ -49,7 +49,8 @@ pérdida: es el mismo final) y la que va en la misma parada justo después de un
 mismo equipo, o justo antes de su tiro libre normal si la falta del rival que lo provoca va antes, cuando esa tanda ya
 cierra la posesión de otra forma (violación de carril o interferencia del que lanza con el último tiro libre anotado,
 o fallado y con el rebote del rival, o que anula el adicional de una canasta: es el mismo final; si nada más cierra la
-tanda, la cierra ella). Una tanda acaba en el último de los tiros libres normales seguidos del mismo equipo en la misma
+tanda, la cierra ella, salvo que la tanda siga: último tiro libre fallado, rebote ofensivo del mismo equipo y jugada
+suya después). Una tanda acaba en el último de los tiros libres normales seguidos del mismo equipo en la misma
 parada, si alguno es "N de N": resuelve la numeración contradictoria de origen ("1 de 1" y "2 de 2" tras una violación
 de carril, "1 de 2", "2 de 2" y otro "1 de 2", "2 de 2" antes de "1 de 2"). Si ninguno lo es ("1 de 2" dos veces, o
 falta el último tras una violación de carril sin pérdida o una doble violación con salto), la cierra el último tiro
@@ -563,7 +564,19 @@ def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
     closed = stops[out.notna() & ~is_tov].drop_duplicates().assign(closed=True)
     trips = pd.DataFrame({"game_id": rel["game_id"], "period": rel["period"], "elapsed": rel["elapsed"], "team": team})
     has_close = trips.merge(closed, on=["game_id", "period", "elapsed", "team"], how="left")["closed"]
-    dup_trip_tov = trip_tov & pd.Series(has_close.fillna(False).astype(bool).to_numpy(), index=rel.index)
+    has_close = pd.Series(has_close.fillna(False).astype(bool).to_numpy(), index=rel.index)
+    # tampoco cierra si la tanda sigue: su último tiro libre (el siguiente del equipo, en la misma parada) se falla, el
+    # mismo equipo coge el rebote ofensivo y la jugada de después es suya (violación de carril que anula el "1 de 2",
+    # "2 de 2" fallado, rebote y canasta). Un rebote ofensivo de otra tanda anterior en el mismo instante no cuenta
+    off_reb_next = (is_reb & ~def_reb).groupby(key).shift(-1, fill_value=False).astype(bool)
+    went_on = (last_ft & off_reb_next & nxt2["team"].eq(rel["team"]).fillna(False)).astype(bool)
+    next_last = pd.Series(np.where(last_ft, np.arange(len(rel)), np.nan), index=rel.index).groupby(key).bfill()
+    has_next = next_last.notna().to_numpy()
+    at = next_last.to_numpy()[has_next].astype(int)
+    tm, el = team.to_numpy(dtype=float, na_value=np.nan), rel["elapsed"].to_numpy(dtype=float)
+    trip_went_on = np.zeros(len(rel), dtype=bool)
+    trip_went_on[has_next] = went_on.to_numpy()[at] & (tm[at] == tm[has_next]) & (el[at] == el[has_next])
+    dup_trip_tov = trip_tov & (has_close | pd.Series(trip_went_on, index=rel.index))
     out[dup_trip_tov] = pd.NA
     # tanda sin "N de N" a la que sigue una jugada del rival: la cierra su último tiro libre ("1 de 2" dos veces, o
     # falta el último tras una violación de carril sin pérdida o una doble violación con salto que gana el rival).

@@ -276,6 +276,26 @@ TRIP_CASES = {
         [_ev("tov", 50, HOME, 15), _ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2),
          _ev("ft", 50, HOME, 12, made=True, ft_n=2, ft_of=2), _ev("fg", 60, AWAY, 21, made=True)],
         [HOME, None, None, HOME, AWAY]),
+    # falta, cambio, violación de carril, "2 de 2" fallado, rebote ofensivo y canasta (ronda 7: 0021901309): el ataque
+    # sigue, lo cierra la canasta
+    "la tanda sigue tras el rebote ofensivo": (
+        [_ev("foul", 50, AWAY, 21), _ev("sub", 50, HOME, 15, sub_out=15), _ev("sub", 50, HOME, 16, sub_in=16),
+         _ev("tov", 50, HOME, 14), _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2),
+         _ev("reb", 51, HOME, 14, reb_type="offensive"), _ev("fg", 54, HOME, 14, made=True),
+         _ev("fg", 60, AWAY, 21, made=True)],
+        [None, None, None, None, None, None, HOME, AWAY]),
+    # control: tras el rebote ofensivo juega el rival (falta en ataque, por ejemplo): la pérdida sí la cierra
+    "rebote ofensivo y luego juega el rival": (
+        [_ev("foul", 50, AWAY, 21), _ev("tov", 50, HOME, 14), _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2),
+         _ev("reb", 51, HOME, 14, reb_type="offensive"), _ev("fg", 60, AWAY, 21, made=True)],
+        [None, HOME, None, None, AWAY]),
+    # control: el rebote ofensivo es de una tanda anterior en el mismo instante (0022200243): la pérdida la cierra
+    "rebote ofensivo de la tanda anterior": (
+        [_ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2),
+         _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2), _ev("reb", 50, HOME, 14, reb_type="offensive"),
+         _ev("foul", 50, AWAY, 22), _ev("ft", 50, HOME, 13, made=False, ft_n=1, ft_of=2), _ev("tov", 50, HOME, 15),
+         _ev("fg", 60, AWAY, 21, made=True)],
+        [None, None, None, None, None, None, HOME, AWAY]),
     # control: al final del periodo, un tiro libre que conserva la posesión sí la cierra aunque la anterior fuera suya
     "tiro libre que conserva la posesión al final": (
         [_ev("fg", 700, HOME, 12, made=True), _ev("foul", 710, AWAY, 21),
@@ -287,7 +307,7 @@ TRIP_CASES = {
 @pytest.mark.parametrize("case", list(TRIP_CASES))
 def test_free_throw_trip_closes_once(case):
     """Una tanda de tiros libres (o una canasta y su adicional) con una pérdida del mismo equipo en la misma parada
-    cierra una sola posesión (ronda 6 de la PR #18), con sus controles."""
+    cierra una sola posesión (rondas 6 y 7 de la PR #18), con sus controles."""
     rows, expected = TRIP_CASES[case]
     ev = _events(rows)
     ends = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
