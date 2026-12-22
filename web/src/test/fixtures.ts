@@ -120,11 +120,19 @@ export const oldGame: GameDetail = {
   absences: [],
 }
 
+type Totals = Record<
+  'g' | 'mp' | 'fg' | 'fga' | 'fg3' | 'fg3a' | 'ft' | 'fta' | 'trb' | 'ast' | 'stl' | 'blk' | 'tov' | 'pf' | 'pts', number>
+
+/** Los totales de una temporada, con sus promedios por partido y porcentajes: que cada fila cuadre consigo misma. */
+const seasonTotals = (b: Totals) => ({
+  ...b, gs: b.g, mp_per_g: b.mp / b.g, pts_per_g: b.pts / b.g, trb_per_g: b.trb / b.g, ast_per_g: b.ast / b.g,
+  stl_per_g: b.stl / b.g, blk_per_g: b.blk / b.g, fg_pct: b.fg / b.fga, fg3_pct: b.fg3 / b.fg3a, ft_pct: b.ft / b.fta,
+})
+
 const seasonRow = (s: Partial<PlayerSeason> & Pick<PlayerSeason, 'season' | 'team_abbr'>): PlayerSeason => ({
-  season_type: 'regular', is_season_total: true, n_teams: 1, stint: 1, age: 34, pos: 'PF', g: 47, gs: 47,
-  mp: 1672, fg: 479, fga: 855, fg3: 82, fg3a: 203, ft: 326, fta: 355, pts: 1366, trb: 314, ast: 235, stl: 33,
-  blk: 64, tov: 157, pf: 100, mp_per_g: 35.6, pts_per_g: 29.1,
-  trb_per_g: 6.7, ast_per_g: 5, stl_per_g: 0.7, blk_per_g: 1.4, fg_pct: 0.56, fg3_pct: 0.404, ft_pct: 0.919,
+  season_type: 'regular', is_season_total: true, n_teams: 1, stint: 1, age: 34, pos: 'PF',
+  ...seasonTotals({ g: 47, mp: 1672, fg: 483, fga: 862, fg3: 93, fg3a: 230, ft: 307, fta: 334, trb: 313, ast: 235,
+    stl: 34, blk: 67, tov: 156, pf: 99, pts: 1366 }),
   efg_pct: 0.614, ts_pct: 0.677, per: 25.9, ws: 8.6, bpm: 6.5, vorp: 3.9, ...s,
 })
 
@@ -135,20 +143,28 @@ const careerRow = (c: Partial<PlayerCareer> & Pick<PlayerCareer, 'season_type' |
   per: 24.6, ws: 210.8, bpm: 6.1, vorp: 89.4, ...c,
 })
 
-// traspasado en 2023: la fila TOT y, debajo, sus equipos en el orden de BBRef (stint)
+const playoffs2023 = seasonTotals({ g: 11, mp: 466, fg: 107, fga: 224, fg3: 17, fg3a: 51, ft: 88, fta: 96, trb: 96,
+  ast: 61, stl: 9, blk: 15, tov: 39, pf: 29, pts: 319 })
+
+// traspasado en 2023: la fila TOT y, debajo, sus equipos en el orden de BBRef (stint), cada uno con sus totales
+// (los de Gold: distintos en cada fila, para notar si la web pintase en una los de otra)
 export const durant: PlayerDetail = {
   player_id: 'duranke01', player_name: 'Kevin Durant', nba_person_id: 201142, position: 'F', height_in: 83,
   weight_lb: 240, birth_date: '1988-09-29', country: 'USA', colleges: 'Texas', from_season: 2008, to_season: 2027,
   hall_of_fame: false, draft_year: 2007, draft_round: 1, draft_number: 2,
   seasons: [
     seasonRow({ season: 2023, team_abbr: 'TOT', n_teams: 2, stint: 0 }),
-    seasonRow({ season: 2023, team_abbr: 'BRK', is_season_total: false, n_teams: 2, stint: 1, g: 39 }),
-    seasonRow({ season: 2023, team_abbr: 'PHO', is_season_total: false, n_teams: 2, stint: 2, g: 8 }),
-    seasonRow({ season: 2023, team_abbr: 'PHO', season_type: 'playoffs', g: 11 }),
+    seasonRow({ season: 2023, team_abbr: 'BRK', is_season_total: false, n_teams: 2, stint: 1,
+      ...seasonTotals({ g: 39, mp: 1403, fg: 410, fga: 734, fg3: 71, fg3a: 189, ft: 267, fta: 286, trb: 262, ast: 207,
+        stl: 32, blk: 57, tov: 136, pf: 92, pts: 1158 }) }),
+    seasonRow({ season: 2023, team_abbr: 'PHO', is_season_total: false, n_teams: 2, stint: 2,
+      ...seasonTotals({ g: 8, mp: 269, fg: 73, fga: 128, fg3: 22, fg3a: 41, ft: 40, fta: 48, trb: 51, ast: 28, stl: 2,
+        blk: 10, tov: 20, pf: 7, pts: 208 }) }),
+    seasonRow({ season: 2023, team_abbr: 'PHO', season_type: 'playoffs', ...playoffs2023 }),
   ],
   career: [
     careerRow({ season_type: 'regular', n_seasons: 18 }),
-    careerRow({ season_type: 'playoffs', n_seasons: 1, g: 11, gs: 11, pts: 320, pts_per_g: 29.1 }),
+    careerRow({ season_type: 'playoffs', n_seasons: 1, ...playoffs2023 }),  // una sola temporada: la misma línea
   ],
   awards: [
     { season: 2014, award: 'mvp', award_share: 0.986, first_place_votes: 119, winner: true },

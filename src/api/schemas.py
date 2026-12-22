@@ -210,9 +210,10 @@ class PlayerSeason(StatLine):
 
 
 class PlayerCareer(StatLine):
-    """Carrera en un tipo de temporada: la suma de sus temporadas completas (de un traspasado, la fila TOT). Cada dato
-    cuenta solo las temporadas en las que se registró: el promedio divide entre sus partidos y el porcentaje sale de
-    sus tiros. PER y BPM: media de sus temporadas ponderada por minutos; WS y VORP: la suma."""
+    """Carrera en un tipo de temporada: la suma de la fila total de cada temporada (de un traspasado, la TOT), también
+    la de la temporada en curso tal y como esté. Cada dato cuenta solo las temporadas en las que se registró: el
+    promedio divide entre sus partidos y el porcentaje sale de sus tiros. PER y BPM: media de sus temporadas ponderada
+    por minutos; WS y VORP: la suma, a una décima."""
     season_type: str
     n_seasons: int
 

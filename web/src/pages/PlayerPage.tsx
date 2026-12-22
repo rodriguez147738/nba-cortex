@@ -194,7 +194,9 @@ function PlayerView({ p }: { p: PlayerDetail }) {
             <>
               {' '}En la carrera (solo NBA y BAA), cada dato cuenta solo las temporadas en las que se registró (los robos y
               los tapones, desde 1973-74)
-              {view === 'per_game' ? ', y el PER y el BPM son la media de sus temporadas ponderada por minutos.' : '.'}
+              {view === 'per_game'
+                ? '; el PER y el BPM son la media de sus temporadas ponderada por minutos, y los WS y el VORP, la suma.'
+                : '.'}
             </>
           )}
         </p>

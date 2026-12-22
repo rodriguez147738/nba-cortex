@@ -15,12 +15,14 @@ PLAYER_ID = Path(pattern=r"^[a-z.'-]{1,12}\d{2}$", description="ID de Basketball
 PER_GAME = ["mp", "pts", "trb", "ast", "stl", "blk"]
 SHOTS = [("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta")]
 TOTALS = ["g", "gs", "mp", "fg", "fga", "fg3", "fg3a", "ft", "fta", "trb", "ast", "stl", "blk", "tov", "pf", "pts"]
-# Carrera en un tipo de temporada: la suma de sus temporadas completas (de un traspasado, la fila TOT, no sus equipos).
-# Como en Basketball-Reference, cada dato cuenta solo las temporadas en las que se registró: el promedio divide entre
-# los partidos de esas temporadas (Kareem Abdul-Jabbar: robos y tapones desde 1974) y cada porcentaje sale de las
-# temporadas con anotados e intentados. PER y BPM: media de sus temporadas ponderada por minutos. WS y VORP: la suma,
-# a una décima como cada temporada (suma valores ya redondeados: puede diferir en una o dos décimas de BBRef). Solo NBA
-# y BAA: de quien jugó en la ABA (Julius Erving), no es la carrera completa. Va sobre `fact_player_season s`.
+# Carrera en un tipo de temporada: la suma de la fila total de cada temporada (de un traspasado, la TOT, no sus
+# equipos), también la de la temporada en curso tal y como esté. Como en Basketball-Reference, cada dato cuenta solo
+# las temporadas en las que se registró: el promedio divide entre los partidos de esas temporadas (Kareem Abdul-Jabbar:
+# robos y tapones desde 1974) y cada porcentaje sale de las temporadas con anotados e intentados. PER y BPM: media de
+# sus temporadas ponderada por minutos. WS y VORP: la suma, a una décima como cada temporada (suma valores ya
+# redondeados: puede diferir en una o dos décimas de BBRef; `+ 0` convierte en 0.0 el -0.0 de las décimas que se
+# anulan, como -0.1 - 0.2 + 0.3). Solo NBA y BAA: de quien jugó en la ABA (Julius Erving), no es la carrera completa.
+# Va sobre `fact_player_season s`.
 _TS = "pts IS NOT NULL AND fga IS NOT NULL AND fta IS NOT NULL"
 CAREER = ", ".join([
     "count(*) AS n_seasons",
@@ -33,7 +35,7 @@ CAREER = ", ".join([
     # `s.mp`: los minutos de cada temporada, no el alias `mp` de su suma
     *(f"sum(s.{c} * s.mp) / nullif(sum(s.mp) FILTER (WHERE s.{c} IS NOT NULL AND s.mp IS NOT NULL), 0) AS {c}"
       for c in ("per", "bpm")),
-    *(f"round(sum({c}), 1) AS {c}" for c in ("ws", "vorp")),
+    *(f"round(sum({c}), 1) + 0 AS {c}" for c in ("ws", "vorp")),
 ])
 # letras que strip_accents (NFKD) no descompone: las mismas que el cruce de jugadores (T-05), en minúscula
 _FOLD = {letter.lower(): plain.lower() for letter, plain in SPECIAL_LETTERS.items()}

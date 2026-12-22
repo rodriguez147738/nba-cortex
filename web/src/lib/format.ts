@@ -10,7 +10,9 @@ const decimals = new Map<number, Intl.NumberFormat>()
 function formatter(digits: number): Intl.NumberFormat {
   let f = decimals.get(digits)
   if (!f) {
-    f = new Intl.NumberFormat('es-ES', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    // sin signo en el cero: ni -0 (WS de una carrera cuyas décimas se anulan) ni lo que redondea a cero (-0,04 → 0,0)
+    f = new Intl.NumberFormat('es-ES', { minimumFractionDigits: digits, maximumFractionDigits: digits,
+      signDisplay: 'negative' })
     decimals.set(digits, f)
   }
   return f

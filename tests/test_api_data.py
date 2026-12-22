@@ -1,6 +1,7 @@
 """Tests de la API (T-13) contra el Gold real: casos conocidos e invariantes en todas las temporadas."""
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter, defaultdict
 from itertools import pairwise
@@ -218,6 +219,13 @@ def test_player_career(client):
     assert [(c["season_type"], c["n_seasons"]) for c in vildoza] == [("playoffs", 1)]
     erving = career("ervinju01")[0]["regular"]   # solo su carrera en la NBA, sin la ABA
     assert (erving["g"], erving["ws"], erving["vorp"]) == (836, 106.1, 51.7)
+    # la temporada en curso cuenta, tal y como esté
+    lebron, seasons = career("jamesle01")
+    full = [s for s in seasons if s["season_type"] == "regular" and s["is_season_total"]]
+    assert paths.LAST_COMPLETE_SEASON + 1 in {s["season"] for s in full}
+    assert lebron["regular"]["g"] == sum(s["g"] for s in full)
+    # sin -0.0 cuando las décimas se anulan: -0.1 + 0.0 + 0.3 + 0.5 - 0.4 - 0.2 - 0.1
+    assert math.copysign(1, career("korkmfu01")[0]["regular"]["vorp"]) == 1
     mutombo, seasons = career("mutomdi01")
     full = [s for s in seasons if s["season_type"] == "regular" and s["is_season_total"]]
     assert any(s["team_abbr"] == "TOT" for s in full)

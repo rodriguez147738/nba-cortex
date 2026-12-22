@@ -14,6 +14,7 @@ describe('números', () => {
 
   it('formato español', () => {
     expect(num(30.06)).toBe('30,1')
+    expect([num(-0), num(-0.04), num(-2.5)]).toEqual(['0,0', '0,0', '-2,5'])  // sin «-0,0»
     expect(num(0.2357, 3)).toBe('0,236')
     expect(int(19596)).toBe('19.596')
     expect(pct(0.4531)).toBe('45,3')
