@@ -974,10 +974,9 @@ def test_lineup_stints(gold):
                                    FROM f LEFT JOIN b USING (game_id, nba_person_id)
                                    WHERE game_id IN (SELECT game_id FROM ten) GROUP BY 1)""")[0][0]
     assert first == 1
-    # cobertura (partidos con tramos / partidos de fact_game) y validación. Medido en 1997-2027: cobertura 99,75 %
-    # (faltan 3 sin jugada a jugada, 15 con un marcador que no cuadra y 77 con un cambio sin resolver);
-    # game_validated 98,4 % y possessions_validated 98,8 %. Mínimos de la regular: 93,5 % y 98,1 %; de los playoffs:
-    # 94,0 % y 84,5 % (2000-01, con las pérdidas del box score infladas en 20 partidos de equipo)
+    # cobertura (partidos con tramos / partidos de fact_game) y validación. Medido en 1997-2027: cobertura 99,76 %
+    # (faltan 3 sin jugada a jugada, 15 con un marcador que no cuadra y 73 con un cambio sin resolver, todos de la
+    # regular); game_validated 98,5 % y possessions_validated 99,0 %. Mínimos de la regular: 93,5 % y 98,1 %
     games = """SELECT g.season, g.season_type, s.game_id IS NOT NULL AS covered, s.game_validated AS gv,
                       s.possessions_validated AS pv
                FROM fact_game g LEFT JOIN (SELECT DISTINCT game_id, game_validated, possessions_validated
@@ -993,3 +992,13 @@ def test_lineup_stints(gold):
                           OR (season_type = 'playoffs' AND (AVG(covered::INT) < 0.95 OR AVG(gv::INT) < 0.9
                                                             OR AVG(pv::INT) < 0.8))""")
     assert low == []
+    # playoffs y play-in de las temporadas acabadas, con la rotación y las posesiones oficiales (Bronze
+    # nba_api_games/): medido, 2.475 de 2.477 partidos con tramos (a 0041900305 y 0051900111 les falta el jugada a
+    # jugada) y las dos validaciones en 2.464 (99,6 %); el peor año, 2022-23, con 79 de 84. Sin la rotación oficial
+    # (Bronze sin descargar) eran 2.380 de 2.471 (96,3 %) y 2000-01 se quedaba en 59 de 71: este test lo detecta
+    post = f"""SELECT season, covered, gv AND pv AS ok FROM ({games})
+               WHERE season_type <> 'regular' AND season <= {paths.LAST_COMPLETE_SEASON}"""
+    covered, ok = q(gold, f"SELECT AVG(covered::INT), AVG(ok::INT) FILTER (WHERE covered) FROM ({post})")[0]
+    assert covered > 0.999 and ok > 0.99
+    worst = q(gold, f"SELECT season, AVG(ok::INT) FROM ({post}) WHERE covered GROUP BY 1 HAVING AVG(ok::INT) < 0.9")
+    assert worst == []

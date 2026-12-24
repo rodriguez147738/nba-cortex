@@ -1,9 +1,9 @@
 """Silver · quintetos en pista por tramo de partido, desde 1996-97 (T-38). Base del RAPM (T-39).
 
-Un **tramo** es un trozo de partido sin cambios en pista: se corta en cada tanda de sustituciones (las que van
-seguidas, sin ninguna otra jugada entre ellas, y en el mismo instante: si entre dos cambios con el reloj parado hay un
-tiro libre, o el reloj es distinto, son dos tandas) y al final de cada periodo. Los tramos sin duración, puntos ni posesiones se descartan, y dos tramos seguidos
-del mismo periodo con los mismos diez jugadores se unen.
+Un **tramo** es un trozo de partido sin cambios en pista: se corta en cada tanda de sustituciones (las que van seguidas,
+sin ninguna otra jugada entre ellas, y en el mismo instante: si entre dos cambios con el reloj parado hay un tiro libre,
+o el reloj es distinto, son dos tandas) y al final de cada periodo. Los tramos sin duración, puntos ni posesiones se
+descartan, y dos tramos seguidos del mismo periodo con los mismos diez jugadores se unen.
 
 Fuente: el jugada a jugada de Eoin Moore (`PlayByPlay.parquet`), en dos formatos según el partido:
 - **Antiguo** (stats.nba.com v2, hasta parte de 2019-20; orden: `actionId`, porque con `actionNumber` el marcador
@@ -25,16 +25,19 @@ se puede resolver) se descartan.
 
 **Rotación oficial (playoffs y play-in)**: de cada partido de playoffs y play-in se descargan de stats.nba.com su
 rotación (`GameRotation`: cada entrada y salida de cada jugador, en décimas de segundo, con su +/- en ese rato) y sus
-posesiones oficiales (`BoxScoreAdvancedV3`), con `src/ingestion/download_nba_rotations.py` (Bronze `nba_api_games/`).
-Si la rotación es coherente (cinco por equipo en todo momento, de principio a fin; ver `rotation_games`), se hace una
+posesiones oficiales (`BoxScoreAdvancedV3`), con `src/ingestion/download_nba_rotations.py` (Bronze `nba_api_games/`). Si
+la rotación es coherente (cinco por equipo en todo momento, de principio a fin; ver `rotation_games`), se hace una
 segunda versión del partido en la que el quinteto de cada tramo sale de ella, en el centro del tramo, y no de las
 sustituciones del jugada a jugada, que siguen dando los cortes, los puntos y las posesiones, y se queda la versión que
 mejor valida (si empatan, la de la rotación; la rotación también tiene algún error suelto): un cambio que no se puede
-resolver ya no hace perder el partido. Un tramo sin
-duración entre dos tandas de cambios del mismo instante, que la rotación no ordena, se ordena con el jugada a jugada
-(ver `rotation_lineups`). Los puntos que caen en el instante de un cambio (p. ej., los tiros libres lanzados tras él)
-pueden ir a cualquiera de los tramos que se tocan en ese instante: van a aquel con el que el +/- de cada jugador en
-cada rato se acerca más al oficial (ver `official_credit`). En la temporada regular todavía no se usa.
+resolver ya no hace perder el partido. Un tramo sin duración entre dos tandas de cambios del mismo instante, que la
+rotación no ordena, se ordena con el jugada a jugada (ver `rotation_lineups`). Los puntos que caen en el instante de un
+cambio (p. ej., los tiros libres lanzados tras él) pueden ir a cualquiera de los tramos que se tocan en ese instante:
+van a aquel con el que el +/- de cada jugador en cada rato se acerca más al oficial (ver `official_credit`). Los ratos
+de 0 s de la rotación (algunos traen +/-) cuentan en la suma de su +/-, no para saber quién está en pista. Solo se usa
+en playoffs y play-in, aunque Bronze tuviera rotaciones de la temporada regular, y sin la descarga la reconstrucción
+falla en lugar de seguir sin ella, porque los quintetos de playoffs saldrían peor sin que nada lo dijera (ver
+`postseason_official`).
 
 **Titulares de cada periodo**: quien aparece en una jugada de pista (tiro, tiro libre, rebote, pérdida, falta que no es
 técnica, violación, salto, robo, tapón, asistencia o falta recibida) o sale antes de haber entrado. Si faltan (un
@@ -47,11 +50,11 @@ pueden venir en orden inverso: con el máximo, el marcador nunca baja. Límite: 
 marcador baja, los puntos siguientes hasta recuperar ese máximo no suben el marcador, y pueden quedar en otro tramo (en
 el formato moderno, las revisiones vienen ya corregidas en la fila del tiro).
 
-**Puntos**: lo que sube el marcador en las jugadas del tramo (nunca negativos). Los tiros libres son del tramo en el
-que se cometió la falta que los provoca, aunque haya cambios antes de lanzarlos: es el criterio del +/- oficial (ver
-`credit_segments`; en los partidos con rotación oficial, el reparto de los puntos que caen en un cambio sigue el suyo). `home_score_start`/`away_score_start` suman los puntos apuntados a los tramos anteriores: no
-siempre son el marcador del instante en que empieza el tramo (si quedan tiros libres de una falta anterior al cambio,
-ya están sumados).
+**Puntos**: lo que sube el marcador en las jugadas del tramo (nunca negativos). Los tiros libres son del tramo en el que
+se cometió la falta que los provoca, aunque haya cambios antes de lanzarlos: es el criterio del +/- oficial (ver
+`credit_segments`; en los partidos con rotación oficial, el reparto de los puntos que caen en un cambio sigue el suyo).
+`home_score_start`/`away_score_start` suman los puntos apuntados a los tramos anteriores: no siempre son el marcador del
+instante en que empieza el tramo (si quedan tiros libres de una falta anterior al cambio, ya están sumados).
 
 **Posesiones** (de ataque, por equipo): las que se cierran en el tramo. Cierran una posesión la canasta (salvo que la
 siga su tiro libre adicional, aunque haya una pérdida del mismo equipo en medio: entonces la cierra el adicional), el
@@ -67,11 +70,11 @@ suya después). Una tanda acaba en el último de los tiros libres normales segui
 parada, si alguno es "N de N": resuelve la numeración contradictoria de origen ("1 de 1" y "2 de 2" tras una violación
 de carril, "1 de 2", "2 de 2" y otro "1 de 2", "2 de 2" antes de "1 de 2"). Si ninguno lo es ("1 de 2" dos veces, o
 falta el último tras una violación de carril sin pérdida o una doble violación con salto), la cierra el último tiro
-libre normal del equipo en la parada si la siguiente jugada es del rival y la última posesión cerrada no era ya suya
-(el adicional de una canasta, mal numerado). Los tiros libres normales del formato moderno sin numerar se numeran por su orden en la parada. No cierran
-nada los tiros libres técnicos, el rebote de equipo que sigue en el mismo instante a un técnico fallado o a un tiro
-libre normal fallado que no es el último ("1 de 2"; bola muerta: no cuenta como jugada) ni los tiros libres que
-conservan la posesión: flagrante, clear path y falta táctica en
+libre normal del equipo en la parada si la siguiente jugada es del rival y la última posesión cerrada no era ya suya (el
+adicional de una canasta, mal numerado). Los tiros libres normales del formato moderno sin numerar se numeran por su
+orden en la parada. No cierran nada los tiros libres técnicos, el rebote de equipo que sigue en el mismo instante a un
+técnico fallado o a un tiro libre normal fallado que no es el último ("1 de 2"; bola muerta: no cuenta como jugada) ni
+los tiros libres que conservan la posesión: flagrante, clear path y falta táctica en
 transición siempre; falta lejos del balón, de saque y puñetazo solo con un tiro libre (con dos son faltas normales en
 bonus; ver `RETAIN_ONE_SHOT_FOULS`). El formato moderno lo dice en la fila del tiro libre y el antiguo, a veces solo
 en la de la falta: en el antiguo, una falta "Clear Path" cuyos tiros libres no lo dicen solo conserva la posesión con
@@ -90,14 +93,17 @@ traen el ID antiguo de la franquicia (ver `TEAM_ID_ALIASES`).
 - `game_validated`: cada jugador suma en sus tramos los minutos del box score (±1 min; Eoin los da truncados a minutos
   enteros hasta 2023-24) y exactamente su +/- (en los partidos con rotación oficial vale también que todos cuadren con
   la suma de su +/- oficial: la NBA no siempre reparte igual en la rotación y en el box score los puntos que caen en un
-  cambio, y cada uno tiene a veces algún error suelto); ningún jugador en pista falta en el box score, ningún cambio
-  es imposible (sale quien no está o entra quien ya está), ningún cambio oficial cae a mitad de un tramo y nadie
-  aparece en una jugada de pista (como autor, asistente, taponador, ladrón, quien recibe la falta o disputa el salto)
-  sin estar en el quinteto de su equipo, salvo en el instante de un cambio (ver `off_lineup_games`).
+  cambio, y cada uno tiene a veces algún error suelto); ningún jugador en pista falta en el box score, ningún cambio es
+  imposible (sale quien no está o entra quien ya está), en la versión de la rotación ningún cambio oficial cae a mitad
+  de un tramo (en la del jugada a jugada no se mira: sus cambios pueden ir unos segundos desplazados respecto a los
+  oficiales, como en toda la temporada regular) y nadie aparece en una jugada de pista (como autor, asistente,
+  taponador, ladrón, quien recibe la falta o disputa el salto) sin estar en el quinteto de su equipo, salvo en el
+  instante de un cambio (ver `off_lineup_games`).
 - `possessions_validated`: se cumplen las dos condiciones: las posesiones de cada equipo difieren como mucho un
   `POSS_TOLERANCE` (8 %, incluido) de sus posesiones oficiales (playoffs y play-in) o, si no las hay, de la estimación
-  del box score del equipo (tiros de campo − rebotes ofensivos + pérdidas + 0,44 · tiros libres), y el total de los dos equipos en el partido difiere como mucho en tantas
-  posesiones como periodos se jugaron (no se mira cada periodo por separado). En 2021-22
+  del box score del equipo (tiros de campo − rebotes ofensivos + pérdidas + 0,44 · tiros libres), y el total de los dos
+  equipos en el partido difiere como mucho en tantas posesiones como periodos se jugaron (no se mira cada periodo por
+  separado). En 2021-22
   se cuentan ~2 por equipo y partido (~2 %) menos que los cambios de la columna `possession` del formato moderno; unas
   tres cuartas partes de esa diferencia son rachas de esa columna sin ninguna jugada (solo tiempos muertos, cambios o
   el final del periodo).
@@ -847,7 +853,8 @@ def fill_starters(starters: pd.DataFrame, periods: pd.DataFrame, active: pd.Data
 def load_official(folder: Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Rotación oficial (game_id, team, person, in_s, out_s, pt_diff; en segundos desde el inicio del partido) y
     posesiones oficiales (game_id, team, possessions) de Bronze (`src/ingestion/download_nba_rotations.py`). Vacías si
-    no se han descargado. Se quitan los ratos sin duración."""
+    no se han descargado. Se conservan los ratos sin duración: algunos traen +/- y cuentan en su suma
+    (`validate_games`); quién está en pista (`rotation_lineups`, `official_credit`) se mira sin ellos."""
     folder = folder or paths.NBA_API_GAMES
     rot = pd.DataFrame(columns=["game_id", "team", "person", "in_s", "out_s", "pt_diff"])
     poss = pd.DataFrame(columns=["game_id", "team", "possessions"])
@@ -855,9 +862,9 @@ def load_official(folder: Path | None = None) -> tuple[pd.DataFrame, pd.DataFram
         r = pd.read_parquet(folder / "game_rotation.parquet")
         rot = pd.DataFrame({"game_id": r["game_id"].astype(str).str.zfill(10), "team": r["team_id"].astype("int64"),
                             "person": r["person_id"].astype("int64"),
-                            "in_s": r["in_time_real"].astype(float) / 10, "out_s": r["out_time_real"].astype(float) / 10,
-                            "pt_diff": r["pt_diff"].astype(float)})
-        rot = rot[rot["out_s"] > rot["in_s"]].reset_index(drop=True)
+                            "in_s": r["in_time_real"].astype(float) / 10,
+                            "out_s": r["out_time_real"].astype(float) / 10,
+                            "pt_diff": r["pt_diff"].astype(float).fillna(0)})
     if (folder / "team_possessions.parquet").exists():
         p = pd.read_parquet(folder / "team_possessions.parquet")
         poss = pd.DataFrame({"game_id": p["game_id"].astype(str).str.zfill(10), "team": p["team_id"].astype("int64"),
@@ -872,7 +879,8 @@ def alias_teams(df: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
     home, away = df["game_id"].map(g["home_id"]), df["game_id"].map(g["away_id"])
     team = df["team"].copy()
     for old_id, new_id in TEAM_ID_ALIASES.items():
-        fix = (team.eq(old_id) & (home.eq(new_id) | away.eq(new_id)) & ~(home.eq(old_id) | away.eq(old_id))).fillna(False)
+        fix = (team.eq(old_id) & (home.eq(new_id) | away.eq(new_id))
+               & ~(home.eq(old_id) | away.eq(old_id))).fillna(False)
         team[fix.astype(bool)] = new_id
     return df.assign(team=team)
 
@@ -880,7 +888,8 @@ def alias_teams(df: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
 def rotation_games(rot: pd.DataFrame, games: pd.DataFrame, ends: pd.Series | None = None) -> set:
     """Partidos cuya rotación oficial es coherente: de sus dos equipos (y de ninguno más), con cinco jugadores por
     equipo en todo momento desde el inicio y, si se da `ends` (game_id → segundo final del partido), hasta el final.
-    En unos pocos partidos la rotación tiene huecos o ratos solapados; en esos mandan los quintetos del jugada a jugada."""
+    En unos pocos partidos la rotación tiene huecos o ratos solapados; en esos mandan los quintetos del jugada a
+    jugada."""
     if rot.empty:
         return set()
     g = games.set_index("game_id")
@@ -920,22 +929,26 @@ def rotation_lineups(rot: pd.DataFrame, times: pd.DataFrame, games: pd.DataFrame
     """Quinteto oficial de cada tramo (game_id, period, seg, home, away como frozenset, y `bad`): quien está en pista
     según la rotación en el centro del tramo. Un tramo que no dura nada está entre dos tandas de cambios del mismo
     instante, que la rotación no ordena: su quinteto es el de justo antes de ese instante con los cambios del jugada a
-    jugada hasta el tramo (`subs`: game_id, period, seg, team, sub_in, sub_out) que la rotación confirma; si así no
-    salen cinco por equipo, o sin `subs`, el de tras los cambios. `bad` = 1 si un cambio oficial cae dentro del
-    tramo: falta en el jugada a jugada y el quinteto cambia a mitad del tramo. `times`: game_id, period, seg, start,
-    end (`segment_times`)."""
+    jugada hasta el tramo (`subs`: game_id, period, seg, team, sub_in, sub_out) que la rotación confirma (en el último
+    instante del partido, cuando la rotación ya no tiene a nadie en pista, sin confirmar); si así no salen cinco por
+    equipo, o sin `subs`, el de tras los cambios. `bad`: cuántos cambios oficiales caen dentro del tramo (faltan en
+    el jugada a jugada y el quinteto cambia a mitad del tramo). `times`: game_id, period, seg, start, end
+    (`segment_times`). Los ratos sin duración de la rotación no cuentan."""
     keys = ["game_id", "period", "seg"]
     g = games.set_index("game_id")
+    rot = rot[rot["out_s"] > rot["in_s"]]
     t = times[keys + ["start", "end"]].reset_index(drop=True)
     zero = (t["end"] <= t["start"]).to_numpy()
     out = _on_court(rot, t.assign(at=np.where(zero, t["start"], (t["start"] + t["end"]) / 2)), g)
     if subs is not None and zero.any():
         before = _on_court(rot, t[zero].assign(at=t.loc[zero, "start"] - 5 * TIME_EPS), g)
         by_seg = {k: v for k, v in subs.groupby(keys)}
+        by_game = dict(tuple(t.groupby("game_id")))
         for i, b in zip(np.flatnonzero(zero), before.itertuples(index=False)):
             r = t.iloc[i]
-            same = t[t["game_id"].eq(r["game_id"]) & t["period"].eq(r["period"]) & t["seg"].le(r["seg"])
-                     & (t["start"] - r["start"]).abs().le(TIME_EPS)]
+            tg = by_game[r["game_id"]]
+            same = tg[tg["period"].eq(r["period"]) & tg["seg"].le(r["seg"])
+                      & (tg["start"] - r["start"]).abs().le(TIME_EPS)]
             moves = [by_seg[k] for k in zip(same["game_id"], same["period"], same["seg"]) if k in by_seg]
             moves = pd.concat(moves) if moves else subs.iloc[:0]
             fixed = {}
@@ -944,9 +957,9 @@ def rotation_lineups(rot: pd.DataFrame, times: pd.DataFrame, games: pd.DataFrame
                 was, now = getattr(b, s), out.at[i, s]
                 lineup = set(was)
                 for m in moves[moves["team"].eq(team)].itertuples(index=False):
-                    if m.sub_out in was - now:
+                    if not pd.isna(m.sub_out) and m.sub_out in was and (not now or m.sub_out not in now):
                         lineup.discard(m.sub_out)
-                    if m.sub_in in now - was:
+                    if not pd.isna(m.sub_in) and m.sub_in not in was and (not now or m.sub_in in now):
                         lineup.add(m.sub_in)
                 fixed[s] = frozenset(lineup)
             if all(len(v) == 5 for v in fixed.values()):
@@ -967,7 +980,9 @@ def official_credit(ev: pd.DataFrame, segs: pd.DataFrame, rot: pd.DataFrame, gam
     instante en que acaba un tramo y empiezan otros (o su tramo de crédito, si es un tiro libre) puede ir a cualquiera
     de ellos: se mueve la que acerca más el +/- de cada jugador en cada uno de sus ratos en pista al de la rotación
     oficial (`pt_diff`), una a una mientras alguna mejore. `segs`: tramos con sus quintetos (game_id, period, seg,
-    start, end, home, away); `rot`: rotación oficial (`load_official`) de los mismos partidos."""
+    start, end, home, away); `rot`: rotación oficial (`load_official`) de los mismos partidos (sus ratos sin duración
+    no cuentan)."""
+    rot = rot[rot["out_s"] > rot["in_s"]]
     credit = ev["credit_seg"].copy()
     pts = play_points(ev)
     q = (pts["home_pts"] - pts["away_pts"]).astype(float)
@@ -1217,6 +1232,27 @@ COLUMNS = (
 )
 
 
+def postseason_official(rotation: pd.DataFrame, official: pd.DataFrame,
+                        games: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """La rotación y las posesiones oficiales (`load_official`) solo de los partidos de playoffs y play-in de `games`
+    (game_id, season, season_type), aunque Bronze tenga más. Sin ninguna, falla: Bronze sin descargar, y los quintetos
+    de playoffs saldrían peor sin que nada lo dijera. Avisa de los partidos de playoffs y play-in de temporadas
+    acabadas a los que les falta alguna de las dos."""
+    post = games[games["season_type"].ne("regular")]
+    ids = set(post["game_id"])
+    rotation, official = rotation[rotation["game_id"].isin(ids)], official[official["game_id"].isin(ids)]
+    if not post.empty and rotation.empty:
+        raise FileNotFoundError(f"Falta la rotación oficial de playoffs y play-in en {paths.NBA_API_GAMES}: descárgala "
+                                "con `python -m src.ingestion.download_nba_rotations` (unas 2 horas)")
+    done = post.loc[post["season"].le(paths.LAST_COMPLETE_SEASON), "game_id"]
+    missing = sorted(set(done) - (set(rotation["game_id"]) & set(official["game_id"])))
+    if missing:
+        print(f"     AVISO: {len(missing):,} partidos de playoffs y play-in de temporadas acabadas sin rotación o "
+              f"posesiones oficiales ({', '.join(missing[:5])}{'...' if len(missing) > 5 else ''}): vuelve a "
+              "ejecutar la descarga")
+    return rotation, official
+
+
 def build_lineup_stints(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     games = con.execute("""
         SELECT game_id, season, season_type, game_date, home_franchise_id AS home_id, away_franchise_id AS away_id,
@@ -1228,7 +1264,7 @@ def build_lineup_stints(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     team_box = con.execute("SELECT game_id, franchise_id, fga, orb, tov, fta FROM silver_team_games WHERE season >= ?",
                            [FIRST_LINEUP_SEASON]).df()
     xref = dict(con.execute("SELECT nba_person_id, player_id FROM xref_players").fetchall())
-    rotation, official = load_official()
+    rotation, official = postseason_official(*load_official(), games)
     print(f"     rotación oficial: {rotation['game_id'].nunique():,} partidos; posesiones oficiales: "
           f"{official['game_id'].nunique():,} partidos")
     register_wyatt(con)

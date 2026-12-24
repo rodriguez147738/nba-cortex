@@ -1,10 +1,9 @@
 """Tests unitarios de la descarga de la rotación y las posesiones oficiales (T-38): sin red ni datos."""
 from __future__ import annotations
 
-import json
-
 import pandas as pd
 import pytest
+import requests
 
 from src.ingestion import download_nba_rotations as D
 
@@ -23,7 +22,8 @@ def _rotation(gid: str = "0042200103") -> dict:
 def _advanced(gid: str = "0042200103") -> dict:
     """Respuesta de BoxScoreAdvancedV3 (solo lo que se lee)."""
     def team(tid, tri, poss):
-        return {"teamId": tid, "teamTricode": tri, "statistics": {"minutes": "240:00", "possessions": poss, "pace": 98.4}}
+        return {"teamId": tid, "teamTricode": tri,
+                "statistics": {"minutes": "240:00", "possessions": poss, "pace": 98.4}}
     return {"boxScoreAdvanced": {"gameId": gid, "homeTeam": team(1610612748, "MIA", 98),
                                  "awayTeam": team(1610612749, "MIL", 97)}}
 
@@ -73,10 +73,10 @@ def test_cached_downloads_once_and_retries_errors(tmp_path):
 
     def broken(kind, gid):
         calls.append((kind, gid))
-        raise TimeoutError("sin respuesta")
+        raise requests.ConnectionError("sin respuesta")
 
     data, how = D.cached(tmp_path, "advanced", "0042200103", broken, retries=2, pause=0)
-    assert data is None and how.startswith("error: TimeoutError") and len(calls) == 3
+    assert data is None and how.startswith("error: ConnectionError") and len(calls) == 3
     assert not (tmp_path / "advanced" / "0042200103.json").exists()   # un error no se guarda: se reintenta luego
 
     (tmp_path / "rotation" / "0042200103.json").write_text('{"resultSets": [', encoding="utf-8")   # cortado a medias
@@ -85,18 +85,51 @@ def test_cached_downloads_once_and_retries_errors(tmp_path):
     assert not list((tmp_path / "rotation").glob("*.tmp"))
 
 
-def test_download_writes_the_three_tables(tmp_path):
-    def fetch(kind, gid):
-        if gid == "0049600044":                   # sin rotación (respuesta vacía)
-            return {"resultSets": []} if kind == "rotation" else _advanced(gid)
-        return _rotation(gid) if kind == "rotation" else _advanced(gid)
+def test_cached_does_not_retry_programming_errors(tmp_path):
+    calls = []
 
-    out = D.download(["0042200103", "0049600044"], tmp_path / "out", tmp_path / "cache", fetch, pause=0)
+    def buggy(kind, gid):
+        calls.append(gid)
+        raise TypeError("argumento que no existe")
+
+    with pytest.raises(TypeError):
+        D.cached(tmp_path, "rotation", "0042200103", buggy, retries=3, pause=0)
+    assert len(calls) == 1
+
+
+def _fetch_ok(kind, gid):
+    if gid == "0049600044" and kind == "rotation":      # sin rotación (respuesta vacía)
+        return {"resultSets": []}
+    return _rotation(gid) if kind == "rotation" else _advanced(gid)
+
+
+def test_download_writes_the_three_tables(tmp_path):
+    out = D.download(["0042200103", "0049600044"], tmp_path / "out", tmp_path / "cache", _fetch_ok, pause=0)
     for name in ("game_rotation", "team_possessions", "download_status"):
         assert (tmp_path / "out" / f"{name}.parquet").exists()
     assert out["game_rotation"]["game_id"].unique().tolist() == ["0042200103"]
     assert len(out["team_possessions"]) == 4
     status = out["download_status"].set_index(["game_id", "kind"])["status"]
     assert status[("0049600044", "rotation")] == "vacía" and status[("0042200103", "rotation")] == "descargado"
-    cached = json.loads((tmp_path / "cache" / "rotation" / "0049600044.json").read_text(encoding="utf-8"))
-    assert cached == {"resultSets": []}
+    # la respuesta vacía no se queda en la caché: la próxima descarga la vuelve a pedir
+    assert not (tmp_path / "cache" / "rotation" / "0049600044.json").exists()
+    assert (tmp_path / "cache" / "advanced" / "0049600044.json").exists()
+
+
+def test_partial_download_keeps_the_other_seasons(tmp_path):
+    """Volver a descargar solo una temporada (`--first 2023`) no borra de los parquet las demás que hay en la caché."""
+    D.download(["0042200103", "0049600044"], tmp_path / "out", tmp_path / "cache", _fetch_ok, pause=0)
+    out = D.download(["0042200103"], tmp_path / "out", tmp_path / "cache", _fetch_ok, pause=0)
+    assert sorted(out["team_possessions"]["game_id"].unique()) == ["0042200103", "0049600044"]
+    status = out["download_status"].set_index(["game_id", "kind"])["status"]
+    assert status[("0042200103", "advanced")] == "cache" and status[("0049600044", "advanced")] == "cache"
+
+
+def test_download_stops_after_consecutive_failures(tmp_path):
+    def down(kind, gid):
+        raise requests.Timeout("stats.nba.com no responde")
+
+    with pytest.raises(RuntimeError, match="2 partidos seguidos con error"):
+        D.download(["0042200101", "0042200102", "0042200103"], tmp_path / "out", tmp_path / "cache", down, pause=0,
+                   max_failed=2)
+    assert not (tmp_path / "out").exists()

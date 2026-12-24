@@ -118,8 +118,10 @@ Inventario completo y verificado de todos los archivos descargados en el proyect
 ## 5c. `nba_api_games/` (rotación y posesiones oficiales por partido, `src/ingestion/download_nba_rotations.py`)
 
 > De stats.nba.com vía nba_api, para cada partido de playoffs y play-in de 1997 a 2026 (los 2.477 de `Games.csv` de
-> Eoin; ninguno vacío ni con error). Caché de respuestas JSON en `_cache/` (la descarga se puede cortar y retomar), con
-> 1 petición por segundo; tarda unas 2 horas. Se usa en los quintetos en pista (`silver.lineup_stints`, T-38).
+> Eoin; ninguno vacío ni con error). Caché de respuestas JSON en `_cache/` (la descarga se puede cortar y retomar; una
+> respuesta vacía no se guarda, para volver a pedirla), con 1 petición por segundo; tarda unas 2 horas. Los parquet se
+> rehacen siempre con toda la caché, así que descargar solo unas temporadas (`--first`/`--last`) no borra las demás.
+> Se usa en los quintetos en pista (`silver.lineup_stints`, T-38): sin esta carpeta, el pipeline falla.
 
 | Archivo | Años disponibles | Filas | Qué contiene |
 | :--- | :---: | :---: | :--- |
