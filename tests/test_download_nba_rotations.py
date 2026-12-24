@@ -133,3 +133,45 @@ def test_download_stops_after_consecutive_failures(tmp_path):
         D.download(["0042200101", "0042200102", "0042200103"], tmp_path / "out", tmp_path / "cache", down, pause=0,
                    max_failed=2)
     assert not (tmp_path / "out").exists()
+
+
+def _one_team() -> dict:
+    """GameRotation con solo el equipo visitante."""
+    return {"resultSets": [rs for rs in _rotation()["resultSets"] if rs["name"] == "AwayTeam"]}
+
+
+def test_cached_retries_incomplete_responses_and_does_not_keep_them(tmp_path):
+    """Una respuesta sin uno de los dos equipos o de otro partido no se guarda: se reintenta (Codex y Antigravity,
+    ronda 9)."""
+    answers = [_one_team(), _rotation("0042200101"), _rotation()]
+    data, how = D.cached(tmp_path, "rotation", "0042200103", lambda kind, gid: answers.pop(0), retries=3, pause=0)
+    assert how == "descargado" and data == _rotation() and not answers
+    data, how = D.cached(tmp_path, "advanced", "0042200103", lambda kind, gid: _advanced("0042200101"), retries=2,
+                         pause=0)
+    assert data is None and how.startswith("error: respuesta incompleta")
+    assert not (tmp_path / "advanced" / "0042200103.json").exists()
+
+
+@pytest.mark.parametrize("bad", ['{"resultSets": [{"name": "HomeTeam", "rowSet": []}]}',   # sin cabeceras
+                                 '["no es un objeto"]'])
+def test_cached_downloads_again_a_cached_response_that_cannot_be_read(tmp_path, bad):
+    (tmp_path / "rotation").mkdir()
+    (tmp_path / "rotation" / "0042200103.json").write_text(bad, encoding="utf-8")
+    data, how = D.cached(tmp_path, "rotation", "0042200103", lambda kind, gid: _rotation(gid), pause=0)
+    assert how == "descargado" and data == _rotation()
+
+
+def test_download_with_another_cache_keeps_what_bronze_already_had(tmp_path):
+    """Bronze hecho desde una caché (`--cache-dir`) y después una temporada con la suya, vacía: los parquet conservan
+    los partidos de las demás temporadas (Codex, ronda 9)."""
+    def both(kind, gid):
+        return _rotation(gid) if kind == "rotation" else _advanced(gid)
+
+    D.download(["0042200103", "0049600044"], tmp_path / "out", tmp_path / "private", both, pause=0)
+    out = D.download(["0042200103"], tmp_path / "out", tmp_path / "out" / "_cache", both, pause=0)
+    for name in ("game_rotation", "team_possessions"):
+        saved = pd.read_parquet(tmp_path / "out" / f"{name}.parquet")
+        assert len(out[name]) == len(saved) == 4                     # dos filas por partido, sin repetir 0042200103
+        assert sorted(saved["game_id"].unique()) == ["0042200103", "0049600044"]
+    status = out["download_status"].set_index(["game_id", "kind"])["status"]
+    assert status[("0042200103", "rotation")] == "descargado" and status[("0049600044", "rotation")] == "descargado"

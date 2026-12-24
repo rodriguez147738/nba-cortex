@@ -976,7 +976,7 @@ def test_lineup_stints(gold):
     assert first == 1
     # cobertura (partidos con tramos / partidos de fact_game) y validación. Medido en 1997-2027: cobertura 99,76 %
     # (faltan 3 sin jugada a jugada, 15 con un marcador que no cuadra y 73 con un cambio sin resolver, todos de la
-    # regular); game_validated 98,5 % y possessions_validated 99,0 %. Mínimos de la regular: 93,5 % y 98,1 %
+    # regular); game_validated 98,4 % y possessions_validated 99,0 %. Mínimos de la regular: 93,4 % y 98,1 %
     games = """SELECT g.season, g.season_type, s.game_id IS NOT NULL AS covered, s.game_validated AS gv,
                       s.possessions_validated AS pv
                FROM fact_game g LEFT JOIN (SELECT DISTINCT game_id, game_validated, possessions_validated
@@ -993,9 +993,10 @@ def test_lineup_stints(gold):
                                                             OR AVG(pv::INT) < 0.8))""")
     assert low == []
     # playoffs y play-in de las temporadas acabadas, con la rotación y las posesiones oficiales (Bronze
-    # nba_api_games/): medido, 2.475 de 2.477 partidos con tramos (a 0041900305 y 0051900111 les falta el jugada a
-    # jugada) y las dos validaciones en 2.464 (99,6 %); el peor año, 2022-23, con 79 de 84. Sin la rotación oficial
-    # (Bronze sin descargar) eran 2.380 de 2.471 (96,3 %) y 2000-01 se quedaba en 59 de 71: este test lo detecta
+    # nba_api_games/): medido, 2.475 de 2.477 partidos con tramos (a 0051900111 le falta el jugada a jugada y el de
+    # 0041900305 está cortado) y las dos validaciones en 2.461 (99,4 %; 3 de los 14 que fallan, por un jugador que
+    # sigue en pista tras su expulsión); el peor año, 2022-23, con 85 de 90. Sin la rotación oficial (Bronze sin
+    # descargar) eran 2.380 de 2.471 (96,3 %) y 2000-01 se quedaba en 59 de 71: este test lo detecta
     post = f"""SELECT season, covered, gv AND pv AS ok FROM ({games})
                WHERE season_type <> 'regular' AND season <= {paths.LAST_COMPLETE_SEASON}"""
     covered, ok = q(gold, f"SELECT AVG(covered::INT), AVG(ok::INT) FILTER (WHERE covered) FROM ({post})")[0]

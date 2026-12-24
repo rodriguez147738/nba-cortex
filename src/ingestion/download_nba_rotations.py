@@ -6,9 +6,10 @@ Por partido, dos consultas:
     puntos y su +/- en ese rato. Es la rotación de la NBA, independiente del jugada a jugada.
   - BoxScoreAdvancedV3: las posesiones oficiales de cada equipo (la V2 ya no devuelve datos).
 
-Los partidos salen de `Games.csv` de Eoin (Bronze). Cada respuesta se guarda tal cual en `_cache/` (JSON por partido;
-la descarga se puede cortar y retomar; una respuesta vacía no se guarda, para volver a pedirla) y al final se combinan,
-con todo lo que hay en la caché (también lo de descargas anteriores de otras temporadas), en dos parquet:
+Los partidos salen de `Games.csv` de Eoin (Bronze). Cada respuesta completa (del partido pedido y con sus dos
+equipos) se guarda tal cual en `_cache/` (JSON por partido; la descarga se puede cortar y retomar; una respuesta vacía
+no se guarda, para volver a pedirla) y al final se combinan, con todo lo que hay en la caché (también lo de descargas
+anteriores de otras temporadas) y lo que ya tenían los parquet de los partidos que no están en ella, en dos parquet:
   - game_rotation.parquet: una fila por entrada de un jugador (game_id, team_id, person_id, entrada y salida en
     décimas, puntos, pt_diff)
   - team_possessions.parquet: una fila por equipo y partido (game_id, team_id, possessions, pace, minutes)
@@ -39,6 +40,8 @@ MAX_FAILED_GAMES = 10  # partidos seguidos con error tras los que se para la des
 # fallos que se reintentan: de red o HTTP (requests, que usa nba_api) y respuestas que no se pueden leer (JSON roto o
 # sin las claves esperadas). Un error de programación o de entorno (ImportError, TypeError...) sale enseguida.
 RETRY_ERRORS = (requests.RequestException, ValueError, KeyError, TimeoutError, ConnectionError)
+# una respuesta que no tiene la forma esperada, de otro partido o sin uno de los dos equipos (`complete`)
+BAD_RESPONSE = (ValueError, KeyError, TypeError)
 ROTATION_COLS = ["game_id", "team_id", "person_id", "player_first", "player_last", "in_time_real", "out_time_real",
                  "player_pts", "pt_diff", "usg_pct"]
 POSSESSION_COLS = ["game_id", "team_id", "team_tricode", "is_home", "minutes", "possessions", "pace"]
@@ -80,8 +83,9 @@ def parse_possessions(data: dict) -> pd.DataFrame:
         if not team.get("teamId") or stats.get("possessions") is None:
             continue
         rows.append({"game_id": box.get("gameId"), "team_id": int(team["teamId"]),
-                     "team_tricode": team.get("teamTricode"), "is_home": side == "homeTeam", "minutes": stats.get("minutes"),
-                     "possessions": float(stats["possessions"]), "pace": stats.get("pace")})
+                     "team_tricode": team.get("teamTricode"), "is_home": side == "homeTeam",
+                     "minutes": stats.get("minutes"), "possessions": float(stats["possessions"]),
+                     "pace": stats.get("pace")})
     return pd.DataFrame(rows, columns=POSSESSION_COLS)
 
 
@@ -92,18 +96,42 @@ def _fetch(kind: str, game_id: str) -> dict:
     return boxscoreadvancedv3.BoxScoreAdvancedV3(game_id=game_id, timeout=60).get_dict()
 
 
+PARSERS: dict[str, Callable[[dict], pd.DataFrame]] = {"rotation": parse_rotation, "advanced": parse_possessions}
+
+
+def complete(kind: str, game_id: str, data: dict) -> pd.DataFrame:
+    """Lo que trae una respuesta (`PARSERS`): vacío si el partido no tiene datos; si no, tiene que ser del partido
+    pedido y traer sus dos equipos. Si no, o si no tiene la forma esperada, `BAD_RESPONSE` (se reintenta)."""
+    if not isinstance(data, dict):
+        raise TypeError("la respuesta no es un objeto JSON")
+    df = PARSERS[kind](data)
+    if df.empty:
+        return df
+    ids = set(df["game_id"].astype(str).str.zfill(10))
+    if ids != {game_id}:
+        raise ValueError(f"respuesta de otro partido ({', '.join(sorted(ids))})")
+    if df["team_id"].nunique() != 2:
+        raise ValueError(f"respuesta con {df['team_id'].nunique()} equipo(s) en lugar de 2")
+    return df
+
+
 def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dict] = _fetch,
            retries: int = 3, pause: float = PAUSE) -> tuple[dict | None, str]:
-    """La respuesta de una consulta, de la caché o descargada (y guardada). Devuelve (respuesta, estado). Se escribe
-    en un fichero temporal que luego se renombra, para que un corte no deje en la caché un JSON a medias; uno que no
-    se pueda leer se vuelve a descargar. Solo se reintentan los fallos de red, HTTP o de una respuesta que no se
-    puede leer (`RETRY_ERRORS`), con esperas crecientes entre intentos; cualquier otro error sale enseguida."""
+    """La respuesta de una consulta, de la caché o descargada (y guardada). Devuelve (respuesta, estado). Solo se
+    guarda una respuesta completa (`complete`), en un fichero temporal que luego se renombra, para que un corte no deje
+    en la caché un JSON a medias; una de la caché que no se pueda leer o no esté completa se vuelve a descargar. Una
+    vacía (el partido no tiene esos datos) no se guarda, para volver a pedirla la próxima vez. Solo se reintentan los
+    fallos de red o HTTP (`RETRY_ERRORS`) y las respuestas incompletas o que no se pueden leer, con esperas
+    crecientes entre intentos; cualquier otro error de la consulta sale enseguida."""
     path = cache / kind / f"{game_id}.json"
     if path.exists():
         try:
-            return json.loads(path.read_text(encoding="utf-8")), "cache"
-        except ValueError:
-            path.unlink()
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not complete(kind, game_id, data).empty:
+                return data, "cache"
+        except BAD_RESPONSE:
+            pass
+        path.unlink()
     error = ""
     for attempt in range(retries):
         time.sleep(pause * (1 if attempt == 0 else 5 * attempt))
@@ -112,6 +140,13 @@ def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dic
         except RETRY_ERRORS as exc:
             error = f"{type(exc).__name__}: {str(exc)[:200]}"
             continue
+        try:
+            empty = complete(kind, game_id, data).empty
+        except BAD_RESPONSE as exc:
+            error = f"respuesta incompleta ({type(exc).__name__}: {str(exc)[:200]})"
+            continue
+        if empty:
+            return data, "vacía"
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
@@ -120,24 +155,38 @@ def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dic
     return None, f"error: {error}"
 
 
-KINDS = (("rotation", parse_rotation), ("advanced", parse_possessions))
+def keep_previous(result: dict[str, pd.DataFrame], out: Path) -> dict[str, pd.DataFrame]:
+    """Añade a cada tabla las filas de su parquet en `out` de los partidos (en el estado, de las consultas) que esta
+    vez no salen: con otra caché (`--cache-dir`) o con una respuesta que esta vez falla, Bronze no pierde lo que ya
+    tenía."""
+    merged = {}
+    for name, df in result.items():
+        path = out / f"{name}.parquet"
+        if path.exists():
+            old = pd.read_parquet(path)
+            if name == "download_status":
+                key = ["game_id", "kind"]
+                keep = ~pd.MultiIndex.from_frame(old[key]).isin(pd.MultiIndex.from_frame(df[key]))
+            else:
+                keep = ~old["game_id"].isin(set(df["game_id"]))
+            if keep.any():
+                df = old[keep].reset_index(drop=True) if df.empty else pd.concat([df, old[keep]], ignore_index=True)
+        merged[name] = df
+    return merged
 
 
 def download(ids: list[str], out: Path, cache: Path, fetch: Callable[[str, str], dict] = _fetch,
              pause: float = PAUSE, max_failed: int = MAX_FAILED_GAMES) -> dict[str, pd.DataFrame]:
     """Descarga (o lee de la caché) las dos consultas de cada partido de `ids` y escribe en `out` los tres parquet con
-    TODO lo que hay en la caché, no solo con `ids`: una descarga parcial (`--first`/`--last`) no borra las demás
-    temporadas. Una respuesta vacía no se queda en la caché, para volver a pedirla la próxima vez. Para (la caché se
+    TODO lo que hay en la caché, no solo con `ids` (una descarga parcial, `--first`/`--last`, no borra las demás
+    temporadas), y con lo que ya tenían de los partidos que no están en la caché (`keep_previous`). Para (la caché se
     conserva) tras `max_failed` partidos seguidos con error: stats.nba.com no responde o bloquea las consultas."""
     status: dict[tuple[str, str], str] = {}
     failed = 0
     for n, gid in enumerate(ids, 1):
         errors = 0
-        for kind, parse in KINDS:
-            data, how = cached(cache, kind, gid, fetch, pause=pause)
-            if data is not None and parse(data).empty:
-                (cache / kind / f"{gid}.json").unlink(missing_ok=True)
-                how = "vacía"
+        for kind in PARSERS:
+            _, how = cached(cache, kind, gid, fetch, pause=pause)
             errors += how.startswith("error")
             status[(gid, kind)] = how
         failed = failed + 1 if errors else 0
@@ -146,14 +195,14 @@ def download(ids: list[str], out: Path, cache: Path, fetch: Callable[[str, str],
                                "responde; vuelve a ejecutar la descarga más tarde (lo descargado sigue en la caché)")
         if n % 50 == 0 or n == len(ids):
             print(f"  {n}/{len(ids)} partidos", flush=True)
-    tables: dict[str, list[pd.DataFrame]] = {kind: [] for kind, _ in KINDS}
+    tables: dict[str, list[pd.DataFrame]] = {kind: [] for kind in PARSERS}
     rows = []
-    for kind, parse in KINDS:
+    for kind in PARSERS:
         for path in sorted((cache / kind).glob("*.json")):
             try:
-                df = parse(json.loads(path.read_text(encoding="utf-8")))
-            except ValueError:
-                df, how = pd.DataFrame(), "error: JSON ilegible en la caché"
+                df = complete(kind, path.stem, json.loads(path.read_text(encoding="utf-8")))
+            except BAD_RESPONSE:
+                df, how = pd.DataFrame(), "error: JSON ilegible o incompleto en la caché"
             else:
                 how = status.get((path.stem, kind), "cache")
             tables[kind] += [df] if not df.empty else []
@@ -161,13 +210,13 @@ def download(ids: list[str], out: Path, cache: Path, fetch: Callable[[str, str],
     rows += [{"game_id": gid, "kind": kind, "status": how, "rows": 0} for (gid, kind), how in status.items()
              if how == "vacía" or how.startswith("error")]
     out.mkdir(parents=True, exist_ok=True)
-    result = {
+    result = keep_previous({
         "game_rotation": (pd.concat(tables["rotation"], ignore_index=True) if tables["rotation"]
                           else pd.DataFrame(columns=ROTATION_COLS)),
         "team_possessions": (pd.concat(tables["advanced"], ignore_index=True) if tables["advanced"]
                              else pd.DataFrame(columns=POSSESSION_COLS)),
         "download_status": pd.DataFrame(rows, columns=["game_id", "kind", "status", "rows"]),
-    }
+    }, out)
     for name, df in result.items():
         df.to_parquet(out / f"{name}.parquet", index=False)
     return result

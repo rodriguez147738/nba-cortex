@@ -13,6 +13,8 @@ from src.silver.lineups import (
     load_official,
     match_player_name,
     merge_segments,
+    merge_spells,
+    official_credit,
     possession_credit,
     possession_ends,
     postseason_official,
@@ -447,12 +449,14 @@ def test_merge_segments():
 
 # --- Partido completo --------------------------------------------------------------------------------------------------
 
-def _game(old_format: bool, late_play: str | None = None, team_tov: int | None = None):
+def _game(old_format: bool, late_play: str | None = None, team_tov: int | None = None,
+          ejected: float | None = None):
     """Un periodo: canasta local; falta visitante, cambio local (15 por 16) y dos tiros libres anotados; triple
     visitante. Los tiros libres son del primer tramo, aunque se lancen después del cambio. Con `late_play`, 15
     aparece cuando ya no está en pista: en una jugada suya a mitad del segundo tramo ("own"), recibiendo una falta a
     mitad del segundo tramo ("drawn", solo en `people`) o en una jugada suya justo al final del periodo ("end"). Con
-    `team_tov`, una pérdida de equipo (sin jugador) con ese ID de equipo al final."""
+    `team_tov`, una pérdida de equipo (sin jugador) con ese ID de equipo al final. Con `ejected` (100 o 200), 15 es
+    expulsado en ese instante."""
     fmt = {"v3": not old_format, "paired": not old_format}
     starters = [_ev("court", 1, HOME, p, **fmt) for p in (11, 12, 13, 14, 15)]
     starters += [_ev("court", 1, AWAY, p, **fmt) for p in (21, 22, 23, 24, 25)]
@@ -460,9 +464,11 @@ def _game(old_format: bool, late_play: str | None = None, team_tov: int | None =
         sub = [_ev("sub", 200, HOME, 15, sub_out=15, sub_in_name="J. Smith", **fmt)]
     else:
         sub = [_ev("sub", 200, HOME, 15, sub_out=15, **fmt), _ev("sub", 200, HOME, 16, sub_in=16, **fmt)]
-    rows = starters + [_ev("fg", 100, HOME, 11, made=True, pts=2, **fmt), _ev("foul", 200, AWAY, 21, **fmt)] + sub + [
+    eject = {t: [_ev("ejection", t, HOME, 15, **fmt)] if ejected == t else [] for t in (100, 200)}
+    rows = starters + [_ev("fg", 100, HOME, 11, made=True, pts=2, **fmt)] + eject[100] + [
+        _ev("foul", 200, AWAY, 21, **fmt)] + sub + [
         _ev("ft", 200, HOME, 12, made=True, ft_n=1, ft_of=2, pts=1, **fmt),
-        _ev("ft", 200, HOME, 12, made=True, ft_n=2, ft_of=2, pts=1, **fmt),
+        _ev("ft", 200, HOME, 12, made=True, ft_n=2, ft_of=2, pts=1, **fmt), *eject[200],
     ] + {"own": [_ev("court", 300, HOME, 15, **fmt)], "drawn": [_ev("foul", 300, AWAY, 21, **fmt)]}.get(late_play, []) + [
         _ev("fg", 400, AWAY, 22, made=True, pts=3, **fmt),
     ] + ([_ev("court", 720, HOME, 15, **fmt)] if late_play == "end" else []) + (
@@ -548,6 +554,14 @@ def test_reconstruct_flags_plays_by_players_off_the_court(late_play):
     assert not stints["game_validated"].any() and stints["possessions_validated"].all()
 
 
+@pytest.mark.parametrize("ejected, validated", [(100, False), (200, True)])
+def test_a_player_on_court_after_his_ejection_invalidates_the_game(ejected, validated):
+    """15 es expulsado a los 100 s y no sale hasta el cambio de los 200 s: los minutos y el +/- cuadran, pero no puede
+    seguir en pista (Codex, ronda 9: Chriss en `0042100225`). Si lo expulsan cuando sale, vale."""
+    stints, _ = reconstruct(*_game(False, ejected=ejected))
+    assert stints["game_validated"].all() == validated and stints["possessions_validated"].all()
+
+
 def test_silent_starter_is_filled_from_the_box_score():
     """Un titular que juega el periodo entero sin registrar nada (14) no aparece en el jugada a jugada: se completa
     con quien tiene en el box score ese periodo de minutos sin explicar."""
@@ -607,6 +621,15 @@ def test_alias_teams_only_in_games_of_the_new_charlotte():
     (_rot(extra=((1610612738, 31, 0, 720, 0),)), 720.0, False),                  # un equipo que no juega
     (_rot().assign(in_s=lambda d: d["in_s"].replace(200.0, 200.04)), 720.0, True),   # sale a 200,0 y entra a 200,04
     (_rot(extra=((HOME, 19, 300, 300, 2),)), 720.0, True),                       # un rato de 0 s no cuenta
+    # cinco por equipo, pero imposibles (Codex y Antigravity, ronda 9): un rato solapado que compensa uno invertido;
+    (_rot(extra=((HOME, 17, 250, 300, 0), (HOME, 19, 300, 250, 0))), 720.0, False),
+    # 16 dos veces a la vez, en el hueco de 14;
+    (pd.concat([_rot()[lambda d: d["person"].ne(14)],
+                _rot_rows([(HOME, 14, 0, 300, 0), (HOME, 14, 400, 720, 0), (HOME, 16, 300, 400, 0)])]), 720.0, False),
+    # 11 en los dos equipos; empieza antes del partido; acaba después
+    (pd.concat([_rot()[lambda d: d["person"].ne(25)], _rot_rows([(AWAY, 11, 0, 720, -1)])]), 720.0, False),
+    (_rot().assign(in_s=lambda d: d["in_s"].replace(0.0, -5.0)), 720.0, False),
+    (_rot(), 600.0, False),
 ])
 def test_rotation_games_needs_five_per_team_from_start_to_end(rot, ends, ok):
     assert rotation_games(rot, GAMES, pd.Series({GID: ends})) == ({GID} if ok else set())
@@ -718,6 +741,71 @@ def test_zero_segment_at_the_end_of_the_game_uses_the_pbp_changes():
     assert out["away"].eq(frozenset({21, 22, 23, 24, 25})).all()
 
 
+def _subs(period, seg, out, inn):
+    return pd.DataFrame({"game_id": GID, "period": period, "seg": seg,
+                         "team": pd.array([HOME] * len(seg), dtype="Int64"),
+                         "sub_out": pd.array(out, dtype="Int64"), "sub_in": pd.array(inn, dtype="Int64")})
+
+
+@pytest.mark.parametrize("zero_spell", [True, False])
+def test_zero_segment_keeps_who_comes_in_and_goes_out_in_the_same_instant(zero_spell):
+    """Cambio de ida y vuelta con el reloj parado (Codex y Antigravity, ronda 9: Marc Gasol en `0041900216`): 15 por
+    16, una jugada (la pérdida de 16) y 16 por 15. El tramo de 0 s es de 16, con o sin su rato de 0 s en la rotación:
+    los cambios del jugada a jugada llevan del quinteto oficial de antes al de después."""
+    rot = _rot_rows([(HOME, p, 0, 720, 0) for p in (11, 12, 13, 14)] + [(HOME, 15, 0, 200, 0), (HOME, 15, 200, 720, 0)]
+                    + ([(HOME, 16, 200, 200, 0)] if zero_spell else []) + [(AWAY, p, 0, 720, 0) for p in range(21, 26)])
+    out = rotation_lineups(rot, _three_batch_times(), GAMES, _subs(1, [1, 1, 2, 2], [15, None, 16, None],
+                                                                   [None, 16, None, 15]))
+    assert out["home"].tolist() == [
+        frozenset({11, 12, 13, 14, 15}), frozenset({11, 12, 13, 14, 16}), frozenset({11, 12, 13, 14, 15})]
+
+
+def test_zero_segment_when_the_player_who_left_comes_back_for_another():
+    """15 sale por 16, una jugada, y 15 vuelve por 14, todo en el mismo instante (Codex y Antigravity, ronda 9:
+    `0052100121`): en la rotación 15 no sale nunca. El tramo de 0 s es el de 16 con 14."""
+    rot = _rot_rows([(HOME, p, 0, 720, 0) for p in (11, 12, 13, 15)] + [(HOME, 14, 0, 200, 0), (HOME, 16, 200, 720, 0)]
+                    + [(AWAY, p, 0, 720, 0) for p in range(21, 26)])
+    out = rotation_lineups(rot, _three_batch_times(), GAMES, _subs(1, [1, 1, 2, 2], [15, None, 14, None],
+                                                                   [None, 16, None, 15]))
+    assert out["home"].tolist() == [
+        frozenset({11, 12, 13, 14, 15}), frozenset({11, 12, 13, 14, 16}), frozenset({11, 12, 13, 15, 16})]
+
+
+def test_zero_segment_at_the_start_of_a_period_goes_back_from_the_lineup_after():
+    """El 2.º periodo empieza con un técnico y un cambio en el mismo instante (Antigravity, ronda 9: `0040800313`).
+    El quinteto oficial de antes es el del final del 1.º (con 17), que no vale: se va hacia atrás desde el de después
+    (con 16) deshaciendo el cambio (15 por 16)."""
+    rot = _rot_rows([(HOME, p, 0, 1440, 0) for p in (11, 12, 13, 14)] + [(HOME, 17, 0, 720, 0), (HOME, 15, 720, 720, 0),
+                                                                          (HOME, 16, 720, 1440, 0)]
+                    + [(AWAY, p, 0, 1440, 0) for p in range(21, 26)])
+    times = pd.DataFrame({"game_id": GID, "period": [1, 2, 2], "seg": [0, 0, 1], "start": [0.0, 720.0, 720.0],
+                          "end": [720.0, 720.0, 1440.0]})
+    out = rotation_lineups(rot, times, GAMES, _subs(2, [1, 1], [15, None], [None, 16]))
+    assert out["home"].tolist() == [
+        frozenset({11, 12, 13, 14, 17}), frozenset({11, 12, 13, 14, 15}), frozenset({11, 12, 13, 14, 16})]
+
+
+def test_merge_spells_joins_the_spells_of_a_player_who_goes_out_and_back_in():
+    rot = _rot_rows([(HOME, 15, 0, 200, 2), (HOME, 15, 200, 720, -1), (HOME, 16, 200, 200, 3), (HOME, 16, 400, 500, 1),
+                     (HOME, 17, 100, 300, 0), (HOME, 17, 300, 300, 4)])
+    out = merge_spells(rot).sort_values(["person", "in_s"])
+    assert out[["person", "in_s", "out_s", "pt_diff"]].values.tolist() == [
+        [15, 0, 720, 1], [16, 200, 200, 3], [16, 400, 500, 1], [17, 100, 300, 4]]
+
+
+def test_official_credit_counts_once_a_player_who_goes_out_and_back_in():
+    """Una canasta en el instante de dos tandas de cambios; 15 sale y vuelve a entrar en él (dos ratos seguidos) y está
+    en el tramo de 0 s. Sin unir sus ratos contaría en los dos a la vez, y un +/- oficial con un error (+2 en cada
+    rato) se cuadraría llevando la canasta a ese tramo (Antigravity, ronda 9). Unidos, se queda donde estaba."""
+    segs = pd.DataFrame({"game_id": GID, "period": 1, "seg": [0, 1, 2], "start": [0.0, 200.0, 200.0],
+                         "end": [200.0, 200.0, 720.0], "home": [frozenset({11, 12, 13, 14, 15})] * 3,
+                         "away": [frozenset({21, 22, 23, 24, 25})] * 3})
+    rot = _rot_rows([(HOME, p, 0, 720, 2) for p in (11, 12, 13, 14)] + [(HOME, 15, 0, 200, 2), (HOME, 15, 200, 720, 2)]
+                    + [(AWAY, p, 0, 720, -2) for p in range(21, 26)])
+    ev = _events([_ev("fg", 200, HOME, 11, made=True, pts=2)]).assign(credit_seg=0)
+    assert official_credit(ev, segs, rot, GAMES).tolist() == [0]
+
+
 def test_free_throws_between_two_batches_of_the_same_instant():
     """Falta visitante; en el mismo instante, 15 por 16, primer tiro libre, 14 por 17 y segundo tiro libre. La NBA
     da los dos tiros libres al quinteto de en medio (con 14 y 16), un tramo de 0 s: ahí van, con su posesión, y el
@@ -788,14 +876,21 @@ def test_zero_second_spells_count_in_the_official_plus_minus():
 def test_postseason_official_only_for_playoffs_and_play_in(capsys):
     games = pd.DataFrame({"game_id": ["0022500001", "0042500101", "0042500102", "0052500101"],
                           "season": 2026, "season_type": ["regular", "playoffs", "playoffs", "play_in"]})
-    rot = pd.DataFrame({"game_id": ["0022500001", "0042500101", "0052500101"], "team": HOME, "person": 11,
+    ids = ["0022500001", "0042500101", "0052500101"]
+    rot = pd.DataFrame({"game_id": ids * 2, "team": [HOME] * 3 + [AWAY] * 3, "person": [11] * 3 + [21] * 3,
                         "in_s": 0.0, "out_s": 2880.0, "pt_diff": 0.0})
-    poss = pd.DataFrame({"game_id": ["0022500001", "0042500101", "0052500101"], "team": HOME, "possessions": 98.0})
+    poss = pd.DataFrame({"game_id": ids * 2, "team": [HOME] * 3 + [AWAY] * 3, "possessions": 98.0})
     r, p = postseason_official(rot, poss, games)
-    assert sorted(r["game_id"]) == sorted(p["game_id"]) == ["0042500101", "0052500101"]   # sin la regular
+    assert sorted(set(r["game_id"])) == sorted(set(p["game_id"])) == ["0042500101", "0052500101"]   # sin la regular
     assert "AVISO: 1 partidos de playoffs y play-in" in capsys.readouterr().out             # le falta 0042500102
+    # a las posesiones de 0052500101 les falta un equipo: también avisa
+    postseason_official(rot, poss[~(poss["game_id"].eq("0052500101") & poss["team"].eq(AWAY))], games)
+    assert "AVISO: 2 partidos" in capsys.readouterr().out
+    regular = rot["game_id"].eq("0022500001")
     with pytest.raises(FileNotFoundError, match="download_nba_rotations"):
-        postseason_official(rot.iloc[:1], poss.iloc[:1], games)                           # solo hay de la regular
+        postseason_official(rot[regular], poss[regular], games)                          # solo hay de la regular
+    with pytest.raises(FileNotFoundError, match="download_nba_rotations"):
+        postseason_official(rot, poss[regular], games)                                   # faltan las posesiones
 
 
 @pytest.mark.parametrize("team_id", [HOME, OLD_CHARLOTTE])
@@ -844,6 +939,8 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
                  desc="Lee Free Throw Technical (2 PTS)", home=4, away=0),
         _pbp_row(old, 8, "Foul", "PT08M00.00S", "22", t_away, sub="Defense 3 Second", desc="T.Foul (Def. 3 Sec)"),
         _pbp_row(old, 9, "Turnover", "PT07M00.00S", "22", t_away, desc="Yue No Turnover (P1.T14)"),
+        # expulsión: tipo propio, con el expulsado (Codex, ronda 9)
+        _pbp_row(old, 10, "Ejection", "PT06M00.00S", "21", t_away, sub="Second Technical", desc="Doe Ejection"),
         # formato moderno: una fila por jugador que entra o sale
         _pbp_row(new, 1, "jumpball", "PT12M00.00S", "11", t_home, home=0, away=0,
                  jumpBallWonPersonId="11", jumpBallLostPersonId="21"),
@@ -872,6 +969,7 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         # principios de 2019-20: formato moderno con una sola fila por cambio
         _pbp_row(hybrid, 1, "substitution", "PT11M00.00S", "15", t_home, sub="out",
                  desc="[ATL] substitution O'Neale replaced by Ingles", subsInPersonId="16"),
+        _pbp_row(hybrid, 2, "ejection", "PT10M00.00S", "16", t_home, sub="other", desc="Ejection Ingles"),
     ]
     pbp = pd.DataFrame(rows).astype({"period": "int32", "actionNumber": "int32", "orderNumber": "Int64",
                                      "actionId": "int64", "scoreHome": "Int32", "scoreAway": "Int32"})
@@ -895,14 +993,15 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         ev[season] = (events.set_index("seq"), people)
 
     o, o_people = ev[1998]
-    assert o["kind"].tolist() == ["fg", "foul", "sub", "ft", "ft", "foul", "ft", "foul", "tov"]
+    assert o["kind"].tolist() == ["fg", "foul", "sub", "ft", "ft", "foul", "ft", "foul", "tov", "ejection"]
     assert not o["paired"].any() and not o["v3"].any()
     assert (o.loc[3, "sub_out"], o.loc[3, "sub_in"], o.loc[3, "sub_in_name"]) == (15, 16, "Smith")
     assert o.loc[[4, 5, 7], "made"].tolist() == [True, False, True]
     assert o.loc[[4, 5, 7], "ft_type"].tolist() == ["normal", "normal", "technical"]
     assert o.loc[[2, 6, 8], "tech_foul"].tolist() == [False, True, True]
     assert o.loc[[2, 6, 8], "court"].tolist() == [True, False, True]     # la técnica no prueba estar en pista
-    assert o["home_score"].tolist() == [2, 2, 2, 3, 3, 3, 4, 4, 4]       # las filas sin marcador lo arrastran
+    assert o["home_score"].tolist() == [2, 2, 2, 3, 3, 3, 4, 4, 4, 4]    # las filas sin marcador lo arrastran
+    assert o.loc[10, "person"] == 21 and not o.loc[10, "court"]
     assert o.loc[1, "elapsed"] == 60 and o.loc[9, "elapsed"] == 300
     assert {13} <= set(o_people["person"])                                # asistente, de Wyatt
 
@@ -921,3 +1020,4 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     h, _ = ev[2020]
     assert h["v3"].all() and not h["paired"].any()
     assert (h.loc[1, "sub_out"], h.loc[1, "sub_in"], h.loc[1, "sub_in_name"]) == (15, 16, "Ingles")
+    assert h.loc[2, "kind"] == "ejection" and h.loc[2, "person"] == 16
