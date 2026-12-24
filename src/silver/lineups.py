@@ -23,6 +23,19 @@ Solo se reconstruyen los partidos de `silver.games` con sustituciones y cuyo mar
 Los que quedan con algún quinteto imposible (que no es de cinco, o con un jugador en los dos equipos: un cambio que no
 se puede resolver) se descartan.
 
+**Rotación oficial (playoffs y play-in)**: de cada partido de playoffs y play-in se descargan de stats.nba.com su
+rotación (`GameRotation`: cada entrada y salida de cada jugador, en décimas de segundo, con su +/- en ese rato) y sus
+posesiones oficiales (`BoxScoreAdvancedV3`), con `src/ingestion/download_nba_rotations.py` (Bronze `nba_api_games/`).
+Si la rotación es coherente (cinco por equipo en todo momento, de principio a fin; ver `rotation_games`), se hace una
+segunda versión del partido en la que el quinteto de cada tramo sale de ella, en el centro del tramo, y no de las
+sustituciones del jugada a jugada, que siguen dando los cortes, los puntos y las posesiones, y se queda la versión que
+mejor valida (si empatan, la de la rotación; la rotación también tiene algún error suelto): un cambio que no se puede
+resolver ya no hace perder el partido. Un tramo sin
+duración entre dos tandas de cambios del mismo instante, que la rotación no ordena, se ordena con el jugada a jugada
+(ver `rotation_lineups`). Los puntos que caen en el instante de un cambio (p. ej., los tiros libres lanzados tras él)
+pueden ir a cualquiera de los tramos que se tocan en ese instante: van a aquel con el que el +/- de cada jugador en
+cada rato se acerca más al oficial (ver `official_credit`). En la temporada regular todavía no se usa.
+
 **Titulares de cada periodo**: quien aparece en una jugada de pista (tiro, tiro libre, rebote, pérdida, falta que no es
 técnica, violación, salto, robo, tapón, asistencia o falta recibida) o sale antes de haber entrado. Si faltan (un
 titular que juega el periodo entero sin registrar nada), se completan con los jugadores del equipo sin jugadas ni
@@ -36,7 +49,7 @@ el formato moderno, las revisiones vienen ya corregidas en la fila del tiro).
 
 **Puntos**: lo que sube el marcador en las jugadas del tramo (nunca negativos). Los tiros libres son del tramo en el
 que se cometió la falta que los provoca, aunque haya cambios antes de lanzarlos: es el criterio del +/- oficial (ver
-`credit_segments`). `home_score_start`/`away_score_start` suman los puntos apuntados a los tramos anteriores: no
+`credit_segments`; en los partidos con rotación oficial, el reparto de los puntos que caen en un cambio sigue el suyo). `home_score_start`/`away_score_start` suman los puntos apuntados a los tramos anteriores: no
 siempre son el marcador del instante en que empieza el tramo (si quedan tiros libres de una falta anterior al cambio,
 ya están sumados).
 
@@ -75,13 +88,15 @@ traen el ID antiguo de la franquicia (ver `TEAM_ID_ALIASES`).
 
 **Validación** (por partido, la misma en todos sus tramos):
 - `game_validated`: cada jugador suma en sus tramos los minutos del box score (±1 min; Eoin los da truncados a minutos
-  enteros hasta 2023-24) y exactamente su +/-; ningún jugador en pista falta en el box score, ningún cambio es
-  imposible (sale quien no está o entra quien ya está) y nadie aparece en una jugada de pista (como autor, asistente,
-  taponador, ladrón, quien recibe la falta o disputa el salto) sin estar en el quinteto de su equipo, salvo en el
-  instante de un cambio (ver `off_lineup_games`).
+  enteros hasta 2023-24) y exactamente su +/- (en los partidos con rotación oficial vale también que todos cuadren con
+  la suma de su +/- oficial: la NBA no siempre reparte igual en la rotación y en el box score los puntos que caen en un
+  cambio, y cada uno tiene a veces algún error suelto); ningún jugador en pista falta en el box score, ningún cambio
+  es imposible (sale quien no está o entra quien ya está), ningún cambio oficial cae a mitad de un tramo y nadie
+  aparece en una jugada de pista (como autor, asistente, taponador, ladrón, quien recibe la falta o disputa el salto)
+  sin estar en el quinteto de su equipo, salvo en el instante de un cambio (ver `off_lineup_games`).
 - `possessions_validated`: se cumplen las dos condiciones: las posesiones de cada equipo difieren como mucho un
-  `POSS_TOLERANCE` (8 %, incluido) de la estimación del box score del equipo (tiros de campo − rebotes ofensivos +
-  pérdidas + 0,44 · tiros libres), y el total de los dos equipos en el partido difiere como mucho en tantas
+  `POSS_TOLERANCE` (8 %, incluido) de sus posesiones oficiales (playoffs y play-in) o, si no las hay, de la estimación
+  del box score del equipo (tiros de campo − rebotes ofensivos + pérdidas + 0,44 · tiros libres), y el total de los dos equipos en el partido difiere como mucho en tantas
   posesiones como periodos se jugaron (no se mira cada periodo por separado). En 2021-22
   se cuentan ~2 por equipo y partido (~2 %) menos que los cambios de la columna `possession` del formato moderno; unas
   tres cuartas partes de esa diferencia son rachas de esa columna sin ninguna jugada (solo tiempos muertos, cambios o
@@ -93,6 +108,7 @@ import re
 import time
 import unicodedata
 from collections import defaultdict
+from pathlib import Path
 
 import duckdb
 import numpy as np
@@ -113,7 +129,8 @@ PERIOD_SECONDS = 720
 OVERTIME_SECONDS = 300
 MINUTES_TOLERANCE = 60  # segundos: Eoin da minutos enteros hasta 2023-24
 FILL_TOLERANCE = 90  # segundos de margen para dar a un titular silencioso un periodo entero sin explicar
-POSS_TOLERANCE = 0.08  # diferencia relativa máxima con la estimación de posesiones del box score
+POSS_TOLERANCE = 0.08  # diferencia relativa máxima con las posesiones oficiales o la estimación del box score
+TIME_EPS = 0.01  # segundos: los instantes de la rotación oficial (décimas) y del jugada a jugada se comparan con margen
 # Faltas técnicas de Wyatt (EVENTMSGACTIONTYPE) que no prueban estar en pista (ver participation.py)
 TECHNICAL_FOULS = ("11", "12", "16", "17", "18", "19", "25", "30")
 # Tiros libres que conservan la posesión. Moderno: el `descriptor` del tiro libre; antiguo: el `subType` del tiro libre
@@ -717,32 +734,44 @@ def run_lineups(periods: pd.DataFrame, subs: pd.DataFrame, starters: dict) -> pd
     return pd.DataFrame(rows, columns=["game_id", "period", "seg", "home", "away", "bad"])
 
 
+def segment_times(ev: pd.DataFrame) -> pd.DataFrame:
+    """Inicio y fin de cada tramo (game_id, period, seg, start, end): empieza con su primera jugada (el primero del
+    periodo, al empezar el periodo) y acaba cuando empieza el siguiente (el último, al acabar el periodo)."""
+    keys = ["game_id", "period", "seg"]
+    t = ev.groupby(keys, sort=False)["elapsed"].first().rename("first_elapsed").reset_index()
+    t = t.sort_values(keys, kind="stable").reset_index(drop=True)
+    p_start, p_end = period_start(t["period"]), period_end(t["period"])
+    first_in_period = ~t.duplicated(["game_id", "period"])
+    t["start"] = np.where(first_in_period, p_start, np.clip(t["first_elapsed"], p_start, p_end))
+    t["start"] = t.groupby(["game_id", "period"])["start"].cummax()
+    nxt = t.groupby(["game_id", "period"])["start"].shift(-1)
+    t["end"] = nxt.fillna(pd.Series(p_end, index=t.index)).astype(float)
+    return t.drop(columns=["first_elapsed"])
+
+
+def play_points(ev: pd.DataFrame) -> pd.DataFrame:
+    """Puntos de cada equipo en cada jugada (home_pts, away_pts): lo que sube el marcador en ella."""
+    return pd.DataFrame({"home_pts": ev["home_score"] - ev.groupby("game_id")["home_score"].shift(fill_value=0),
+                         "away_pts": ev["away_score"] - ev.groupby("game_id")["away_score"].shift(fill_value=0)},
+                        index=ev.index)
+
+
 def build_segments(ev: pd.DataFrame, lineups: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
     """Tramos (antes de unir y numerar): tiempo y puntos y posesiones de cada equipo. Los puntos de cada jugada son
     lo que sube el marcador en ella y se apuntan, con las posesiones, a su tramo de crédito (`credit_seg`)."""
     g = games.set_index("game_id")
     home_id = ev["game_id"].map(g["home_id"])
-    work = ev.assign(
-        home_pts=ev["home_score"] - ev.groupby("game_id")["home_score"].shift(fill_value=0),
-        away_pts=ev["away_score"] - ev.groupby("game_id")["away_score"].shift(fill_value=0),
-        home_poss=ev["poss_end"].eq(home_id).fillna(False).astype(int),
-        away_poss=(ev["poss_end"].notna() & ev["poss_end"].ne(home_id)).fillna(False).astype(int))
+    work = ev.assign(**play_points(ev),
+                     home_poss=ev["poss_end"].eq(home_id).fillna(False).astype(int),
+                     away_poss=(ev["poss_end"].notna() & ev["poss_end"].ne(home_id)).fillna(False).astype(int))
     keys = ["game_id", "period", "seg"]
-    first = work.groupby(keys, sort=False)["elapsed"].first().rename("first_elapsed").reset_index()
     credited = (work.groupby(["game_id", "period", "credit_seg"], sort=False)
                 [["home_pts", "away_pts", "home_poss", "away_poss"]].sum().reset_index()
                 .rename(columns={"credit_seg": "seg"}))
-    seg = lineups.merge(first, on=keys, how="inner").merge(credited, on=keys, how="left")
+    seg = lineups.merge(segment_times(ev), on=keys, how="inner").merge(credited, on=keys, how="left")
     seg[["home_pts", "away_pts", "home_poss", "away_poss"]] = (
         seg[["home_pts", "away_pts", "home_poss", "away_poss"]].fillna(0).astype(int))
-    seg = seg.sort_values(keys, kind="stable").reset_index(drop=True)
-    p_start, p_end = period_start(seg["period"]), period_end(seg["period"])
-    first_in_period = ~seg.duplicated(["game_id", "period"])
-    seg["start"] = np.where(first_in_period, p_start, np.clip(seg["first_elapsed"], p_start, p_end))
-    seg["start"] = seg.groupby(["game_id", "period"])["start"].cummax()
-    nxt = seg.groupby(["game_id", "period"])["start"].shift(-1)
-    seg["end"] = nxt.fillna(pd.Series(p_end, index=seg.index)).astype(float)
-    return seg.drop(columns=["first_elapsed"])
+    return seg.sort_values(keys, kind="stable").reset_index(drop=True)
 
 
 def merge_segments(seg: pd.DataFrame) -> pd.DataFrame:
@@ -815,24 +844,214 @@ def fill_starters(starters: pd.DataFrame, periods: pd.DataFrame, active: pd.Data
     return pd.concat([starters, extra], ignore_index=True)
 
 
+def load_official(folder: Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Rotación oficial (game_id, team, person, in_s, out_s, pt_diff; en segundos desde el inicio del partido) y
+    posesiones oficiales (game_id, team, possessions) de Bronze (`src/ingestion/download_nba_rotations.py`). Vacías si
+    no se han descargado. Se quitan los ratos sin duración."""
+    folder = folder or paths.NBA_API_GAMES
+    rot = pd.DataFrame(columns=["game_id", "team", "person", "in_s", "out_s", "pt_diff"])
+    poss = pd.DataFrame(columns=["game_id", "team", "possessions"])
+    if (folder / "game_rotation.parquet").exists():
+        r = pd.read_parquet(folder / "game_rotation.parquet")
+        rot = pd.DataFrame({"game_id": r["game_id"].astype(str).str.zfill(10), "team": r["team_id"].astype("int64"),
+                            "person": r["person_id"].astype("int64"),
+                            "in_s": r["in_time_real"].astype(float) / 10, "out_s": r["out_time_real"].astype(float) / 10,
+                            "pt_diff": r["pt_diff"].astype(float)})
+        rot = rot[rot["out_s"] > rot["in_s"]].reset_index(drop=True)
+    if (folder / "team_possessions.parquet").exists():
+        p = pd.read_parquet(folder / "team_possessions.parquet")
+        poss = pd.DataFrame({"game_id": p["game_id"].astype(str).str.zfill(10), "team": p["team_id"].astype("int64"),
+                             "possessions": p["possessions"].astype(float)})
+    return rot, poss
+
+
+def alias_teams(df: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    """`team` con `TEAM_ID_ALIASES` aplicado solo en los partidos de la franquicia nueva y no de la antigua (el ID
+    antiguo de Charlotte es hoy el de New Orleans). `games`: game_id, home_id, away_id."""
+    g = games.set_index("game_id")
+    home, away = df["game_id"].map(g["home_id"]), df["game_id"].map(g["away_id"])
+    team = df["team"].copy()
+    for old_id, new_id in TEAM_ID_ALIASES.items():
+        fix = (team.eq(old_id) & (home.eq(new_id) | away.eq(new_id)) & ~(home.eq(old_id) | away.eq(old_id))).fillna(False)
+        team[fix.astype(bool)] = new_id
+    return df.assign(team=team)
+
+
+def rotation_games(rot: pd.DataFrame, games: pd.DataFrame, ends: pd.Series | None = None) -> set:
+    """Partidos cuya rotación oficial es coherente: de sus dos equipos (y de ninguno más), con cinco jugadores por
+    equipo en todo momento desde el inicio y, si se da `ends` (game_id → segundo final del partido), hasta el final.
+    En unos pocos partidos la rotación tiene huecos o ratos solapados; en esos mandan los quintetos del jugada a jugada."""
+    if rot.empty:
+        return set()
+    g = games.set_index("game_id")
+    teams = rot.groupby("game_id")["team"].agg(frozenset)
+    teams = teams[teams.index.isin(g.index)]
+    ok = {gid for gid, t in teams.items() if t == frozenset((g.at[gid, "home_id"], g.at[gid, "away_id"]))}
+    e = pd.concat([rot[["game_id", "team", "in_s"]].rename(columns={"in_s": "t"}).assign(d=1),
+                   rot[["game_id", "team", "out_s"]].rename(columns={"out_s": "t"}).assign(d=-1)])
+    e = e.assign(t=e["t"].round(1)).groupby(["game_id", "team", "t"], as_index=False)["d"].sum()
+    e = e.sort_values(["game_id", "team", "t"], kind="stable")
+    e["n"] = e.groupby(["game_id", "team"])["d"].cumsum()
+    last = ~e.duplicated(["game_id", "team"], keep="last")
+    first = ~e.duplicated(["game_id", "team"], keep="first")
+    good = (e["n"].eq(5) | (last & e["n"].eq(0))) & (~first | e["t"].le(TIME_EPS))
+    if ends is not None:
+        good &= ~last | e["t"].ge(e["game_id"].map(ends) - TIME_EPS)
+    return ok & set(good.groupby(e["game_id"]).all().loc[lambda s: s].index)
+
+
+def _on_court(rot: pd.DataFrame, at: pd.DataFrame, g: pd.DataFrame) -> pd.DataFrame:
+    """Quién está en pista según la rotación en el instante `at` de cada fila de `at` (game_id, period, seg, at):
+    las mismas filas con home y away como frozenset (los cambios de ese instante ya hechos)."""
+    keys = ["game_id", "period", "seg"]
+    m = at[keys + ["at"]].merge(rot[["game_id", "team", "person", "in_s", "out_s"]], on="game_id")
+    on = m[(m["in_s"] <= m["at"] + TIME_EPS) & (m["at"] + TIME_EPS < m["out_s"])]
+    side = np.where(on["team"].eq(on["game_id"].map(g["home_id"])), "home", "away")
+    sets = on.assign(side=side).groupby(keys + ["side"])["person"].agg(frozenset).unstack("side")
+    out = at[keys].merge(sets.reset_index(), on=keys, how="left")
+    for s in SIDES:
+        col = out[s] if s in out else pd.Series(None, index=out.index, dtype=object)
+        out[s] = [v if isinstance(v, frozenset) else frozenset() for v in col]
+    return out[keys + list(SIDES)]
+
+
+def rotation_lineups(rot: pd.DataFrame, times: pd.DataFrame, games: pd.DataFrame,
+                     subs: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Quinteto oficial de cada tramo (game_id, period, seg, home, away como frozenset, y `bad`): quien está en pista
+    según la rotación en el centro del tramo. Un tramo que no dura nada está entre dos tandas de cambios del mismo
+    instante, que la rotación no ordena: su quinteto es el de justo antes de ese instante con los cambios del jugada a
+    jugada hasta el tramo (`subs`: game_id, period, seg, team, sub_in, sub_out) que la rotación confirma; si así no
+    salen cinco por equipo, o sin `subs`, el de tras los cambios. `bad` = 1 si un cambio oficial cae dentro del
+    tramo: falta en el jugada a jugada y el quinteto cambia a mitad del tramo. `times`: game_id, period, seg, start,
+    end (`segment_times`)."""
+    keys = ["game_id", "period", "seg"]
+    g = games.set_index("game_id")
+    t = times[keys + ["start", "end"]].reset_index(drop=True)
+    zero = (t["end"] <= t["start"]).to_numpy()
+    out = _on_court(rot, t.assign(at=np.where(zero, t["start"], (t["start"] + t["end"]) / 2)), g)
+    if subs is not None and zero.any():
+        before = _on_court(rot, t[zero].assign(at=t.loc[zero, "start"] - 5 * TIME_EPS), g)
+        by_seg = {k: v for k, v in subs.groupby(keys)}
+        for i, b in zip(np.flatnonzero(zero), before.itertuples(index=False)):
+            r = t.iloc[i]
+            same = t[t["game_id"].eq(r["game_id"]) & t["period"].eq(r["period"]) & t["seg"].le(r["seg"])
+                     & (t["start"] - r["start"]).abs().le(TIME_EPS)]
+            moves = [by_seg[k] for k in zip(same["game_id"], same["period"], same["seg"]) if k in by_seg]
+            moves = pd.concat(moves) if moves else subs.iloc[:0]
+            fixed = {}
+            for s in SIDES:
+                team = g.at[r["game_id"], f"{s}_id"]
+                was, now = getattr(b, s), out.at[i, s]
+                lineup = set(was)
+                for m in moves[moves["team"].eq(team)].itertuples(index=False):
+                    if m.sub_out in was - now:
+                        lineup.discard(m.sub_out)
+                    if m.sub_in in now - was:
+                        lineup.add(m.sub_in)
+                fixed[s] = frozenset(lineup)
+            if all(len(v) == 5 for v in fixed.values()):
+                for s in SIDES:
+                    out.at[i, s] = fixed[s]
+    changes = pd.concat([rot[["game_id", "in_s"]].rename(columns={"in_s": "change"}),
+                         rot[["game_id", "out_s"]].rename(columns={"out_s": "change"})]).drop_duplicates()
+    inside = t[keys + ["start", "end"]].merge(changes, on="game_id")
+    inside = inside[(inside["change"] > inside["start"] + TIME_EPS) & (inside["change"] < inside["end"] - TIME_EPS)]
+    bad = inside.groupby(keys).size().rename("bad").reset_index()
+    out = out.merge(bad, on=keys, how="left")
+    out["bad"] = out["bad"].fillna(0).astype(int)
+    return out[keys + ["home", "away", "bad"]]
+
+
+def official_credit(ev: pd.DataFrame, segs: pd.DataFrame, rot: pd.DataFrame, games: pd.DataFrame) -> pd.Series:
+    """`credit_seg` con los puntos que caen en un cambio repartidos como el +/- oficial. Una jugada con puntos en el
+    instante en que acaba un tramo y empiezan otros (o su tramo de crédito, si es un tiro libre) puede ir a cualquiera
+    de ellos: se mueve la que acerca más el +/- de cada jugador en cada uno de sus ratos en pista al de la rotación
+    oficial (`pt_diff`), una a una mientras alguna mejore. `segs`: tramos con sus quintetos (game_id, period, seg,
+    start, end, home, away); `rot`: rotación oficial (`load_official`) de los mismos partidos."""
+    credit = ev["credit_seg"].copy()
+    pts = play_points(ev)
+    q = (pts["home_pts"] - pts["away_pts"]).astype(float)
+    scoring = q.ne(0) & ev["game_id"].isin(set(rot["game_id"]))
+    g = games.set_index("game_id")
+    seg_by_game = {k: v.sort_values(["period", "seg"]).reset_index(drop=True) for k, v in segs.groupby("game_id")}
+    rot_by_game = dict(tuple(rot.groupby("game_id")))
+    for gid, plays in ev[scoring].groupby("game_id"):
+        s, r = seg_by_game.get(gid), rot_by_game.get(gid)
+        if s is None or r is None:
+            continue
+        home_id = g.at[gid, "home_id"]
+        is_home = r["team"].eq(home_id).to_numpy()
+        lineup = np.where(is_home[:, None], s["home"].to_numpy()[None, :], s["away"].to_numpy()[None, :])
+        member = np.vectorize(lambda p, ls: p in ls, otypes=[bool])(r["person"].to_numpy()[:, None], lineup)
+        start = s["start"].to_numpy()[None, :]
+        zero = (s["end"] <= s["start"]).to_numpy()[None, :]
+        in_s, out_s = r["in_s"].to_numpy()[:, None], r["out_s"].to_numpy()[:, None]
+        # un tramo sin duración es del rato que acaba en su instante y del que empieza en él (según su quinteto)
+        within = (in_s - TIME_EPS <= start) & np.where(zero, start <= out_s + TIME_EPS, start < out_s - TIME_EPS)
+        sign = np.where(is_home, 1.0, -1.0)[:, None]
+        mat = sign * (member & within)
+        index = {(p, sg): j for j, (p, sg) in enumerate(zip(s["period"], s["seg"]))}
+        cur = np.array([index.get((p, c), -1) for p, c in zip(plays["period"], credit[plays.index])])
+        if (cur < 0).any():
+            continue
+        qs = q[plays.index].to_numpy()
+        cands = []
+        for k, (p, at) in enumerate(zip(plays["period"], plays["elapsed"].astype(float))):
+            near = np.flatnonzero((s["period"].to_numpy() == p) & (s["start"].to_numpy() - TIME_EPS <= at)
+                                  & (at <= s["end"].to_numpy() + TIME_EPS))
+            cands.append(sorted(set(near) | {cur[k]}))
+        resid = mat @ np.bincount(cur, weights=qs, minlength=len(s)) - r["pt_diff"].to_numpy()
+        score = np.abs(resid).sum()
+        while score > 0:
+            best = None
+            for k, options in enumerate(cands):
+                for c in options:
+                    if c == cur[k]:
+                        continue
+                    new = resid + qs[k] * (mat[:, c] - mat[:, cur[k]])
+                    gain = score - np.abs(new).sum()
+                    if gain > 1e-9 and (best is None or gain > best[0]):
+                        best = (gain, k, c, new)
+            if best is None:
+                break
+            _, k, c, resid = best
+            score, cur[k] = np.abs(resid).sum(), c
+        credit[plays.index] = s["seg"].to_numpy()[cur]
+    return credit
+
+
 def validate_games(stints: pd.DataFrame, games: pd.DataFrame, roster: pd.DataFrame,
-                   team_box: pd.DataFrame) -> pd.DataFrame:
-    """`game_validated` y `possessions_validated` por partido (ver el docstring del módulo)."""
+                   team_box: pd.DataFrame, official: pd.DataFrame | None = None,
+                   rotation: pd.DataFrame | None = None) -> pd.DataFrame:
+    """`game_validated` y `possessions_validated` por partido (ver el docstring del módulo). `official`: posesiones
+    oficiales (game_id, team, possessions; `load_official`), que sustituyen a la estimación del box score donde las hay.
+    `rotation`: rotación oficial (`load_official`); en sus partidos vale también que el +/- de todos los jugadores
+    cuadre con la suma de su `pt_diff` en lugar de con el box score (la NBA no siempre reparte igual en los dos los
+    puntos que caen en un cambio, y cada uno tiene a veces algún error suelto)."""
     tot = player_totals(stints, games)
     box = roster[["game_id", "nba_person_id", "minutes", "plus_minus"]].rename(columns={"nba_person_id": "person"})
     box = box[box["game_id"].isin(stints["game_id"].unique())]
     m = tot.merge(box, on=["game_id", "person"], how="outer")
     minutes_ok = (m["seconds"].fillna(0) - m["minutes"].fillna(0) * 60).abs().le(MINUTES_TOLERANCE)
-    pm_ok = m["plus_minus_x"].fillna(0).eq(m["plus_minus_y"]) | (m["seconds"].isna() & m["plus_minus_y"].fillna(0).eq(0))
     on_court_in_box = m["seconds"].isna() | m["minutes"].notna() | m["plus_minus_y"].notna()
-    m["ok"] = minutes_ok & pm_ok.fillna(False) & on_court_in_box
-    game_ok = m.groupby("game_id")["ok"].all()
+    ours = m["plus_minus_x"].fillna(0)
+    pm_ok = ours.eq(m["plus_minus_y"]) | (m["seconds"].isna() & m["plus_minus_y"].fillna(0).eq(0))
+    rows_ok = minutes_ok & on_court_in_box
+    game_ok = (rows_ok & pm_ok.fillna(False)).groupby(m["game_id"]).all()
+    if rotation is not None and not rotation.empty:
+        rot_pm = rotation.groupby(["game_id", "person"])["pt_diff"].sum()
+        by_rot = rot_pm.reindex(pd.MultiIndex.from_arrays([m["game_id"], m["person"]])).fillna(0).to_numpy()
+        rot_ok = (rows_ok & ours.eq(by_rot) & m["game_id"].isin(set(rotation["game_id"]))).groupby(m["game_id"]).all()
+        game_ok = game_ok | rot_ok.reindex(game_ok.index, fill_value=False)
 
     g = games.set_index("game_id")
     poss = stints.groupby("game_id").agg(home_poss=("home_poss", "sum"), away_poss=("away_poss", "sum"),
                                          periods=("period", "max"), bad=("bad", "max"))
     est = team_box.assign(est=team_box["fga"] - team_box["orb"] + team_box["tov"] + 0.44 * team_box["fta"])
     est = est.set_index(["game_id", "franchise_id"])["est"]
+    if official is not None and not official.empty:  # las posesiones oficiales, donde las hay, mandan sobre la fórmula
+        off = official.set_index(["game_id", "team"])["possessions"].rename_axis(["game_id", "franchise_id"])
+        est = off[~off.index.duplicated()].combine_first(est)
     home_est = pd.Series([est.get((gid, g.at[gid, "home_id"]), np.nan) for gid in poss.index], index=poss.index)
     away_est = pd.Series([est.get((gid, g.at[gid, "away_id"]), np.nan) for gid in poss.index], index=poss.index)
     rel_ok = ((poss["home_poss"] - home_est).abs().le(POSS_TOLERANCE * home_est)
@@ -844,7 +1063,8 @@ def validate_games(stints: pd.DataFrame, games: pd.DataFrame, roster: pd.DataFra
 
 
 def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame, roster: pd.DataFrame,
-                team_box: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+                team_box: pd.DataFrame, rotation: pd.DataFrame | None = None,
+                official: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Tramos de los partidos de `events` y el estado de cada partido (`status`: ok, sin jugada a jugada, sin
     sustituciones, marcador distinto o quinteto incompleto).
 
@@ -853,6 +1073,10 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
     - `games`: game_id, home_id, away_id, home_pts, away_pts.
     - `roster`: box score por jugador (game_id, nba_person_id, franchise_id, player_name, minutes, plus_minus, starter).
     - `team_box`: box score por equipo (game_id, franchise_id, fga, orb, tov, fta).
+    - `rotation`, `official`: rotación y posesiones oficiales (`load_official`; opcionales). En los partidos con
+      rotación oficial coherente se hace también una versión con sus quintetos y con los puntos que caen en un cambio
+      repartidos como su +/- (`official_credit`), y se queda la que mejor valida (si empatan, la de la rotación); las
+      posesiones se validan contra las oficiales.
     """
     status = pd.Series("no_pbp", index=pd.Index(games["game_id"], name="game_id"))
     last = events.groupby("game_id")[["home_score", "away_score"]].last()
@@ -884,8 +1108,6 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
     ev["seg"] = segment_ids(ev)
     ev["credit_seg"], cause = _causing_foul(ev, home)
     ev.loc[retained_free_throws(ev, cause), "ft_type"] = "retain"
-    ev["poss_end"] = possession_ends(ev, (home + away - ev["team"]))
-    ev["credit_seg"] = possession_credit(ev)
 
     # quién aparece en pista en cada periodo (equipo según el box score; si no está, el de la jugada)
     own = ev.loc[ev["court"].fillna(False) & ev["person"].notna(), ["game_id", "period", "seq", "person", "team"]]
@@ -897,6 +1119,10 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
     appear = appear.dropna(subset=["team"])
     ev["sub_in"] = resolve_by_evidence(ev, appear, roster, name_candidates)
     subs = ev.loc[ev["kind"].eq("sub"), ["game_id", "period", "seq", "seg", "team", "sub_in", "sub_out"]]
+
+    ev["poss_end"] = possession_ends(ev, (home + away - ev["team"]))
+    foul_credit = ev["credit_seg"].copy()
+    ev["credit_seg"] = possession_credit(ev)
 
     periods = ev[["game_id", "period"]].drop_duplicates()
     periods = periods.assign(home_id=periods["game_id"].map(g["home_id"]), away_id=periods["game_id"].map(g["away_id"]))
@@ -914,16 +1140,52 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
     starters = fill_starters(starters, periods, active, roster, player_totals(first, games))
     stints, segs = _pass(starters)
 
-    # partidos con algún quinteto que no es de cinco, o con un jugador en los dos equipos: no se pueden representar
-    full = (stints["home"].map(len).eq(5) & stints["away"].map(len).eq(5)
-            & pd.Series([h.isdisjoint(a) for h, a in zip(stints["home"], stints["away"])], index=stints.index, dtype=bool))
-    broken = stints.loc[~full, "game_id"].unique()
-    status.loc[broken] = "incomplete_lineup"
-    stints = stints[~stints["game_id"].isin(broken)].reset_index(drop=True)
-    checks = validate_games(stints, games, roster, team_box)
-    off = off_lineup_games(ev, people, segs, games, roster)
-    checks.loc[checks["game_id"].isin(off), "game_validated"] = False
-    stints = stints.merge(checks, on="game_id", how="left")
+    rot_ids: set = set()
+    rot = None
+    if rotation is not None and not rotation.empty:
+        rot = alias_teams(rotation[rotation["game_id"].isin(keep)], games)
+        last_period = ev.groupby("game_id")["period"].max()
+        rot_ids = rotation_games(rot, games, pd.Series(period_end(last_period), index=last_period.index))
+        rot = rot[rot["game_id"].isin(rot_ids)]
+    off_poss = alias_teams(official, games) if official is not None and not official.empty else None
+
+    def _checked(st: pd.DataFrame, sg: pd.DataFrame, plays: pd.DataFrame) -> tuple[pd.DataFrame, set]:
+        """Sin los partidos con algún quinteto que no es de cinco o con un jugador en los dos equipos (no se pueden
+        representar: se devuelven aparte) y con las validaciones de cada partido."""
+        full = (st["home"].map(len).eq(5) & st["away"].map(len).eq(5)
+                & pd.Series([h.isdisjoint(a) for h, a in zip(st["home"], st["away"])], index=st.index, dtype=bool))
+        broken = set(st.loc[~full, "game_id"])
+        st = st[~st["game_id"].isin(broken)].reset_index(drop=True)
+        checks = validate_games(st, games, roster, team_box, off_poss, rot if rot_ids else None)
+        checks.loc[checks["game_id"].isin(off_lineup_games(plays, people, sg, games, roster)), "game_validated"] = False
+        return st.merge(checks, on="game_id", how="left"), broken
+
+    stints, broken = _checked(stints, segs, ev)
+    if rot_ids:
+        # Versión con la rotación oficial: sus quintetos y los puntos que caen en un cambio repartidos como su +/-
+        # (antes de apuntar las posesiones, para que el rebote tras el último tiro libre y la violación de carril
+        # sigan a su tiro libre). Se queda, partido a partido, la versión que mejor valida; si empatan, esta.
+        plays = ev[ev["game_id"].isin(rot_ids)].assign(credit_seg=foul_credit)
+        times = segment_times(plays)
+        rot_lineups = rotation_lineups(rot, times, games, subs[subs["game_id"].isin(rot_ids)])
+        plays["credit_seg"] = official_credit(plays, times.merge(rot_lineups, on=["game_id", "period", "seg"]), rot,
+                                              games)
+        plays["credit_seg"] = possession_credit(plays)
+        rsegs = build_segments(plays, rot_lineups, games)
+        rstints, _ = _checked(merge_segments(rsegs), rsegs, plays)
+
+        def rank(st: pd.DataFrame) -> pd.Series:
+            """Las dos validaciones > minutos y +/- > posesiones > ninguna (0) > no se puede representar (-1)."""
+            v = st.groupby("game_id")[["game_validated", "possessions_validated"]].first().astype(int)
+            gv, pv = v["game_validated"], v["possessions_validated"]
+            return (4 * (gv & pv) + 2 * gv + pv).reindex(sorted(rot_ids), fill_value=-1)
+
+        by_rot, by_pbp = rank(rstints), rank(stints[stints["game_id"].isin(rot_ids)])
+        use_rot = set(by_rot.index[by_rot.ge(by_pbp) & by_rot.ge(0)])
+        stints = pd.concat([stints[~stints["game_id"].isin(use_rot)], rstints[rstints["game_id"].isin(use_rot)]],
+                           ignore_index=True)
+        broken -= use_rot
+    status.loc[list(broken)] = "incomplete_lineup"
     return stints, status.rename("status").reset_index()
 
 
@@ -966,6 +1228,9 @@ def build_lineup_stints(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     team_box = con.execute("SELECT game_id, franchise_id, fga, orb, tov, fta FROM silver_team_games WHERE season >= ?",
                            [FIRST_LINEUP_SEASON]).df()
     xref = dict(con.execute("SELECT nba_person_id, player_id FROM xref_players").fetchall())
+    rotation, official = load_official()
+    print(f"     rotación oficial: {rotation['game_id'].nunique():,} partidos; posesiones oficiales: "
+          f"{official['game_id'].nunique():,} partidos")
     register_wyatt(con)
     parts, statuses = [], []
     for season in sorted(games["season"].unique()):
@@ -974,7 +1239,8 @@ def build_lineup_stints(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         gs = games[games["season"].eq(season)]
         ids = set(gs["game_id"])
         stints, status = reconstruct(events, people, gs, roster[roster["game_id"].isin(ids)],
-                                     team_box[team_box["game_id"].isin(ids)])
+                                     team_box[team_box["game_id"].isin(ids)],
+                                     rotation[rotation["game_id"].isin(ids)], official[official["game_id"].isin(ids)])
         statuses.append(status)
         if not stints.empty:
             parts.append(stints)

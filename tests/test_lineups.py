@@ -7,8 +7,10 @@ import pytest
 from src.silver.lineups import (
     COLUMNS,
     _causing_foul,
+    alias_teams,
     credit_segments,
     infer_starters,
+    load_official,
     match_player_name,
     merge_segments,
     possession_credit,
@@ -16,6 +18,8 @@ from src.silver.lineups import (
     reconstruct,
     resolve_by_evidence,
     retained_free_throws,
+    rotation_games,
+    rotation_lineups,
     run_lineups,
     segment_ids,
     to_table,
@@ -553,7 +557,146 @@ def test_silent_starter_is_filled_from_the_box_score():
     assert stints["game_validated"].all()
 
 
-# --- Lectura de Bronze (load_season) -----------------------------------------------------------------------------------
+# --- Rotación y posesiones oficiales (playoffs y play-in) -------------------------------------------------------------
+
+GAMES = pd.DataFrame({"game_id": [GID], "home_id": [HOME], "away_id": [AWAY]})
+
+
+def _rot(pm15: float = 4, pm16: float = -3, extra: tuple = ()) -> pd.DataFrame:
+    """Rotación oficial de `_game`: 15 juega hasta el cambio (200 s) y 16 desde él; el resto, todo el periodo. `pm15`
+    y `pm16`: su +/- oficial (4 y -3 si los tiros libres van con 15, como en el box score; 2 y -1 si van con 16)."""
+    rows = [(HOME, p, 0, 720, 1) for p in (11, 12, 13, 14)] + [(HOME, 15, 0, 200, pm15), (HOME, 16, 200, 720, pm16)]
+    return _rot_rows(rows + [(AWAY, p, 0, 720, -1) for p in (21, 22, 23, 24, 25)] + list(extra))
+
+
+def _rot_rows(rows) -> pd.DataFrame:
+    """Rotación oficial a partir de tuplas (equipo, jugador, entra, sale, +/-)."""
+    return pd.DataFrame([{"game_id": GID, "team": t, "person": p, "in_s": float(a), "out_s": float(b),
+                          "pt_diff": float(d)} for t, p, a, b, d in rows])
+
+
+def test_load_official(tmp_path):
+    pd.DataFrame({"game_id": [42200103, 42200103], "team_id": [HOME, HOME], "person_id": [11, 12],
+                  "in_time_real": [0.0, 1200.0], "out_time_real": [7200.0, 1200.0], "pt_diff": [3.0, 0.0]}
+                 ).to_parquet(tmp_path / "game_rotation.parquet")
+    pd.DataFrame({"game_id": ["0042200103"], "team_id": [HOME], "possessions": [98]}
+                 ).to_parquet(tmp_path / "team_possessions.parquet")
+    rot, poss = load_official(tmp_path)
+    assert rot.to_dict("records") == [{"game_id": "0042200103", "team": HOME, "person": 11, "in_s": 0.0,
+                                       "out_s": 720.0, "pt_diff": 3.0}]     # décimas → segundos; sin el rato de 0 s
+    assert poss.to_dict("records") == [{"game_id": "0042200103", "team": HOME, "possessions": 98.0}]
+    rot, poss = load_official(tmp_path / "no_existe")
+    assert rot.empty and poss.empty
+
+
+def test_alias_teams_only_in_games_of_the_new_charlotte():
+    games = pd.DataFrame({"game_id": [GID, "0040000001"], "home_id": [HOME, OLD_CHARLOTTE], "away_id": [AWAY, AWAY]})
+    df = pd.DataFrame({"game_id": [GID, "0040000001"], "team": [OLD_CHARLOTTE, OLD_CHARLOTTE]})
+    assert alias_teams(df, games)["team"].tolist() == [HOME, OLD_CHARLOTTE]   # el ID antiguo es hoy New Orleans
+
+
+@pytest.mark.parametrize("rot, ends, ok", [
+    (_rot(), 720.0, True),
+    (_rot()[lambda d: d["person"].ne(16)], 720.0, False),                        # un hueco: cuatro en pista
+    (_rot(extra=((HOME, 17, 100, 300, 0),)), 720.0, False),                      # un rato solapado: seis en pista
+    (_rot(), 1020.0, False),                                                     # acaba antes que el partido
+    (_rot().assign(in_s=lambda d: d["in_s"].where(d["in_s"].gt(0), 5.0)), 720.0, False),   # empieza tarde
+    (_rot(extra=((1610612738, 31, 0, 720, 0),)), 720.0, False),                  # un equipo que no juega
+])
+def test_rotation_games_needs_five_per_team_from_start_to_end(rot, ends, ok):
+    assert rotation_games(rot, GAMES, pd.Series({GID: ends})) == ({GID} if ok else set())
+
+
+def test_rotation_lineups_order_changes_of_the_same_instant_with_the_pbp():
+    """Dos tandas de cambios en el mismo instante (15 por 16, un tiro libre, 14 por 17): la rotación les da el mismo
+    instante y el tramo de en medio, que no dura nada, sale del jugada a jugada. Un cambio que la rotación no
+    confirma (11 por 18) no cuenta. Un cambio oficial a mitad de tramo (17 por 18 a los 500 s) lo marca en `bad`."""
+    rot = _rot_rows([(HOME, p, 0, 720, 0) for p in (11, 12, 13)] + [(HOME, p, 0, 200, 0) for p in (14, 15)]
+                    + [(HOME, 16, 200, 720, 0), (HOME, 17, 200, 500, 0), (HOME, 18, 500, 720, 0)]
+                    + [(AWAY, p, 0, 720, 0) for p in (21, 22, 23, 24, 25)])
+    times = pd.DataFrame({"game_id": GID, "period": 1, "seg": [0, 1, 2], "start": [0.0, 200.0, 200.0],
+                          "end": [200.0, 200.0, 720.0]})
+    subs = pd.DataFrame({"game_id": GID, "period": 1, "seg": [1, 1, 1, 2],
+                         "team": pd.array([HOME] * 4, dtype="Int64"),
+                         "sub_out": pd.array([15, None, 11, 14], dtype="Int64"),
+                         "sub_in": pd.array([None, 16, 18, 17], dtype="Int64")})
+    out = rotation_lineups(rot, times, GAMES, subs)
+    assert out["home"].tolist() == [frozenset({11, 12, 13, 14, 15}), frozenset({11, 12, 13, 14, 16}),
+                                    frozenset({11, 12, 13, 16, 17})]
+    assert out["away"].eq(frozenset({21, 22, 23, 24, 25})).all()
+    assert out["bad"].tolist() == [0, 0, 1]
+    without = rotation_lineups(rot, times, GAMES)          # sin el jugada a jugada: el quinteto tras los cambios
+    assert without.at[1, "home"] == frozenset({11, 12, 13, 16, 17})
+
+
+@pytest.mark.parametrize("pm15, pm16, pts", [
+    (4, -3, [[4, 0], [0, 3]]),       # la NBA da los tiros libres al tramo de la falta, como nosotros
+    (2, -1, [[2, 0], [2, 3]]),       # los da al quinteto que los lanza: se mueven al tramo siguiente
+])
+def test_points_at_a_change_follow_the_official_plus_minus(pm15, pm16, pts):
+    """Los tiros libres se lanzan en el instante del cambio: van al tramo con el que cuadra el +/- oficial, y su
+    posesión con ellos. El partido se valida con el +/- de la rotación aunque el box score diga otra cosa."""
+    events, people, games, roster, team_box = _game(False)
+    stints, status = reconstruct(events, people, games, roster, team_box, _rot(pm15, pm16))
+    assert status["status"].tolist() == ["ok"]
+    assert stints[["home_pts", "away_pts"]].values.tolist() == pts
+    assert stints[["home_poss", "away_poss"]].values.tolist() == ([[2, 0], [0, 1]] if pm15 == 4 else [[1, 0], [1, 1]])
+    assert stints["game_validated"].all()
+
+
+@pytest.mark.parametrize("box16, pm15, validated", [
+    (-3, 6, True),       # la rotación tiene un error suelto: cuadra con el box score
+    (-1, 4, True),       # el box score tiene un error suelto: cuadra con la rotación
+    (-1, 6, False),      # no cuadra con ninguno de los dos
+])
+def test_plus_minus_validates_against_the_box_score_or_the_rotation(box16, pm15, validated):
+    events, people, games, roster, team_box = _game(False)
+    roster.loc[roster["nba_person_id"].eq(16), "plus_minus"] = box16
+    stints, _ = reconstruct(events, people, games, roster, team_box, _rot(pm15=pm15))
+    assert stints["home_pts"].tolist() == [4, 0]
+    assert stints["game_validated"].all() == validated
+
+
+def test_rotation_rebuilds_a_game_with_an_unresolvable_sub():
+    """Formato antiguo con un cambio cuyo nombre no se resuelve: sin la rotación falta quien entra y el partido se
+    pierde; con ella sale entero y se valida."""
+    events, people, games, roster, team_box = _game(True)
+    events["sub_in_name"] = events["sub_in_name"].replace("J. Smith", "Nadie Conocido")
+    _, status = reconstruct(events, people, games, roster, team_box)
+    assert status["status"].tolist() == ["incomplete_lineup"]
+    stints, status = reconstruct(events, people, games, roster, team_box, _rot())
+    assert status["status"].tolist() == ["ok"]
+    assert stints["home"].tolist() == [frozenset({11, 12, 13, 14, 15}), frozenset({11, 12, 13, 14, 16})]
+    assert stints["game_validated"].all() and stints["possessions_validated"].all()
+
+
+@pytest.mark.parametrize("rot", [
+    _rot(extra=((HOME, 17, 100, 300, 0),)),                                      # incoherente: seis en pista
+    _rot().assign(in_s=lambda d: d["in_s"].replace(200.0, 300.0),                # coherente, pero con el cambio a
+                  out_s=lambda d: d["out_s"].replace(200.0, 300.0)),             # los 300 s: valida peor
+])
+def test_the_pbp_version_stays_when_the_rotation_is_broken_or_validates_worse(rot):
+    events, people, games, roster, team_box = _game(False)
+    stints, status = reconstruct(events, people, games, roster, team_box, rot)
+    assert status["status"].tolist() == ["ok"]
+    assert stints["home"].tolist() == [frozenset({11, 12, 13, 14, 15}), frozenset({11, 12, 13, 14, 16})]
+    assert stints["game_validated"].all()
+
+
+@pytest.mark.parametrize("team_id", [HOME, OLD_CHARLOTTE])
+def test_official_possessions_replace_the_box_score_estimate(team_id):
+    """Con un box score que da una estimación mala, las posesiones no se validan; con las oficiales, sí (también si
+    traen el ID antiguo de Charlotte)."""
+    events, people, games, roster, team_box = _game(False)
+    team_box = team_box.assign(fga=[10, 10])
+    stints, _ = reconstruct(events, people, games, roster, team_box)
+    assert not stints["possessions_validated"].any()
+    official = pd.DataFrame({"game_id": GID, "team": [team_id, AWAY], "possessions": [2.0, 1.0]})
+    stints, _ = reconstruct(events, people, games, roster, team_box, None, official)
+    assert stints["possessions_validated"].all()
+
+
+# --- Lectura de Bronze (load_season)-----------------------------------------------------------------------------------
 
 def _pbp_row(game, n, atype, clock, person=None, team=None, sub="", descriptor=None, desc="", home=None, away=None,
              **ids):
