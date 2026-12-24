@@ -15,6 +15,7 @@ from src.silver.lineups import (
     merge_segments,
     merge_spells,
     official_credit,
+    official_cuts,
     possession_credit,
     possession_ends,
     postseason_official,
@@ -844,6 +845,44 @@ def test_free_throws_between_two_batches_of_the_same_instant():
     assert stints[["start", "end"]].values.tolist() == [[0, 200], [200, 200], [200, 720]]
     assert stints[["home_pts", "away_pts", "home_poss", "away_poss"]].values.tolist() == [
         [2, 0, 1, 0], [2, 0, 1, 0], [0, 3, 0, 1]]
+    assert stints["game_validated"].all() and stints["possessions_validated"].all()
+
+
+@pytest.mark.parametrize("change_at, cut", [(300.0, True), (200.5, False)])
+def test_official_cuts_where_the_pbp_misses_a_change(change_at, cut):
+    """Un cambio oficial sin ninguna tanda del jugada a jugada a menos de 1 s abre un tramo nuevo (detrás de las
+    jugadas de ese instante); uno a 0,5 s de la tanda de los 200 s es esa misma tanda."""
+    events = _game(False)[0]
+    rot = _rot().assign(in_s=lambda d: d["in_s"].replace(200.0, change_at),
+                        out_s=lambda d: d["out_s"].replace(200.0, change_at))
+    out = official_cuts(events, rot)
+    assert len(out) == len(events) + cut
+    if cut:
+        row = out.index[out["seq"].eq(-1)][0]
+        assert out.at[row, "elapsed"] == 300.0 and out.at[row - 1, "elapsed"] < 300 < out.at[row + 1, "elapsed"]
+        assert out["seg"].max() == 2 and out.at[row + 1, "seg"] == 2
+
+
+def test_rotation_cuts_a_stint_at_an_official_change_missing_in_the_pbp():
+    """En el jugada a jugada falta un cambio (13 por 17 a los 300 s; en 2022-23, como Derrick White en `0042200116`):
+    con sus cortes, 13 sigue en pista hasta el final del tramo y los minutos no cuadran, también con los quintetos de
+    la rotación. Cortando además en el cambio oficial, cuadran los minutos y el +/- de todos."""
+    events, people, games, roster, team_box = _game(False)
+    roster = pd.concat([roster[roster["nba_person_id"].ne(13)], pd.DataFrame([
+        {"game_id": GID, "nba_person_id": 13, "franchise_id": HOME, "player_name": "Player 13", "minutes": 5.0,
+         "plus_minus": 4, "starter": True},
+        {"game_id": GID, "nba_person_id": 17, "franchise_id": HOME, "player_name": "Player 17", "minutes": 7.0,
+         "plus_minus": -3, "starter": False}])], ignore_index=True)
+    rot = _rot_rows([(HOME, p, 0, 720, 1) for p in (11, 12, 14)]
+                    + [(HOME, 13, 0, 300, 4), (HOME, 17, 300, 720, -3), (HOME, 15, 0, 200, 4), (HOME, 16, 200, 720, -3)]
+                    + [(AWAY, p, 0, 720, -1) for p in range(21, 26)])
+    stints, _ = reconstruct(events, people, games, roster, team_box)
+    assert not stints["game_validated"].any()
+    stints, status = reconstruct(events, people, games, roster, team_box, rot)
+    assert status["status"].tolist() == ["ok"]
+    assert stints["home"].tolist() == [frozenset({11, 12, 13, 14, 15}), frozenset({11, 12, 13, 14, 16}),
+                                       frozenset({11, 12, 14, 16, 17})]
+    assert stints[["start", "end"]].values.tolist() == [[0, 200], [200, 300], [300, 720]]
     assert stints["game_validated"].all() and stints["possessions_validated"].all()
 
 

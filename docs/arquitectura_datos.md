@@ -251,6 +251,11 @@ de tiro), se leen directamente de Bronze con DuckDB.
     solo cuentan los que la rotación confirma (un rato de 0 s prueba que alguien entró y salió en ese instante). Los
     puntos que caen en el instante de un cambio van al tramo con el que el +/- de cada jugador en cada rato se acerca
     más al oficial (con los ratos seguidos de un mismo jugador unidos, para no contarlo dos veces en un tramo de 0 s).
+    Si falta un cambio en el jugada a jugada, el tramo no se corta ahí y los minutos no cuadran con ningún quinteto
+    (en `0042200116`, Derrick White sale a los 339 s y no hay ningún cambio anotado hasta los 370 s): una tercera
+    versión corta también en los cambios oficiales sin ninguna tanda del jugada a jugada a menos de 1 s, y solo se usa
+    si valida mejor que las otras dos. Recupera 4 partidos de los playoffs de 2022-23, con los minutos y el +/- de cada
+    jugador iguales a los del box score y a los de la rotación; ningún otro cambia.
     En unos pocos partidos (6) la rotación no es coherente (de 3 a 12 jugadores en pista, ratos solapados o
     tiempos invertidos): ahí mandan las sustituciones del jugada a jugada. De sus 154.242 ratos, 356 duran 0 s (22 con
     +/-, que cuenta en la suma del +/- oficial) y 59 tienen los tiempos invertidos (todos en 3 de esos partidos). Con
@@ -276,8 +281,8 @@ de tiro), se leen directamente de Bronze con DuckDB.
     jugada cortado en origen, como el `0041900305` de playoffs, y marcadores erróneos o puntos que faltan en origen),
     y 73 con un cambio que no se puede resolver (quinteto imposible), todos de temporada regular: la rotación oficial
     recupera los 4 de playoffs (entre ellos, un partido de las Finales de 1997 y el quinto de las de 2016).
-  - **Validación medida** (1997-2027): `game_validated` 98,4 % y `possessions_validated` 99,0 %; las dos a la vez,
-    97,4 % (temporada regular, 97,3 %; playoffs, 99,5 %: fallan 13 de 2.439; play-in, 35 de 36). De los 14 de playoffs y
+  - **Validación medida** (1997-2027): `game_validated` 98,5 % y `possessions_validated` 99,0 %; las dos a la vez,
+    97,4 % (temporada regular, 97,3 %; playoffs, 99,6 %: fallan 9 de 2.439; play-in, 35 de 36). De los 10 de playoffs y
     play-in que fallan, 3 son por un jugador que sigue en pista después de su expulsión (a veces también en la rotación
     oficial), como 17 de la temporada regular: en 4 de esos 20 partidos sigue menos de 1,5 s, quizá un desfase del
     reloj, y en el resto, de 2 s a casi 2 minutos. Mínimos por temporada regular: 93,4 % (2022-23) y 98,1 % (2011-12).
