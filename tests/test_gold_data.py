@@ -982,6 +982,15 @@ def test_lineup_stints(gold):
                FROM fact_game g LEFT JOIN (SELECT DISTINCT game_id, game_validated, possessions_validated
                                            FROM fact_lineup_stint) s USING (game_id)
                WHERE g.season >= 1997"""
+    # temporada regular de las temporadas acabadas, con los datos oficiales de los partidos que no validan sin ellos
+    # (T-44): medido, las dos validaciones en 35.370 de 35.546 (99,5 %); la peor, 1996-97, con el 95,7 %. Antes eran
+    # 34.501 (97,1 %) y 2022-23 se quedaba en el 92,4 %. Va lo primero para que su mensaje diga qué falta
+    regular = f"""SELECT season, COALESCE(gv AND pv, FALSE) AS ok FROM ({games})
+                  WHERE season_type = 'regular' AND season <= {paths.LAST_COMPLETE_SEASON}"""
+    download = ("faltan en Bronze los datos oficiales de la temporada regular: "
+                "`python -m src.ingestion.download_nba_rotations --games failing` y otra vez el pipeline")
+    assert q(gold, f"SELECT AVG(ok::INT) FROM ({regular})")[0][0] > 0.992, download
+    assert q(gold, f"SELECT season, AVG(ok::INT) FROM ({regular}) GROUP BY 1 HAVING AVG(ok::INT) < 0.95") == [], download
     total = q(gold, f"SELECT AVG(covered::INT), AVG(gv::INT), AVG(pv::INT) FROM ({games})")[0]
     assert total[0] > 0.999 and total[1] > 0.99 and total[2] > 0.995
     assert q(gold, "SELECT MIN(season), MAX(season) FROM fact_lineup_stint")[0] == (1997, paths.LAST_COMPLETE_SEASON + 1)
@@ -995,7 +1004,7 @@ def test_lineup_stints(gold):
     # playoffs y play-in de las temporadas acabadas, con la rotación y las posesiones oficiales (Bronze
     # nba_api_games/): medido, 2.475 de 2.477 partidos con tramos (a 0051900111 le falta el jugada a jugada y el de
     # 0041900305 está cortado) y las dos validaciones en 2.466 (99,6 %; 3 de los 9 que fallan, por un jugador que
-    # sigue en pista tras su expulsión); el peor año, 1996-97, con 70 de 72. Sin la rotación oficial (Bronze sin
+    # sigue en pista tras su expulsión); el peor año, 2014-15, con 79 de 81. Sin la rotación oficial (Bronze sin
     # descargar) eran 2.380 de 2.471 (96,3 %) y 2000-01 se quedaba en 59 de 71: este test lo detecta
     post = f"""SELECT season, covered, gv AND pv AS ok FROM ({games})
                WHERE season_type <> 'regular' AND season <= {paths.LAST_COMPLETE_SEASON}"""
@@ -1003,12 +1012,3 @@ def test_lineup_stints(gold):
     assert covered > 0.999 and ok > 0.99
     worst = q(gold, f"SELECT season, AVG(ok::INT) FROM ({post}) WHERE covered GROUP BY 1 HAVING AVG(ok::INT) < 0.9")
     assert worst == []
-    # temporada regular de las temporadas acabadas, con los datos oficiales de los partidos que no validan sin ellos
-    # (T-44): medido, las dos validaciones en 35.370 de 35.546 (99,5 %); la peor, 1996-97, con el 95,7 %. Antes eran
-    # 34.501 (97,1 %) y 2022-23 se quedaba en el 92,4 %
-    regular = f"""SELECT season, COALESCE(gv AND pv, FALSE) AS ok FROM ({games})
-                  WHERE season_type = 'regular' AND season <= {paths.LAST_COMPLETE_SEASON}"""
-    download = ("faltan en Bronze los datos oficiales de la temporada regular: "
-                "`python -m src.ingestion.download_nba_rotations --games failing` y otra vez el pipeline")
-    assert q(gold, f"SELECT AVG(ok::INT) FROM ({regular})")[0][0] > 0.992, download
-    assert q(gold, f"SELECT season, AVG(ok::INT) FROM ({regular}) GROUP BY 1 HAVING AVG(ok::INT) < 0.95") == [], download

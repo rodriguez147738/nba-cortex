@@ -327,6 +327,71 @@ def test_free_throw_trip_closes_once(case):
     assert [None if pd.isna(v) else int(v) for v in ends] == expected
 
 
+LOST_REBOUNDS = {
+    # canasta, adicional fallado y canasta del rival (0020900386)
+    "adicional fallado": (
+        [_ev("fg", 50, HOME, 12, made=True), _ev("foul", 50, AWAY, 21),
+         _ev("ft", 50, HOME, 12, made=False, ft_n=1, ft_of=1), _ev("fg", 63, AWAY, 21, made=True)],
+        [None, None, HOME, AWAY]),
+    # el rebote del rival va antes que el último tiro libre (0021501180)
+    "rebote antes del tiro libre": (
+        [_ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=False, ft_n=1, ft_of=2), _ev("reb", 50, HOME),
+         _ev("sub", 50, AWAY, 25, sub_out=25), _ev("reb", 50, AWAY),
+         _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2), _ev("fg", 72, AWAY, 21, made=True)],
+        [None, None, None, None, None, HOME, AWAY]),
+    # tiros de campo seguidos de los dos equipos, sin ningún rebote: cada fallo cierra la suya
+    "tiros de campo": (
+        [_ev("fg", 50, HOME, 11, made=True), _ev("fg", 60, AWAY, 21, made=False), _ev("fg", 70, HOME, 11, made=False),
+         _ev("tov", 80, AWAY, 21), _ev("fg", 90, HOME, 11, made=False),
+         _ev("ft", 95, AWAY, 21, made=True, ft_n=1, ft_of=1)],
+        [HOME, AWAY, HOME, AWAY, HOME, AWAY]),
+    # control: la última posesión cerrada ya era suya (canasta y fallo desordenados)
+    "ya cerrada": (
+        [_ev("fg", 50, HOME, 11, made=True), _ev("fg", 50, HOME, 12, made=False), _ev("fg", 60, AWAY, 21, made=True)],
+        [HOME, None, AWAY]),
+    # control: la tanda ya la cierra la violación de carril
+    "cerrada por la pérdida": (
+        [_ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2), _ev("tov", 50, HOME, 15),
+         _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2), _ev("fg", 60, AWAY, 21, made=True)],
+        [None, None, HOME, None, AWAY]),
+    # control: lo que sigue es un técnico del rival, y el ataque continúa
+    "técnico del rival": (
+        [_ev("fg", 50, HOME, 11, made=False), _ev("ft", 50, AWAY, 21, made=True, ft_type="technical", ft_n=1, ft_of=1),
+         _ev("reb", 51, HOME, 12, reb_type="offensive"), _ev("fg", 53, HOME, 12, made=True)],
+        [None, None, None, HOME]),
+}
+
+
+@pytest.mark.parametrize("case", list(LOST_REBOUNDS))
+def test_a_miss_without_its_rebound_closes_the_possession(case):
+    """Un fallo al que sigue una jugada del rival, sin rebote en medio, cierra la posesión (Codex, PR #20)."""
+    rows, expected = LOST_REBOUNDS[case]
+    ev = _events(rows)
+    ends = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
+    assert [None if pd.isna(v) else int(v) for v in ends] == expected
+
+
+@pytest.mark.parametrize("rebounder, tov_at, seg", [
+    (None, 50, 0),      # rebote de equipo: bola muerta (0020800157, 0021000857 y 0021100664)
+    (14, 50, 1),        # rebote de un jugador: balón vivo, con el quinteto nuevo
+    (None, 53, 1),      # la pérdida es de otro instante: el ataque siguió
+])
+def test_lane_violation_after_a_team_rebound_goes_with_its_free_throws(rebounder, tov_at, seg):
+    """Último tiro libre fallado tras un cambio, rebote de equipo y violación de carril en la misma parada: la posesión
+    va al tramo de la falta, como los puntos de la tanda (Codex, PR #20)."""
+    ev = _events([
+        _ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2),
+        _ev("sub", 50, HOME, 15, sub_out=15), _ev("sub", 50, HOME, 16, sub_in=16),
+        _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2), _ev("reb", 50, HOME, rebounder, reb_type="offensive"),
+        _ev("tov", tov_at, HOME, 12), _ev("fg", 60, AWAY, 21, made=True),
+    ])
+    ev["seg"] = segment_ids(ev)
+    ev["credit_seg"] = credit_segments(ev, pd.Series(HOME, index=ev.index))
+    ev["poss_end"] = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
+    assert [None if pd.isna(v) else int(v) for v in ev["poss_end"]] == [None] * 6 + [HOME, AWAY]
+    assert ev["seg"].iloc[6] == 1 and possession_credit(ev).iloc[6] == seg
+
+
 def test_subs_at_different_times_are_different_batches():
     """Dos cambios seguidos sin jugadas entre ellos, pero con el reloj distinto, son dos tramos (Antigravity)."""
     ev = _events([_ev("sub", 100, HOME, 15, sub_out=15), _ev("sub", 100, HOME, 16, sub_in=16),

@@ -73,7 +73,9 @@ mismo equipo, o justo antes de su tiro libre normal si la falta del rival que lo
 cierra la posesión de otra forma (violación de carril o interferencia del que lanza con el último tiro libre anotado,
 o fallado y con el rebote del rival, o que anula el adicional de una canasta: es el mismo final; si nada más cierra la
 tanda, la cierra ella, salvo que la tanda siga: último tiro libre fallado, rebote ofensivo del mismo equipo y jugada
-suya después). Una tanda acaba en el último de los tiros libres normales seguidos del mismo equipo en la misma
+suya después). Un fallo vivo al que sigue una jugada del rival (tiro, tiro libre no técnico o pérdida) sin rebote en
+medio, porque falta en origen o viene desordenado, también la cierra, salvo si la última posesión cerrada ya era de ese
+equipo. Una tanda acaba en el último de los tiros libres normales seguidos del mismo equipo en la misma
 parada, si alguno es "N de N": resuelve la numeración contradictoria de origen ("1 de 1" y "2 de 2" tras una violación
 de carril, "1 de 2", "2 de 2" y otro "1 de 2", "2 de 2" antes de "1 de 2"). Si ninguno lo es ("1 de 2" dos veces, o
 falta el último tras una violación de carril sin pérdida o una doble violación con salto), la cierra el último tiro
@@ -91,7 +93,7 @@ tres segundos defensivos o *flopping*, falta táctica en transición o lejos del
 revisión de la PR #18 sumaba ~58 posesiones de más en 49 partidos validados. La posesión de una tanda de tiros libres va
 con sus puntos (al tramo de la falta o, en la versión de la rotación oficial, al que les dé `official_credit`), también
 si el último se falla y la cierra el rebote defensivo del rival o si la cierra una violación de carril del equipo que
-lanza, anotada como pérdida en la misma parada (ver `possession_credit`). Al final del periodo se cierra la posesión
+lanza, anotada como pérdida en la misma parada, con o sin un rebote de equipo en medio (ver `possession_credit`). Al final del periodo se cierra la posesión
 abierta solo si tuvo alguna jugada (un fallo, un rebote ofensivo o un tiro libre anotado que no la cierra), y no con un
 tiro libre normal si la última posesión cerrada ya era de ese equipo (filas desordenadas). Las jugadas de equipo de
 Charlotte de 1996-97 a 2001-02 traen el ID antiguo de la franquicia (ver `TEAM_ID_ALIASES`).
@@ -305,7 +307,8 @@ def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFra
                COALESCE(MAX(CASE WHEN made THEN score_away END) OVER upto, 0) AS away_score,
                -- lo que vale la jugada anotada (ver `score_by_value`)
                CASE WHEN NOT COALESCE(made, FALSE) THEN 0 WHEN kind = 'ft' THEN 1
-                    WHEN f.atype = '3pt' OR f.description ILIKE '%3PT%' THEN 3 ELSE 2 END AS value
+                    WHEN CASE WHEN f.v3 THEN f.atype = '3pt' ELSE f.description ILIKE '%3PT%' END THEN 3
+                    ELSE 2 END AS value
         FROM f
         LEFT JOIN wyatt_pbp w ON NOT f.paired AND f.kind = 'sub' AND w.game_id = f.game_id AND w.event_num = f.event_num
                              AND w.msg = 8 AND w.p1 = f.person
@@ -626,6 +629,13 @@ def possession_ends(ev: pd.DataFrame, opponent: pd.Series) -> pd.Series:
     unfinished = (stop_last & ~last_ft & nxt["team"].eq(rival)
                   & ~closed_before.eq(team).fillna(False)).fillna(False).astype(bool)
     out[unfinished] = team[unfinished]
+    # fallo vivo (tiro de campo o último tiro libre) al que sigue una jugada del rival sin rebote en medio (falta en
+    # origen o viene desordenado: `0020900386`, `0021501180`): la posesión acabó en el fallo, salvo si la última cerrada
+    # ya era de ese equipo (filas desordenadas), contando las que cierra esta misma regla
+    lost = live_miss & out.isna() & (nxt["team"].eq(rival) & nxt["kind"].isin(["fg", "ft", "tov"])).fillna(False)
+    closed_before = out.where(~lost, team).groupby(key).ffill().groupby(key).shift()
+    lost &= ~closed_before.eq(team).fillna(False).astype(bool)
+    out[lost] = team[lost]
     # fin de periodo: la posesión abierta se cierra solo si tuvo alguna jugada (fallo, rebote ofensivo o tiro libre
     # anotado que no la cierra), y no con un tiro libre normal de un equipo cuya posesión ya estaba cerrada (filas
     # desordenadas: "2 de 2" antes que "1 de 2" con relojes distintos)
@@ -651,20 +661,28 @@ def retained_free_throws(ev: pd.DataFrame, cause: pd.Series) -> pd.Series:
 def possession_credit(ev: pd.DataFrame) -> pd.Series:
     """Tramo al que se apunta la posesión de cada jugada: el de crédito (`credit_seg`), salvo dos jugadas que cierran
     una tanda de tiros libres y van con su tiro libre anterior: el rebote defensivo tras fallar el último y la pérdida
-    del equipo que lanza en la misma parada antes de su último tiro libre (violación de carril). Así la posesión de una
-    tanda de tiros libres va con sus puntos, entren o no: al tramo de la falta o, en la versión de la rotación oficial,
-    al que les dé `official_credit`. Un rebote ofensivo que cierra la posesión porque se acaba el periodo no se
-    mueve."""
+    del equipo que lanza en la misma parada (violación de carril), también con un rebote suyo de equipo en medio, que
+    ahí es bola muerta (`0020800157`). Así la posesión de una tanda de tiros libres va con sus puntos, entren o no: al tramo
+    de la falta o, en la versión de la rotación oficial, al que les dé `official_credit`. No se mueven la pérdida tras el
+    rebote ofensivo de un jugador (balón vivo) ni un rebote ofensivo que cierra la posesión porque se acaba el
+    periodo."""
     credit = ev["credit_seg"].copy()
     rel = _possession_plays(ev)
-    prev = rel.groupby([rel["game_id"], rel["period"]])[
-        ["kind", "ft_type", "team", "elapsed", "poss_end", "credit_seg"]].shift()
-    after_ft = prev["kind"].eq("ft")
-    def_reb = rel["kind"].eq("reb") & rel["poss_end"].notna() & after_ft & ~_offensive_rebound(rel)
-    trip_tov = (rel["kind"].eq("tov") & rel["poss_end"].eq(rel["team"]) & after_ft & prev["ft_type"].eq("normal")
-                & prev["poss_end"].isna() & prev["team"].eq(rel["team"]) & prev["elapsed"].eq(rel["elapsed"]))
-    fix = (def_reb | trip_tov).fillna(False).astype(bool)
-    credit.loc[fix[fix].index] = prev.loc[fix, "credit_seg"].astype(int)
+    plays = rel.groupby([rel["game_id"], rel["period"]])[
+        ["kind", "ft_type", "person", "team", "elapsed", "poss_end", "credit_seg"]]
+    prev, prev2 = plays.shift(), plays.shift(2)
+
+    def own_trip(ft: pd.DataFrame) -> pd.Series:
+        """`ft` (una jugada anterior) es un tiro libre normal del mismo equipo, en la misma parada y que no cierra."""
+        return (ft["kind"].eq("ft") & ft["ft_type"].eq("normal") & ft["poss_end"].isna() & ft["team"].eq(rel["team"])
+                & ft["elapsed"].eq(rel["elapsed"])).fillna(False).astype(bool)
+
+    def_reb = rel["kind"].eq("reb") & rel["poss_end"].notna() & prev["kind"].eq("ft") & ~_offensive_rebound(rel)
+    own_tov = (rel["kind"].eq("tov") & rel["poss_end"].eq(rel["team"])).fillna(False).astype(bool)
+    team_reb = prev["kind"].eq("reb") & prev["person"].isna() & prev["team"].eq(rel["team"])
+    for fix, ft in ((def_reb | (own_tov & own_trip(prev)), prev), (own_tov & team_reb & own_trip(prev2), prev2)):
+        fix = fix.fillna(False).astype(bool)
+        credit.loc[fix[fix].index] = ft.loc[fix, "credit_seg"].astype(int)
     return credit
 
 
@@ -1313,8 +1331,9 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
       repartidos como su +/- (`official_credit`), y se queda la que mejor valida (si empatan, la de la rotación). Una
       tercera, la de la rotación cortando también en los cambios oficiales que faltan en el jugada a jugada
       (`official_cuts`), solo se usa si valida mejor que las otras dos. Las posesiones se validan contra las oficiales.
-    - `only_failing`: partidos (los de temporada regular) en los que la rotación solo se prueba si la versión del jugada
-      a jugada no pasa las dos validaciones.
+    - `only_failing`: partidos (los de temporada regular) en los que los quintetos de la rotación solo se prueban si la
+      versión del jugada a jugada no pasa las dos validaciones. Esas validaciones sí usan el +/- y las posesiones
+      oficiales de todos los partidos que los tengan.
     """
     status = pd.Series("no_pbp", index=pd.Index(games["game_id"], name="game_id"))
     g = games.set_index("game_id")

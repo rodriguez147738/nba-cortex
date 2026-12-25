@@ -26,7 +26,7 @@ de verdad**, la más completa y fiable. Las demás se usan solo para rellenar hu
 | `player_game_absences` (jugador ausente en un partido, 1997+) | Eoin `PlayerStatistics.csv`: filas con `comment` (DNP, DND, NWT…) | Wyatt `inactive_players` (sin motivo) para los pares que Eoin no trae con comentario; filas de Eoin sin comentario ni participación como `dnp`/`unknown` | — |
 | `team_standings` (clasificación final, 1947–2026) | Basketball-Reference (`scrape_bbref.py --only standings`) | La temporada en curso hereda conferencia y división de la anterior (no los puestos) | nba_api `regular_season_standings_seeds_1997_2026`: su `PlayoffRank` mezcla criterios (2021 incluye el play-in) |
 | `player_game_evidence` (¿jugó unos segundos?, 1997+) | Wyatt `play_by_play.csv` (por ID NBA) | hoopR `player_box` (`did_not_play`, cruce por fecha, lado y nombre) | — |
-| `lineup_stints` (tramo de partido con los mismos diez jugadores, 1997+) | Eoin `PlayByPlay.parquet` | Wyatt `play_by_play.csv` (mismo número de jugada): quién entra en las sustituciones del formato antiguo, asistente, ladrón y taponador; sin Wyatt, el nombre de la descripción buscado en la plantilla del partido. El box score (`player_games`, `team_games`) completa titulares silenciosos y valida minutos, +/- y posesiones. En playoffs y play-in, la rotación y las posesiones oficiales de stats.nba.com (`nba_api_games/`, `download_nba_rotations.py`): quintetos, reparto de los puntos que caen en un cambio y posesiones de referencia | Wyatt como fuente principal (le falta ~1 de cada 10 partidos y la regular de 2013); hoopR (IDs de ESPN) |
+| `lineup_stints` (tramo de partido con los mismos diez jugadores, 1997+) | Eoin `PlayByPlay.parquet` | Wyatt `play_by_play.csv` (mismo número de jugada): quién entra en las sustituciones del formato antiguo, asistente, ladrón y taponador; sin Wyatt, el nombre de la descripción buscado en la plantilla del partido. El box score (`player_games`, `team_games`) completa titulares silenciosos y valida minutos, +/- y posesiones. En playoffs y play-in, y en los partidos de temporada regular en los que el jugada a jugada no pasa las dos validaciones, la rotación y las posesiones oficiales de stats.nba.com (`nba_api_games/`, `download_nba_rotations.py`): quintetos, reparto de los puntos que caen en un cambio y posesiones de referencia | Wyatt como fuente principal (le falta ~1 de cada 10 partidos y la regular de 2013); hoopR (IDs de ESPN) |
 | `award_votes`, `all_league_teams` | Sumitro (hasta 2025) | Basketball-Reference para 2026 | — |
 | `finals_mvp` (MVP de las Finales, 1969–2026) | Basketball-Reference `/awards/finals_mvp.html` (`scrape_bbref.py --only finals_mvp`); se comprueba que su equipo jugó la final (`champions`) | — | — |
 | `player_salaries` | Kaggle loganlauton (1991–2022) | Basketball-Reference (2023–2026) | — |
@@ -207,24 +207,26 @@ de tiro), se leen directamente de Bronze con DuckDB.
     el marcador de origen trae a veces un valor suelto equivocado (en `0021700026`, un tiro libre lo pasa de 85 a 91 y
     la canasta siguiente dice 87) o filas en otro orden, y esos puntos iban a otro tramo: cambian de jugada en 205
     partidos, 163 de ellos de la temporada regular de 2017-18, y 26 más pasan las dos validaciones.
-  - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos, y
-    la posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival, o la cierre una
-    violación de carril del equipo que lanza, anotada como pérdida). Es el criterio del
+  - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos, y la
+    posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival, o la cierre una violación
+    de carril del equipo que lanza, anotada como pérdida, con o sin un rebote de equipo en medio). Es el criterio del
     +/- oficial: con él cuadra el +/- de ≥98 % de los jugadores de cada temporada; dándolos a quien está en pista al
     lanzarlos, solo el de 33-42 %.
   - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola, aunque haya un técnico
     fallado en medio; el rebote solo cierra justo después de un fallo vivo (no tras otro rebote, una canasta o un
     técnico fallado), y una violación de posesión anotada como rebote de equipo y pérdida cierra una sola. El rebote de
-    equipo tras fallar un tiro libre que no es el último ("1 de 2") es bola muerta y no cuenta. Con la
-    numeración de los tiros libres contradictoria en origen (violación de carril, "1 de 2", "2 de 2" y otro "1 de 2"),
-    la tanda acaba en el último tiro libre de la parada. Si ningún tiro libre de la tanda es el último ("1 de 2" dos
-    veces, o falta el último tras una violación de carril sin pérdida o una doble violación con salto), la cierra su
-    último tiro libre solo si la siguiente jugada es del rival y la posesión del equipo no estaba ya cerrada (el
-    adicional de una canasta, mal numerado). La violación de carril o la interferencia del equipo que lanza, anotada
-    como pérdida (antes o después de sus tiros libres, o entre la canasta y el adicional), cierra la tanda solo si nada
-    más la cierra (si se anota el último tiro libre, o se falla y el rival coge el rebote, o anula el adicional de una
-    canasta, es el mismo final) y la tanda no sigue (si se falla el último tiro libre, el mismo equipo coge el rebote
-    ofensivo y vuelve a jugar él, el ataque continúa).
+    equipo tras fallar un tiro libre que no es el último ("1 de 2") es bola muerta y no cuenta. Con la numeración de los
+    tiros libres contradictoria en origen (violación de carril, "1 de 2", "2 de 2" y otro "1 de 2"), la tanda acaba en
+    el último tiro libre de la parada. Si ningún tiro libre de la tanda es el último ("1 de 2" dos veces, o falta el
+    último tras una violación de carril sin pérdida o una doble violación con salto), la cierra su último tiro libre
+    solo si la siguiente jugada es del rival y la posesión del equipo no estaba ya cerrada (el adicional de una canasta,
+    mal numerado). La violación de carril o la interferencia del equipo que lanza, anotada como pérdida (antes o después
+    de sus tiros libres, o entre la canasta y el adicional), cierra la tanda solo si nada más la cierra (si se anota el
+    último tiro libre, o se falla y el rival coge el rebote, o anula el adicional de una canasta, es el mismo final) y
+    la tanda no sigue (si se falla el último tiro libre, el mismo equipo coge el rebote ofensivo y vuelve a jugar él, el
+    ataque continúa). Un fallo (tiro de campo o último tiro libre) al que sigue una jugada del rival sin rebote en
+    medio, porque falta en origen o viene desordenado, también cierra la posesión: son 139 en 131 partidos, y en 27 de
+    los 28 casos con posesiones oficiales el recuento se acerca a ellas.
   - **Límite conocido de 2026-27** (temporada en curso, que no se usa en los modelos): el tiro libre del formato
     moderno a menudo no trae el descriptor de su falta (técnica de tres segundos defensivos o *flopping*, falta táctica
     en transición o lejos del balón) y cuenta como normal: unas 58 posesiones de más en 49 partidos validados.
@@ -322,7 +324,7 @@ de tiro), se leen directamente de Bronze con DuckDB.
     construcción: si falta un titular del primer periodo, se prefiere a los del box score.
   - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos, y filtrar por las dos validaciones. Hay
     tramos de 0 segundos con puntos (910 de 1,15 M: técnicos lanzados tras un cambio, o una canasta y su adicional entre
-    dos tandas de cambios) o con posesiones (1.006), y tramos con puntos y `home_poss + away_poss = 0` (2.438; 2.425 en
+    dos tandas de cambios) o con posesiones (1.001), y tramos con puntos y `home_poss + away_poss = 0` (2.433; 2.420 en
     partidos con las dos validaciones): en ellos un valor por 100 posesiones no está definido, así que hay que
     excluirlos o plantear la regresión sin dividir por la exposición. Los puntos nunca son negativos. `home_score_start`
     suma los puntos apuntados a los tramos anteriores, que no siempre es el marcador del instante en que empieza el
