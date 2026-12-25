@@ -59,3 +59,71 @@ PLAYOFF_ODDS = pa.DataFrameSchema(
     strict=True,
     ordered=True,
 )
+
+RAPM_VERSION = "rapm-ridge-v1"
+
+
+def _rapm_schema(columns, unique, checks=None):
+    return pa.DataFrameSchema(
+        {**columns, "model_version": pa.Column(str, pa.Check.eq(RAPM_VERSION))},
+        checks=checks, strict=True, ordered=True, unique=unique,
+    )
+
+
+def _centered(frame, role):
+    products = frame[f"{role}_rapm"] * frame[f"{role}_poss"]
+    return products.groupby(frame.season).sum().abs().lt(1e-6).all()
+
+
+RAPM = _rapm_schema(
+    {
+        "season": pa.Column(int, pa.Check.in_range(1997, 2026)),
+        "season_type": pa.Column(str, pa.Check.eq("regular")),
+        "player_id": pa.Column(str, pa.Check.str_length(min_value=1)),
+        "off_rapm": pa.Column(float),
+        "def_rapm": pa.Column(float),
+        "rapm": pa.Column(float),
+        "off_poss": pa.Column(int, pa.Check.ge(0)),
+        "def_poss": pa.Column(int, pa.Check.ge(0)),
+        "rapm_se": pa.Column(float, pa.Check.ge(0)),
+        "alpha": pa.Column(int, pa.Check.gt(0)),
+        "min_poss": pa.Column(int, pa.Check.gt(0)),
+        "reliable": pa.Column(bool),
+    },
+    ["season", "player_id"],
+    [
+        pa.Check(lambda df: (df.off_rapm + df.def_rapm - df.rapm).abs().lt(1e-9)),
+        pa.Check(lambda df: df.alpha.nunique() == 1 and df.min_poss.nunique() == 1),
+        pa.Check(lambda df: df.reliable == ((df.off_poss + df.def_poss) >= 2 * df.min_poss)),
+        pa.Check(lambda df: _centered(df, "off") and _centered(df, "def")),
+    ],
+)
+
+RAPM_VALIDATION = _rapm_schema(
+    {
+        "season": pa.Column(int, pa.Check.in_range(1997, 2026)),
+        "model": pa.Column(str, pa.Check.isin(["base", "teams", "rapm"])),
+        "alpha": pa.Column(int, pa.Check.ge(0)),
+        "sse": pa.Column(float, pa.Check.ge(0)),
+        "margin_sse": pa.Column(float, pa.Check.ge(0)),
+        "poss": pa.Column(float, pa.Check.gt(0)),
+        "games": pa.Column(int, pa.Check.gt(0)),
+        "excluded": pa.Column(int, pa.Check.ge(0)),
+        "scoring_excluded": pa.Column(int, pa.Check.ge(0)),
+        "lost_points": pa.Column(int, pa.Check.ge(0)),
+        "raw_mean": pa.Column(float, nullable=True),
+        "spread": pa.Column(float, pa.Check.ge(0), nullable=True),
+    },
+    ["season", "model", "alpha"],
+)
+
+RAPM_STABILITY = _rapm_schema(
+    {
+        "minimum": pa.Column(int, pa.Check.ge(0), unique=True),
+        "n": pa.Column(int, pa.Check.gt(0)),
+        "both": pa.Column(float, pa.Check.gt(0)),
+        "correlation": pa.Column(float, pa.Check.in_range(-1, 1)),
+        "sd": pa.Column(float, pa.Check.ge(0)),
+    },
+    ["minimum"],
+)
