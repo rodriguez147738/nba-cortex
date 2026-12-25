@@ -846,14 +846,16 @@ def test_the_rotation_only_replaces_regular_season_games_that_do_not_validate():
     assert status["status"].tolist() == ["ok"]
 
 
-def test_build_uses_the_rotation_by_season_type(monkeypatch):
-    """En la tabla Silver, un partido de temporada regular que valida se queda con el jugada a jugada, y el mismo
-    partido en playoffs usa la rotación."""
+def _build(monkeypatch, ids: dict[str, str], without_plays: tuple = ()) -> pd.DataFrame:
+    """`build_lineup_stints` con el partido de `_game` repetido en cada ID de `ids` (ID → tipo de partido). Los de
+    `without_plays` no tienen jugada a jugada."""
     events, people, games, roster, team_box = _game(False)
-    ids = {GID: "regular", "0041400101": "playoffs"}
 
     def both(df: pd.DataFrame) -> pd.DataFrame:
         return pd.concat([df.assign(game_id=i) for i in ids], ignore_index=True)
+
+    def plays(df: pd.DataFrame) -> pd.DataFrame:
+        return pd.concat([df.assign(game_id=i) for i in ids if i not in without_plays], ignore_index=True)
 
     con = duckdb.connect()
     tables = {
@@ -868,14 +870,32 @@ def test_build_uses_the_rotation_by_season_type(monkeypatch):
     for name, df in tables.items():
         con.register("df", df)
         con.execute(f"CREATE TABLE {name} AS SELECT * FROM df")
-    monkeypatch.setattr(lineups, "load_season", lambda con, season: (both(events), both(people)))
+    monkeypatch.setattr(lineups, "load_season", lambda con, season: (plays(events), plays(people)))
     monkeypatch.setattr(lineups, "register_wyatt", lambda con: None)
     poss = pd.DataFrame({"game_id": GID, "team": [HOME, AWAY], "possessions": [2.0, 1.0]})
     monkeypatch.setattr(lineups, "load_official", lambda: (both(_rot(2, -1)), both(poss)))
-    out = lineups.build_lineup_stints(con)
+    return lineups.build_lineup_stints(con)
+
+
+def test_build_uses_the_rotation_by_season_type(monkeypatch, capsys):
+    """En la tabla Silver, un partido de temporada regular que valida se queda con el jugada a jugada, y el mismo
+    partido en playoffs usa la rotación."""
+    out = _build(monkeypatch, {GID: "regular", "0041400101": "playoffs"})
     pts = {k: v[["home_pts", "away_pts"]].values.tolist() for k, v in out.groupby("season_type")}
     assert pts == {"regular": [[4, 0], [0, 3]], "playoffs": [[2, 0], [2, 3]]}
     assert (out["game_validated"] & out["possessions_validated"]).all()
+    assert "sin quintetos" not in capsys.readouterr().out
+
+
+def test_build_warns_of_postseason_games_without_lineups(monkeypatch, capsys):
+    """Un partido de playoffs o play-in sin quintetos se dice por su ID, con la descarga que lo arregla (T-47); uno de
+    temporada regular, no: solo cuenta en el resumen."""
+    ids = {GID: "regular", "0021400999": "regular", "0041400101": "playoffs", "0041400305": "playoffs"}
+    out = _build(monkeypatch, ids, without_plays=("0021400999", "0041400305"))
+    assert sorted(out["game_id"].unique()) == sorted([GID, "0041400101"])
+    warning = [line for line in capsys.readouterr().out.splitlines() if "sin quintetos" in line]
+    assert len(warning) == 1 and "AVISO: 1 partidos" in warning[0] and "(0041400305)" in warning[0]
+    assert "src.ingestion.download_nba_pbp" in warning[0]
 
 
 def _three_batch_times():

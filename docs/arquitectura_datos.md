@@ -334,18 +334,19 @@ de tiro), se leen directamente de Bronze con DuckDB.
     | `0041400114` (2015, CLE-BOS, 4.º), `0041400301` (2015, CLE-ATL, 1.º), `0041800141` (2019, LAC-GSW, 1.º), `0042200103` (2023, MIL-MIA, 3.º) | +/- de dos compañeros, por 1 o 2 puntos: quien recibe la falta no puede lanzar los tiros libres (lesión o expulsión) y los lanza su suplente. Los damos al quinteto de la falta, como en los demás partidos; la NBA, al suplente |
     | `0042100225` (2022, DAL-PHO, 5.º) y `0042500174` (2026, LAL-HOU, 4.º) | Un expulsado sigue en pista 2,3 s (Chriss) y dos, 13,4 s (Thiero y Holiday), también en la rotación oficial; los minutos y el +/- cuadran |
     | `0049600085` (1997, CHI-UTA, 3.º de las Finales) | Hornacek lanza un tiro libre técnico entre dos cuartos sin estar en el quinteto que empieza el segundo; los minutos y el +/- cuadran |
-    | `0049700045` (1998, CHH-CHI, 2.º) | Posesiones: contamos 83 y 82 y la NBA da 90 y 91, pero la estimación del box score es de 86 y 83; los minutos y el +/- cuadran |
+    | `0049700045` (1998, CHH-CHI, 2.º) | Posesiones: contamos 83 (CHI) y 82 (CHH) y la NBA da 90 y 91, pero la estimación del box score es de 86 y 83; los minutos y el +/- cuadran |
 
     Para el RAPM, en cambio, se filtran: entre decenas de miles de partidos no se nota y el criterio es el mismo para
     todos.
-  - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos, y filtrar por las dos validaciones. Hay
-    tramos de 0 segundos con puntos (911 de 1,15 M: técnicos lanzados tras un cambio, o una canasta y su adicional entre
-    dos tandas de cambios) o con posesiones (1.001), y tramos con puntos y `home_poss + away_poss = 0` (2.434; 2.421 en
-    partidos con las dos validaciones): en ellos un valor por 100 posesiones no está definido, así que hay que
-    excluirlos o plantear la regresión sin dividir por la exposición. Los puntos nunca son negativos. `home_score_start`
-    suma los puntos apuntados a los tramos anteriores, que no siempre es el marcador del instante en que empieza el
-    tramo. Solo 6 jugadores (238 apariciones en tramos) no tienen `player_id`: uno de 1997 y cinco novatos de 2027;
-    ningún `player_id` aparece con dos IDs NBA.
+  - **Al agregar** (RAPM, ratings): ponderar por posesiones y no contar tramos; filtrar por las dos validaciones solo en
+    el RAPM y las medias de temporada, no en las series de playoffs (ver arriba). Hay tramos de 0 segundos con puntos
+    (911 de 1,15 M: técnicos lanzados tras un cambio, o una canasta y su adicional entre dos tandas de cambios) o con
+    posesiones (1.001), y tramos con puntos y `home_poss + away_poss = 0` (2.434; 2.421 en partidos con las dos
+    validaciones): en ellos un valor por 100 posesiones no está definido, así que hay que excluirlos o plantear la
+    regresión sin dividir por la exposición. Los puntos nunca son negativos. `home_score_start` suma los puntos
+    apuntados a los tramos anteriores, que no siempre es el marcador del instante en que empieza el tramo. Solo 6
+    jugadores (238 apariciones en tramos) no tienen `player_id`: uno de 1997 y cinco novatos de 2027; ningún `player_id`
+    aparece con dos IDs NBA.
 - **Clasificación final** (`silver.team_standings`, 1947-2026):
   - Hasta 1970 no había conferencias: la liga se dividía en "divisiones" (Eastern, Western y, en 1949-50, Central) que
     hacían su papel. `conference` y `conference_rank` son nulos y `division` lleva ese grupo.
