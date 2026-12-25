@@ -37,6 +37,7 @@ def game_sums(gold):
         ("fact_game", "game_id"),
         ("fact_team_game", "game_id, franchise_id"),
         ("fact_player_game", "game_id, nba_person_id"),
+        ("fact_lineup_stint", "game_id, stint_number"),
         ("fact_player_season", "season, season_type, player_id, team_abbr"),
         ("fact_player_season", "season, season_type, player_id, stint"),
         ("fact_team_season", "season, season_type, team_abbr"),
@@ -940,3 +941,65 @@ def test_every_completed_season_game_has_a_bbref_player(gold):
     assert all(r[2] == 1 and r[3] == 0 for r in rows)
     assert q(gold, "SELECT nba_person_id FROM dim_player WHERE player_id = 'obanned01'") == [(709,)]
     assert q(gold, "SELECT COUNT(*) = COUNT(DISTINCT player_id) FROM dim_player")[0][0]
+
+
+def test_lineup_stints(gold):
+    """Quintetos en pista (T-38): cada partido reconstruido cuadra con su marcador y su duración, el primer tramo son
+    los titulares del box score y la cobertura y la validación por temporada no bajan de lo medido."""
+    persons = ", ".join(f"{s}_nba_person_{k}" for s in ("home", "away") for k in range(1, 6))
+    # cada partido: puntos de sus tramos = marcador final, del segundo 0 al final de su último periodo, sin huecos y
+    # con la fecha del partido
+    broken = q(gold, """
+        WITH s AS (SELECT game_id, SUM(home_pts) AS h, SUM(away_pts) AS a, SUM(duration_seconds) AS d,
+                          MIN(start_seconds) AS st, MAX(end_seconds) AS en, MAX(period) AS p,
+                          MIN(game_date) AS d1, MAX(game_date) AS d2
+                   FROM fact_lineup_stint GROUP BY 1)
+        SELECT COUNT(*) FROM s JOIN fact_game g USING (game_id)
+        WHERE h <> g.home_pts OR a <> g.away_pts OR st <> 0 OR en <> 2880 + 300 * GREATEST(p - 4, 0)
+           OR ABS(d - en) > 1e-6 OR d1 <> g.game_date OR d2 <> g.game_date""")
+    assert broken[0][0] == 0
+    # el marcador al empezar cada tramo es el del final del anterior
+    jumps = q(gold, """SELECT COUNT(*) FROM (
+        SELECT home_score_start - LAG(home_score_start + home_pts) OVER w AS dh,
+               away_score_start - LAG(away_score_start + away_pts) OVER w AS da
+        FROM fact_lineup_stint WINDOW w AS (PARTITION BY game_id ORDER BY stint_number)) WHERE dh <> 0 OR da <> 0""")
+    assert jumps[0][0] == 0
+    # primer tramo = los diez titulares del box score (en los partidos que tienen diez). En parte es por construcción:
+    # si falta un titular del primer periodo, fill_starters prefiere a los del box score
+    first = q(gold, f"""
+        WITH f AS (SELECT game_id, UNNEST([{persons}]) AS nba_person_id FROM fact_lineup_stint WHERE stint_number = 1),
+        b AS (SELECT game_id, nba_person_id FROM fact_player_game WHERE starter),
+        ten AS (SELECT game_id FROM b GROUP BY 1 HAVING COUNT(*) = 10)
+        SELECT AVG(hit::INT) FROM (SELECT game_id, COUNT(b.nba_person_id) = 10 AS hit
+                                   FROM f LEFT JOIN b USING (game_id, nba_person_id)
+                                   WHERE game_id IN (SELECT game_id FROM ten) GROUP BY 1)""")[0][0]
+    assert first == 1
+    # cobertura (partidos con tramos / partidos de fact_game) y validación. Medido en 1997-2027: cobertura 99,76 %
+    # (faltan 3 sin jugada a jugada, 15 con un marcador que no cuadra y 73 con un cambio sin resolver, todos de la
+    # regular); game_validated 98,5 % y possessions_validated 99,0 %. Mínimos de la regular: 93,4 % y 98,1 %
+    games = """SELECT g.season, g.season_type, s.game_id IS NOT NULL AS covered, s.game_validated AS gv,
+                      s.possessions_validated AS pv
+               FROM fact_game g LEFT JOIN (SELECT DISTINCT game_id, game_validated, possessions_validated
+                                           FROM fact_lineup_stint) s USING (game_id)
+               WHERE g.season >= 1997"""
+    total = q(gold, f"SELECT AVG(covered::INT), AVG(gv::INT), AVG(pv::INT) FROM ({games})")[0]
+    assert total[0] > 0.997 and total[1] > 0.98 and total[2] > 0.98
+    assert q(gold, "SELECT MIN(season), MAX(season) FROM fact_lineup_stint")[0] == (1997, paths.LAST_COMPLETE_SEASON + 1)
+    # por temporada (los playoffs, con ~85 partidos, admiten más margen; el play-in, con 6, no se mira por separado)
+    low = q(gold, f"""SELECT season, season_type, AVG(covered::INT), AVG(gv::INT), AVG(pv::INT) FROM ({games}) GROUP BY ALL
+                      HAVING (season_type = 'regular' AND (AVG(covered::INT) < 0.98 OR AVG(gv::INT) < 0.92
+                                                           OR AVG(pv::INT) < 0.96))
+                          OR (season_type = 'playoffs' AND (AVG(covered::INT) < 0.95 OR AVG(gv::INT) < 0.9
+                                                            OR AVG(pv::INT) < 0.8))""")
+    assert low == []
+    # playoffs y play-in de las temporadas acabadas, con la rotación y las posesiones oficiales (Bronze
+    # nba_api_games/): medido, 2.475 de 2.477 partidos con tramos (a 0051900111 le falta el jugada a jugada y el de
+    # 0041900305 está cortado) y las dos validaciones en 2.465 (99,6 %; 3 de los 10 que fallan, por un jugador que
+    # sigue en pista tras su expulsión); el peor año, 1996-97, con 70 de 72. Sin la rotación oficial (Bronze sin
+    # descargar) eran 2.380 de 2.471 (96,3 %) y 2000-01 se quedaba en 59 de 71: este test lo detecta
+    post = f"""SELECT season, covered, gv AND pv AS ok FROM ({games})
+               WHERE season_type <> 'regular' AND season <= {paths.LAST_COMPLETE_SEASON}"""
+    covered, ok = q(gold, f"SELECT AVG(covered::INT), AVG(ok::INT) FILTER (WHERE covered) FROM ({post})")[0]
+    assert covered > 0.999 and ok > 0.99
+    worst = q(gold, f"SELECT season, AVG(ok::INT) FROM ({post}) WHERE covered GROUP BY 1 HAVING AVG(ok::INT) < 0.9")
+    assert worst == []
