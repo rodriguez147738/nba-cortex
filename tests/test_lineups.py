@@ -40,7 +40,8 @@ OLD_CHARLOTTE = 1610612740
 GID = "0021400001"
 DEFAULTS = {"game_id": GID, "period": 1, "v3": True, "paired": True, "elapsed": 0.0, "kind": "other", "made": pd.NA,
             "team": pd.NA, "person": pd.NA, "sub_out": pd.NA, "sub_in": pd.NA, "sub_in_name": None, "ft_n": pd.NA,
-            "ft_of": pd.NA, "ft_type": None, "reb_type": None, "tech_foul": False, "foul_sub": None, "pts": 0}
+            "ft_of": pd.NA, "ft_type": None, "reb_type": None, "tech_foul": False, "foul_sub": None,
+            "inbound_tov": False, "pts": 0}
 
 
 def _events(rows: list[dict]) -> pd.DataFrame:
@@ -371,19 +372,20 @@ def test_a_miss_without_its_rebound_closes_the_possession(case):
     assert [None if pd.isna(v) else int(v) for v in ends] == expected
 
 
-@pytest.mark.parametrize("rebounder, tov_at, seg", [
-    (None, 50, 0),      # rebote de equipo: bola muerta (0020800157, 0021000857 y 0021100664)
-    (14, 50, 1),        # rebote de un jugador: balón vivo, con el quinteto nuevo
-    (None, 53, 1),      # la pérdida es de otro instante: el ataque siguió
+@pytest.mark.parametrize("rebounder, tov_at, inbound, seg", [
+    (None, 50, False, 0),      # rebote de equipo: bola muerta (0020800157, 0021000857 y 0021100664)
+    (14, 50, False, 1),        # rebote de un jugador: balón vivo, con el quinteto nuevo
+    (None, 53, False, 1),      # la pérdida es de otro instante: el ataque siguió
+    (None, 50, True, 1),       # cinco segundos al sacar, con el reloj parado: otra jugada (0022000539; Codex, ronda 2)
 ])
-def test_lane_violation_after_a_team_rebound_goes_with_its_free_throws(rebounder, tov_at, seg):
+def test_lane_violation_after_a_team_rebound_goes_with_its_free_throws(rebounder, tov_at, inbound, seg):
     """Último tiro libre fallado tras un cambio, rebote de equipo y violación de carril en la misma parada: la posesión
     va al tramo de la falta, como los puntos de la tanda (Codex, PR #20)."""
     ev = _events([
         _ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2),
         _ev("sub", 50, HOME, 15, sub_out=15), _ev("sub", 50, HOME, 16, sub_in=16),
         _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2), _ev("reb", 50, HOME, rebounder, reb_type="offensive"),
-        _ev("tov", tov_at, HOME, 12), _ev("fg", 60, AWAY, 21, made=True),
+        _ev("tov", tov_at, HOME, 12, inbound_tov=inbound), _ev("fg", 60, AWAY, 21, made=True),
     ])
     ev["seg"] = segment_ids(ev)
     ev["credit_seg"] = credit_segments(ev, pd.Series(HOME, index=ev.index))
@@ -1195,6 +1197,7 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
                  desc="Free Throw 2 of 2", home=0, away=0),
         _pbp_row(old, 12, "Made Shot", "PT04M00.00S", "11", t_home, desc="Smith 26' 3PT Jump Shot (5 PTS)", home=7,
                  away=0),
+        _pbp_row(old, 13, "Turnover", "PT03M00.00S", "22", t_away, sub="5 Second Inbound Turnover"),
         # formato moderno: una fila por jugador que entra o sale
         _pbp_row(new, 1, "jumpball", "PT12M00.00S", "11", t_home, home=0, away=0,
                  jumpBallWonPersonId="11", jumpBallLostPersonId="21"),
@@ -1224,6 +1227,8 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         _pbp_row(new, 14, "ejection", "PT00M00.10S", "21", t_away, sub="other", desc="Doe Ejection", home=3, away=0),
         # el valor de un triple sale del tipo de jugada, aunque el marcador de origen diga otra cosa (T-44)
         _pbp_row(new, 15, "3pt", "PT00M00.05S", "16", t_home, shot="Made", home=9, away=0),
+        # cinco segundos al sacar (Codex, PR #20)
+        _pbp_row(new, 16, "turnover", "PT00M00.05S", "0", t_away, sub="5-second-violation"),
         # principios de 2019-20: formato moderno con una sola fila por cambio
         _pbp_row(hybrid, 1, "substitution", "PT11M00.00S", "15", t_home, sub="out",
                  desc="[ATL] substitution O'Neale replaced by Ingles", subsInPersonId="16"),
@@ -1252,15 +1257,16 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
 
     o, o_people = ev[1998]
     assert o["kind"].tolist() == ["fg", "foul", "sub", "ft", "ft", "foul", "ft", "foul", "tov", "ejection",
-                                  "ft", "fg"]
+                                  "ft", "fg", "tov"]
     assert not o["paired"].any() and not o["v3"].any()
     assert (o.loc[3, "sub_out"], o.loc[3, "sub_in"], o.loc[3, "sub_in_name"]) == (15, 16, "Smith")
     assert o.loc[[4, 5, 7, 11, 12], "made"].tolist() == [True, False, True, False, True]
     assert o.loc[[4, 5, 7], "ft_type"].tolist() == ["normal", "normal", "technical"]
     assert o.loc[[2, 6, 8], "tech_foul"].tolist() == [False, True, True]
     assert o.loc[[2, 6, 8], "court"].tolist() == [True, False, True]     # la técnica no prueba estar en pista
-    assert o["home_score"].tolist() == [2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 7]    # las filas sin marcador lo arrastran
-    assert o["value"].tolist() == [2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 3]
+    assert o["home_score"].tolist() == [2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 7, 7]    # las filas sin marcador lo arrastran
+    assert o["value"].tolist() == [2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 3, 0]
+    assert o.index[o["inbound_tov"]].tolist() == [13]                   # no la de la fila 9, sin tipo
     assert o.loc[10, "person"] == 21 and not o.loc[10, "court"]
     assert o.loc[1, "elapsed"] == 60 and o.loc[9, "elapsed"] == 300
     assert {13} <= set(o_people["person"])                                # asistente, de Wyatt
@@ -1270,9 +1276,10 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     assert (n.loc[2, "sub_out"], n.loc[3, "sub_in"]) == (15, 16) and pd.isna(n.loc[2, "sub_in"])
     assert n.loc[5, "ft_type"] == "retain" and n.loc[6, "tech_foul"] and n.loc[6, "court"]
     assert {12, 21} <= set(n_people["person"])
-    assert n["home_score"].tolist() == [0, 0, 0, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 9]
+    assert n["home_score"].tolist() == [0, 0, 0, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 9, 9]
+    assert n.index[n["inbound_tov"]].tolist() == [16]                   # no la de posesión de la fila 8
     # valor de cada jugada anotada: 2, un tiro libre y un triple; los fallos (también `heave`) no valen nada
-    assert n["value"].tolist() == [0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3]
+    assert n["value"].tolist() == [0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0]
     assert n.loc[14, "kind"] == "ejection" and n.loc[14, "person"] == 21 and not n.loc[14, "court"]
     assert n.loc[[10, 11, 12, 13], "ft_type"].tolist() == ["normal", "retain", "normal", "normal"]
     assert n.loc[[12, 13], "ft_n"].tolist() == [1, 2] and n.loc[[12, 13], "ft_of"].tolist() == [2, 2]

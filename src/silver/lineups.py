@@ -93,8 +93,8 @@ tres segundos defensivos o *flopping*, falta táctica en transición o lejos del
 revisión de la PR #18 sumaba ~58 posesiones de más en 49 partidos validados. La posesión de una tanda de tiros libres va
 con sus puntos (al tramo de la falta o, en la versión de la rotación oficial, al que les dé `official_credit`), también
 si el último se falla y la cierra el rebote defensivo del rival o si la cierra una violación de carril del equipo que
-lanza, anotada como pérdida en la misma parada, con o sin un rebote de equipo en medio (ver `possession_credit`). Al final del periodo se cierra la posesión
-abierta solo si tuvo alguna jugada (un fallo, un rebote ofensivo o un tiro libre anotado que no la cierra), y no con un
+lanza, anotada como pérdida en la misma parada, con o sin un rebote de equipo en medio (ver `possession_credit`). Al
+final del periodo se cierra la posesión abierta solo si tuvo alguna jugada (un fallo, un rebote ofensivo o un tiro libre anotado que no la cierra), y no con un
 tiro libre normal si la última posesión cerrada ya era de ese equipo (filas desordenadas). Las jugadas de equipo de
 Charlotte de 1996-97 a 2001-02 traen el ID antiguo de la franquicia (ver `TEAM_ID_ALIASES`).
 
@@ -298,6 +298,8 @@ def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFra
                -- falta que se castiga con un tiro libre técnico: técnicas y tres segundos defensivos
                kind = 'foul' AND (technical_foul OR sub_type = 'technical' OR sub_type ILIKE '%3 second%') AS tech_foul,
                CASE WHEN kind = 'foul' THEN sub_type END AS foul_sub,
+               -- pérdida por tardar cinco segundos ("5 Second Violation", "5-second-violation", "5secviolation"...)
+               kind = 'tov' AND regexp_matches(sub_type, '^5.?sec', 'i') AS inbound_tov,
                CASE WHEN kind = 'reb' AND sub_type IN ('offensive', 'defensive') THEN sub_type END AS reb_type,
                kind IN ('fg', 'ft', 'reb', 'tov', 'court') OR (kind = 'foul' AND NOT technical_foul) AS court,
                -- marcador de origen: el máximo hasta ahora de las jugadas anotadas. Otras filas (inicio y fin de periodo,
@@ -662,10 +664,10 @@ def possession_credit(ev: pd.DataFrame) -> pd.Series:
     """Tramo al que se apunta la posesión de cada jugada: el de crédito (`credit_seg`), salvo dos jugadas que cierran
     una tanda de tiros libres y van con su tiro libre anterior: el rebote defensivo tras fallar el último y la pérdida
     del equipo que lanza en la misma parada (violación de carril), también con un rebote suyo de equipo en medio, que
-    ahí es bola muerta (`0020800157`). Así la posesión de una tanda de tiros libres va con sus puntos, entren o no: al tramo
-    de la falta o, en la versión de la rotación oficial, al que les dé `official_credit`. No se mueven la pérdida tras el
-    rebote ofensivo de un jugador (balón vivo) ni un rebote ofensivo que cierra la posesión porque se acaba el
-    periodo."""
+    ahí es bola muerta (`0020800157`). Así la posesión de una tanda de tiros libres va con sus puntos, entren o no: al
+    tramo de la falta o, en la versión de la rotación oficial, al que les dé `official_credit`. No se mueven la pérdida
+    tras el rebote ofensivo de un jugador (balón vivo), la de cinco segundos al sacar (otra jugada, con el reloj parado:
+    `0022000539`) ni un rebote ofensivo que cierra la posesión porque se acaba el periodo."""
     credit = ev["credit_seg"].copy()
     rel = _possession_plays(ev)
     plays = rel.groupby([rel["game_id"], rel["period"]])[
@@ -679,6 +681,7 @@ def possession_credit(ev: pd.DataFrame) -> pd.Series:
 
     def_reb = rel["kind"].eq("reb") & rel["poss_end"].notna() & prev["kind"].eq("ft") & ~_offensive_rebound(rel)
     own_tov = (rel["kind"].eq("tov") & rel["poss_end"].eq(rel["team"])).fillna(False).astype(bool)
+    own_tov &= ~rel["inbound_tov"].fillna(False).astype(bool)
     team_reb = prev["kind"].eq("reb") & prev["person"].isna() & prev["team"].eq(rel["team"])
     for fix, ft in ((def_reb | (own_tov & own_trip(prev)), prev), (own_tov & team_reb & own_trip(prev2), prev2)):
         fix = fix.fillna(False).astype(bool)
@@ -1185,7 +1188,8 @@ def official_cuts(ev: pd.DataFrame, rot: pd.DataFrame, tol: float = CUT_TOLERANC
         return ev
     pos = np.asarray(pos)
     new = ev.loc[pos - 1].copy()   # la jugada anterior, del mismo periodo
-    new = new.assign(game_id=gid_of, period=per_of, kind="sub", elapsed=at, seq=-1, court=False, tech_foul=False)
+    new = new.assign(game_id=gid_of, period=per_of, kind="sub", elapsed=at, seq=-1, court=False, tech_foul=False,
+                     inbound_tov=False)
     for c in ("team", "person", "sub_out", "sub_in", "ft_n", "ft_of", "made", "poss_end"):
         if c in new:
             new[c] = pd.Series(pd.NA, index=new.index, dtype=ev[c].dtype)
