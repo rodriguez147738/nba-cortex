@@ -26,7 +26,7 @@ de verdad**, la más completa y fiable. Las demás se usan solo para rellenar hu
 | `player_game_absences` (jugador ausente en un partido, 1997+) | Eoin `PlayerStatistics.csv`: filas con `comment` (DNP, DND, NWT…) | Wyatt `inactive_players` (sin motivo) para los pares que Eoin no trae con comentario; filas de Eoin sin comentario ni participación como `dnp`/`unknown` | — |
 | `team_standings` (clasificación final, 1947–2026) | Basketball-Reference (`scrape_bbref.py --only standings`) | La temporada en curso hereda conferencia y división de la anterior (no los puestos) | nba_api `regular_season_standings_seeds_1997_2026`: su `PlayoffRank` mezcla criterios (2021 incluye el play-in) |
 | `player_game_evidence` (¿jugó unos segundos?, 1997+) | Wyatt `play_by_play.csv` (por ID NBA) | hoopR `player_box` (`did_not_play`, cruce por fecha, lado y nombre) | — |
-| `lineup_stints` (tramo de partido con los mismos diez jugadores, 1997+) | Eoin `PlayByPlay.parquet` | Wyatt `play_by_play.csv` (mismo número de jugada): quién entra en las sustituciones del formato antiguo, asistente, ladrón y taponador; sin Wyatt, el nombre de la descripción buscado en la plantilla del partido. El box score (`player_games`, `team_games`) completa titulares silenciosos y valida minutos, +/- y posesiones. En playoffs y play-in, la rotación y las posesiones oficiales de stats.nba.com (`nba_api_games/`, `download_nba_rotations.py`): quintetos, reparto de los puntos que caen en un cambio y posesiones de referencia | Wyatt como fuente principal (le falta ~1 de cada 10 partidos y la regular de 2013); hoopR (IDs de ESPN) |
+| `lineup_stints` (tramo de partido con los mismos diez jugadores, 1997+) | Eoin `PlayByPlay.parquet` | Wyatt `play_by_play.csv` (mismo número de jugada): quién entra en las sustituciones del formato antiguo, asistente, ladrón y taponador; sin Wyatt, el nombre de la descripción buscado en la plantilla del partido. El box score (`player_games`, `team_games`) completa titulares silenciosos y valida minutos, +/- y posesiones. La rotación y las posesiones oficiales de stats.nba.com (`nba_api_games/`, `download_nba_rotations.py`): sus quintetos y su reparto de los puntos que caen en un cambio, en playoffs y play-in y en los partidos de temporada regular en los que el jugada a jugada no pasa las dos validaciones; su +/- y sus posesiones, como referencia de las validaciones de todos los partidos que los tienen | Wyatt como fuente principal (le falta ~1 de cada 10 partidos y la regular de 2013); hoopR (IDs de ESPN) |
 | `award_votes`, `all_league_teams` | Sumitro (hasta 2025) | Basketball-Reference para 2026 | — |
 | `finals_mvp` (MVP de las Finales, 1969–2026) | Basketball-Reference `/awards/finals_mvp.html` (`scrape_bbref.py --only finals_mvp`); se comprueba que su equipo jugó la final (`champions`) | — | — |
 | `player_salaries` | Kaggle loganlauton (1991–2022) | Basketball-Reference (2023–2026) | — |
@@ -198,30 +198,35 @@ de tiro), se leen directamente de Bronze con DuckDB.
 - **Quintetos en pista** (`silver.lineup_stints`, 1997+, T-38): un tramo por cada trozo de partido con los mismos diez
   jugadores, con sus puntos y posesiones. Las reglas están en el docstring de `src/silver/lineups.py`; las que importan
   al usarlo:
-  - **Marcador**: el máximo hasta cada jugada del de las jugadas anotadas. Otras filas (inicio y fin de periodo,
-    cambios, revisiones) traen a veces un marcador atrasado y dos canastas pueden venir en orden inverso. Tomando el
-    marcador de cada fila, retrocedía en algunos partidos, y en 2017-18 solo validaba el 89,8 % de ellos (ahora, el
-    96,2 % de los de temporada regular). Límite: si una canasta se anula de verdad, los puntos siguientes hasta
-    recuperar el máximo pueden quedar en otro tramo (no se ha encontrado ningún caso: en el formato moderno, las
-    revisiones vienen corregidas en la fila del tiro).
-  - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos, y
-    la posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival, o la cierre una
-    violación de carril del equipo que lanza, anotada como pérdida). Es el criterio del
+  - **Marcador**: la suma de lo que vale cada jugada anotada (1, 2 o 3), si da el resultado final de los dos equipos,
+    como en 38.004 de los 38.020 partidos de 1997-2026 con jugada a jugada. En los otros 16 faltan jugadas en origen (15
+    no se reconstruyen porque su marcador tampoco cuadra; en `0020900216` falta un punto) y se usa el máximo hasta cada
+    jugada del marcador que traen las jugadas anotadas; las otras filas (inicio y fin de periodo, cambios, revisiones)
+    traen a veces un marcador atrasado. En el formato antiguo, un tiro libre está anotado si su descripción trae los
+    puntos («(8 PTS)»): un centenar de fallados no trae ni eso ni «MISS». Hasta T-44 se usaba siempre ese máximo, pero
+    el marcador de origen trae a veces un valor suelto equivocado (en `0021700026`, un tiro libre lo pasa de 85 a 91 y
+    la canasta siguiente dice 87) o filas en otro orden, y esos puntos iban a otro tramo: cambian de jugada en 205
+    partidos, 163 de ellos de la temporada regular de 2017-18, y 26 más pasan las dos validaciones.
+  - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos, y la
+    posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival, o la cierre una violación
+    de carril del equipo que lanza, anotada como pérdida, con o sin un rebote de equipo en medio; no la pérdida por cinco segundos al sacar, que ya es otra jugada). Es el criterio del
     +/- oficial: con él cuadra el +/- de ≥98 % de los jugadores de cada temporada; dándolos a quien está en pista al
     lanzarlos, solo el de 33-42 %.
   - **Posesiones** contadas en el jugada a jugada (no estimadas): el *and-one* es una sola, aunque haya un técnico
     fallado en medio; el rebote solo cierra justo después de un fallo vivo (no tras otro rebote, una canasta o un
     técnico fallado), y una violación de posesión anotada como rebote de equipo y pérdida cierra una sola. El rebote de
-    equipo tras fallar un tiro libre que no es el último ("1 de 2") es bola muerta y no cuenta. Con la
-    numeración de los tiros libres contradictoria en origen (violación de carril, "1 de 2", "2 de 2" y otro "1 de 2"),
-    la tanda acaba en el último tiro libre de la parada. Si ningún tiro libre de la tanda es el último ("1 de 2" dos
-    veces, o falta el último tras una violación de carril sin pérdida o una doble violación con salto), la cierra su
-    último tiro libre solo si la siguiente jugada es del rival y la posesión del equipo no estaba ya cerrada (el
-    adicional de una canasta, mal numerado). La violación de carril o la interferencia del equipo que lanza, anotada
-    como pérdida (antes o después de sus tiros libres, o entre la canasta y el adicional), cierra la tanda solo si nada
-    más la cierra (si se anota el último tiro libre, o se falla y el rival coge el rebote, o anula el adicional de una
-    canasta, es el mismo final) y la tanda no sigue (si se falla el último tiro libre, el mismo equipo coge el rebote
-    ofensivo y vuelve a jugar él, el ataque continúa).
+    equipo tras fallar un tiro libre que no es el último ("1 de 2") es bola muerta y no cuenta. Con la numeración de los
+    tiros libres contradictoria en origen (violación de carril, "1 de 2", "2 de 2" y otro "1 de 2"), la tanda acaba en
+    el último tiro libre de la parada. Si ningún tiro libre de la tanda es el último ("1 de 2" dos veces, o falta el
+    último tras una violación de carril sin pérdida o una doble violación con salto), la cierra su último tiro libre
+    solo si la siguiente jugada es del rival y la posesión del equipo no estaba ya cerrada (el adicional de una canasta,
+    mal numerado). La violación de carril o la interferencia del equipo que lanza, anotada como pérdida (antes o después
+    de sus tiros libres, o entre la canasta y el adicional), cierra la tanda solo si nada más la cierra (si se anota el
+    último tiro libre, o se falla y el rival coge el rebote, o anula el adicional de una canasta, es el mismo final) y
+    la tanda no sigue (si se falla el último tiro libre, el mismo equipo coge el rebote ofensivo y vuelve a jugar él, el
+    ataque continúa). Un fallo (tiro de campo o último tiro libre) al que sigue una jugada del rival sin rebote en
+    medio, porque falta en origen o viene desordenado, también cierra la posesión: son 139 en 131 partidos, y en 27 de
+    los 28 casos con posesiones oficiales el recuento se acerca a ellas.
   - **Límite conocido de 2026-27** (temporada en curso, que no se usa en los modelos): el tiro libre del formato
     moderno a menudo no trae el descriptor de su falta (técnica de tres segundos defensivos o *flopping*, falta táctica
     en transición o lejos del balón) y cuenta como normal: unas 58 posesiones de más en 49 partidos validados.
@@ -234,10 +239,11 @@ de tiro), se leen directamente de Bronze con DuckDB.
   - **Charlotte 1997-2002**: sus jugadas de equipo (rebotes, pérdidas y faltas de equipo) traen en Bronze el ID antiguo
     de la franquicia, 1610612740 (hoy New Orleans), y `silver.games` usa el 1610612766. Se traducen; es el único caso
     en todo Bronze. Sin traducirlas, Charlotte sumaba ~1,5 posesiones de más por partido.
-  - **Rotación oficial (playoffs y play-in)**: `src/ingestion/download_nba_rotations.py` descarga de stats.nba.com
-    (nba_api), para cada partido de playoffs y play-in, su rotación (`GameRotation`: cada entrada y salida de cada
-    jugador, en décimas de segundo, con su +/- en ese rato) y sus posesiones oficiales (`BoxScoreAdvancedV3`; la V2 ya
-    no devuelve datos) a Bronze `nba_api_games/` (unas 2 horas; se puede cortar y retomar; solo se guardan respuestas
+  - **Rotación oficial**: `src/ingestion/download_nba_rotations.py` descarga de stats.nba.com (nba_api), para cada
+    partido de playoffs y play-in y para los de temporada regular que no validan sin ella (T-44), su rotación
+    (`GameRotation`: cada entrada y salida de cada jugador, en décimas de segundo, con su +/- en ese rato) y sus
+    posesiones oficiales (`BoxScoreAdvancedV3`; la V2 ya no devuelve datos) a Bronze `nba_api_games/` (unas 2 horas los
+    de playoffs y play-in y una los de temporada regular; se puede cortar y retomar; solo se guardan respuestas
     completas, del partido pedido y con sus dos equipos). Si la rotación es coherente (cinco jugadores distintos por
     equipo en todo momento, de principio a fin, sin tiempos invertidos ni un jugador en dos ratos a la vez o en los dos
     equipos), se hace una segunda versión del partido con los quintetos de la rotación y no de las sustituciones del
@@ -261,15 +267,29 @@ de tiro), se leen directamente de Bronze con DuckDB.
     una tercera versión corta también en los cambios oficiales sin ninguna tanda del jugada a jugada a 1 s o menos (no
     antes de la primera jugada del periodo: no hay nada que separar), y solo se usa si valida mejor que las otras dos.
     Recupera 4 partidos de los playoffs de 2022-23, con los minutos y el +/- de cada jugador iguales a los del box score
-    y a los de la rotación; ningún otro cambia.
-    En unos pocos partidos (6) la rotación no es coherente (de 3 a 12 jugadores en pista, ratos solapados o
-    tiempos invertidos): ahí mandan las sustituciones del jugada a jugada. De sus 154.242 ratos, 356 duran 0 s (22 con
-    +/-, que cuenta en la suma del +/- oficial) y 59 tienen los tiempos invertidos (todos en 3 de esos partidos). Con
-    los 3 partidos de prueba (1997, 2001 y 2023), los minutos de nuestros tramos y de la rotación coinciden al segundo.
-    Solo se usa en playoffs y play-in. **Sin la descarga (la rotación o las posesiones), el pipeline falla** en lugar de
-    volver en silencio a la versión sin rotación (que dejaba 95 partidos de playoffs y play-in sin las dos validaciones:
-    91 reconstruidos y 4 que no se podían reconstruir), y avisa si a algún partido de playoffs o play-in de una
-    temporada acabada le falta, o le falta uno de sus dos equipos; un test de datos lo comprueba también.
+    y a los de la rotación; ningún otro cambia. En unos pocos partidos (6 de playoffs y play-in) la rotación no es
+    coherente (de 3 a 12 jugadores en pista, ratos solapados o tiempos invertidos): ahí mandan las sustituciones del
+    jugada a jugada. De los 154.242 ratos de playoffs y play-in, 356 duran 0 s (22 con +/-, que cuenta en la suma del
+    +/- oficial) y 59 tienen los tiempos invertidos (todos en 3 de esos partidos). Con los 3 partidos de prueba (1997,
+    2001 y 2023), los minutos de nuestros tramos y de la rotación coinciden al segundo. **Sin la descarga de playoffs y
+    play-in (la rotación o las posesiones), el pipeline falla** en lugar de volver en silencio a la versión sin rotación
+    (que dejaba 95 partidos de playoffs y play-in sin las dos validaciones: 91 reconstruidos y 4 que no se podían
+    reconstruir), y avisa si a algún partido de playoffs o play-in de una temporada acabada le falta, o le falta uno de
+    sus dos equipos; un test de datos lo comprueba también.
+  - **Rotación oficial en temporada regular (T-44)**: solo se prueba en los partidos en los que el jugada a jugada no
+    pasa las dos validaciones (`only_failing`), y se piden con `--games failing`, que los lee del Silver actual: tras
+    una primera construcción sin ellos, se descargan y se vuelve a ejecutar el pipeline. En los demás no hace falta: de
+    4.020 partidos ya validados y descargados (3.128 de 2000-01 a 2002-03 y 892 repartidos por las demás temporadas),
+    4.006 tienen una rotación coherente, que da exactamente los mismos tramos en 4.005; en el otro (`0022200685`) solo
+    cambian 7 s. De los 1.045 que fallaban se recuperan 869: 844 con los datos oficiales y 25 más con el marcador sumado
+    (ver arriba); ningún partido que ya validaba deja de hacerlo. 389 fallaban solo por posesiones, y en todos la
+    estimación del box score se aleja de las oficiales más que nuestro recuento (hasta un 14,5 %, frente a un 4,8 %).
+    Los 176 que siguen fallando: 22 sin reconstruir; 78 por el +/- (en 44, no cuadran solo dos jugadores que cambian en
+    el mismo instante en que hay puntos, casi siempre tiros libres, y a la vez cambian otros que sí cuadran: ningún
+    reparto de esos puntos entre nuestros tramos los cuadra a todos); 32 por minutos (en 15 también el +/-, todos con
+    una rotación incoherente); 24 por alguien que aparece en una jugada sin estar en pista; 17 por un jugador que sigue
+    en pista después de su expulsión, y 3 por otras causas. Cuatro partidos no tienen posesiones oficiales (como
+    `0020300778`) y se quedan con la estimación del box score.
   - **Validación por partido**, sin descartar nada. `game_validated`: minutos ±1 y +/- exacto de cada jugador frente al
     box score (en los partidos con rotación oficial vale también que todos cuadren con la suma de su +/- oficial: la NBA
     no siempre reparte igual en los dos los puntos que caen en un cambio, y cada uno tiene a veces algún error suelto,
@@ -278,35 +298,37 @@ de tiro), se leen directamente de Bronze con DuckDB.
     cambio 0,7 y 3 s desplazado respecto al oficial), nadie aparece en una jugada (autor, asistente, taponador, ladrón o
     quien recibe la falta) sin estar en pista, salvo en el instante de un cambio, y nadie sigue en pista después de su
     expulsión (a veces falta el cambio que lo saca, también en la rotación oficial; los minutos y el +/- pueden cuadrar
-    igual). `possessions_validated`: las posesiones de cada equipo, como mucho un 8 % lejos de las oficiales (playoffs y
-    play-in; las nuestras quedan ~1 % por debajo) o, si no las hay, de la estimación del box score, y la diferencia
-    entre los totales de los dos equipos en el partido, no mayor que el número de periodos jugados (no se mira cada
-    periodo por separado). Para el RAPM, filtrar por las dos.
-  - **Partidos que faltan** (91 de 38.378 en 1997-2027, 0,24 %): 3 sin jugada a jugada (uno es el play-in de 2020
+    igual). `possessions_validated`: las posesiones de cada equipo, como mucho un 8 % lejos de las oficiales (las
+    nuestras quedan ~1 % por debajo) o, si no las hay, de la estimación del box score, y la diferencia entre los totales
+    de los dos equipos en el partido, no mayor que el número de periodos jugados (no se mira cada periodo por separado).
+    Para el RAPM, filtrar por las dos.
+  - **Partidos que faltan** (27 de 38.378 en 1997-2027, 0,07 %): 3 sin jugada a jugada (uno es el play-in de 2020
     `0051900111`); 15 con un marcador final que no cuadra con el del partido (9 partidos de 2019-20 con el jugada a
-    jugada cortado en origen, como el `0041900305` de playoffs, y marcadores erróneos o puntos que faltan en origen),
-    y 73 con un cambio que no se puede resolver (quinteto imposible), todos de temporada regular: la rotación oficial
-    recupera los 4 de playoffs (entre ellos, un partido de las Finales de 1997 y el quinto de las de 2016).
-  - **Validación medida** (1997-2027): `game_validated` 98,5 % y `possessions_validated` 99,0 %; las dos a la vez,
-    97,4 % (temporada regular, 97,3 %; playoffs, 99,6 %: fallan 9 de 2.439; play-in, 35 de 36). De los 10 de playoffs y
-    play-in que fallan, 3 son por un jugador que sigue en pista después de su expulsión (a veces también en la rotación
-    oficial), como 17 de la temporada regular: en 4 de esos 20 partidos sigue menos de 1,5 s, quizá un desfase del
-    reloj, y en el resto, de 2 s a casi 2 minutos. Mínimos por temporada regular: 93,4 % (2022-23) y 98,1 % (2011-12).
-    En la ronda 8 de la revisión, sin la rotación oficial, fallaban 91 de los 2.471 partidos de playoffs y play-in
-    reconstruidos (89 de playoffs y 2 de play-in), y 4 más no se podían reconstruir: en los playoffs de 2000-01,
-    `possessions_validated` bajaba al 84,5 % porque el box score trae las pérdidas infladas en 20 partidos de equipo (30
-    por equipo en `0040000047`, con 14 y 13 en el jugada a jugada), y en otros, el +/- no cuadraba por un punto que cae
-    en un cambio. El primer tramo coincide con los diez titulares del box score en los 10.550 partidos reconstruidos que
-    los traen (desde 2017-18, y en 2021-22 solo uno; antes, ninguno trae los diez: 7 traen los de un solo equipo y el
-    resto, ninguno). En parte es por construcción: si falta un titular del primer periodo, se prefiere a los del box
-    score.
+    jugada cortado en origen, como el `0041900305` de playoffs, y marcadores erróneos o puntos que faltan en origen), y
+    9 con un cambio que no se puede resolver (quinteto imposible), todos de temporada regular y 3 de ellos de 2026-27:
+    la rotación oficial recupera los 4 de playoffs (entre ellos, un partido de las Finales de 1997 y el quinto de las de
+    2016) y 64 de la temporada regular (52 pasan además las dos validaciones).
+  - **Validación medida** (1997-2027): `game_validated` 99,5 % y `possessions_validated` 99,99 %; las dos a la vez,
+    99,5 % (temporada regular, 99,5 %; playoffs, 99,7 %: fallan 8 de 2.439; play-in, 35 de 36). En las temporadas
+    regulares acabadas, de todos los partidos y no solo de los reconstruidos, 35.370 de 35.546 (99,5 %); antes de T-44
+    eran 34.501 (97,1 %). De los 9 de playoffs y play-in que fallan, 3 son por un jugador que sigue en pista después de
+    su expulsión (a veces también en la rotación oficial), como 17 de la temporada regular: en 4 de esos 20 partidos
+    sigue menos de 1,5 s, quizá un desfase del reloj, y en el resto, de 2 s a casi 2 minutos. Peor temporada regular
+    acabada, 1996-97: el 95,7 % de sus partidos (antes, 2022-23, con el 92,4 %). En la ronda 8 de la revisión, sin la
+    rotación oficial, fallaban 91 de los 2.471 partidos de playoffs y play-in reconstruidos (89 de playoffs y 2 de
+    play-in), y 4 más no se podían reconstruir: en los playoffs de 2000-01, `possessions_validated` bajaba al 84,5 %
+    porque el box score trae las pérdidas infladas en 20 partidos de equipo (30 por equipo en `0040000047`, con 14 y 13
+    en el jugada a jugada), y en otros, el +/- no cuadraba por un punto que cae en un cambio. El primer tramo coincide
+    con los diez titulares del box score en los 10.553 partidos reconstruidos que los traen (desde 2017-18, y en 2021-22
+    solo uno; antes, ninguno trae los diez: 7 traen los de un solo equipo y el resto, ninguno). En parte es por
+    construcción: si falta un titular del primer periodo, se prefiere a los del box score.
   - **Al agregar** (RAPM, ratings): ponderar por posesiones, no contar tramos, y filtrar por las dos validaciones. Hay
-    tramos de 0 segundos con puntos (874 de 1,14 M: técnicos lanzados tras un cambio, o una canasta y su adicional entre
-    dos tandas de cambios) o con posesiones (999), y tramos con puntos y `home_poss + away_poss = 0` (2.412; 2.317 en
+    tramos de 0 segundos con puntos (910 de 1,15 M: técnicos lanzados tras un cambio, o una canasta y su adicional entre
+    dos tandas de cambios) o con posesiones (1.001), y tramos con puntos y `home_poss + away_poss = 0` (2.433; 2.420 en
     partidos con las dos validaciones): en ellos un valor por 100 posesiones no está definido, así que hay que
     excluirlos o plantear la regresión sin dividir por la exposición. Los puntos nunca son negativos. `home_score_start`
     suma los puntos apuntados a los tramos anteriores, que no siempre es el marcador del instante en que empieza el
-    tramo. Solo 7 jugadores (258 apariciones en tramos) no tienen `player_id`: dos de 1997 y cinco novatos de 2027;
+    tramo. Solo 6 jugadores (238 apariciones en tramos) no tienen `player_id`: uno de 1997 y cinco novatos de 2027;
     ningún `player_id` aparece con dos IDs NBA.
 - **Clasificación final** (`silver.team_standings`, 1947-2026):
   - Hasta 1970 no había conferencias: la liga se dividía en "divisiones" (Eastern, Western y, en 1949-50, Central) que

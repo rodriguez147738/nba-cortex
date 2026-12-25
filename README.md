@@ -35,8 +35,13 @@ git config core.hooksPath .githooks          # hooks comunes (tests y protecció
 .venv\Scripts\python.exe -m src.ingestion.nba_api_client
 .venv\Scripts\python.exe -m src.ingestion.download_playoffs_nba_api
 .venv\Scripts\python.exe -m src.ingestion.scrape_bbref      # ~25 min, respeta el límite de BBRef
+.venv\Scripts\python.exe -m src.ingestion.download_nba_rotations   # ~2 h: rotación oficial de playoffs y play-in
 
 # 2. Silver + Gold (+ docs/contratos_gold.md y docs/cobertura_datos.md)
+.venv\Scripts\python.exe -m src.pipeline
+# rotación oficial de los partidos de temporada regular cuyos quintetos no validan (~1 h; salen del Silver recién
+# construido), y otra vez el pipeline para usarla
+.venv\Scripts\python.exe -m src.ingestion.download_nba_rotations --games failing
 .venv\Scripts\python.exe -m src.pipeline
 
 # 3. Tests
