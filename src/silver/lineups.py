@@ -23,9 +23,10 @@ Solo se reconstruyen los partidos de `silver.games` con sustituciones y cuyo mar
 Los que quedan con algún quinteto imposible (que no es de cinco, o con un jugador en los dos equipos: un cambio que no
 se puede resolver) se descartan.
 
-**Rotación oficial (playoffs y play-in)**: de cada partido de playoffs y play-in se descargan de stats.nba.com su
-rotación (`GameRotation`: cada entrada y salida de cada jugador, en décimas de segundo, con su +/- en ese rato) y sus
-posesiones oficiales (`BoxScoreAdvancedV3`), con `src/ingestion/download_nba_rotations.py` (Bronze `nba_api_games/`). Si
+**Rotación oficial**: de cada partido de playoffs y play-in, y de los de temporada regular que se hayan descargado
+(T-44), se usan la rotación de stats.nba.com (`GameRotation`: cada entrada y salida de cada jugador, en décimas de
+segundo, con su +/- en ese rato) y sus posesiones oficiales (`BoxScoreAdvancedV3`), que descarga
+`src/ingestion/download_nba_rotations.py` (Bronze `nba_api_games/`). Si
 la rotación es coherente (cinco jugadores distintos por equipo en todo momento, de principio a fin; ver
 `rotation_games`), se hace una segunda versión del partido en la que el quinteto de cada tramo sale de ella, en el
 centro del tramo, y no de las sustituciones del jugada a jugada, que siguen dando los cortes, los puntos y las
@@ -40,22 +41,23 @@ jugador en cada rato se acerca más al oficial (ver `official_credit`). Los rato
 quién está en pista en un tramo con duración. Si falta un cambio en el jugada a jugada, el tramo no se corta ahí y los
 minutos no cuadran con ningún quinteto (en `0042200116`, Derrick White sale a los 339 s y no hay ningún cambio anotado
 hasta los 370 s): una tercera versión corta también en los cambios oficiales sin ninguna tanda del jugada a jugada a
-1 s o menos (ver `official_cuts`), y solo se usa si valida mejor que las otras dos. Solo se usa en playoffs y play-in,
-aunque Bronze tuviera rotaciones de la temporada regular, y sin la descarga la reconstrucción falla en lugar de seguir sin ella, porque los quintetos de
-playoffs saldrían peor sin que nada lo dijera (ver `postseason_official`).
+1 s o menos (ver `official_cuts`), y solo se usa si valida mejor que las otras dos. Sin la descarga de playoffs y
+play-in la reconstrucción falla en lugar de seguir sin ella, porque sus quintetos saldrían peor sin que nada lo dijera
+(ver `official_games`). La de temporada regular es opcional, y su rotación solo se prueba en los partidos en los que el
+jugada a jugada no pasa las dos validaciones: en los demás sale lo mismo (tramos idénticos en 3.881 de los 3.882
+partidos ya validados que se compararon, y en playoffs, en 2.376 de 2.378).
 
 **Titulares de cada periodo**: quien aparece en una jugada de pista (tiro, tiro libre, rebote, pérdida, falta que no es
 técnica, violación, salto, robo, tapón, asistencia o falta recibida) o sale antes de haber entrado. Si faltan (un
 titular que juega el periodo entero sin registrar nada), se completan con los jugadores del equipo sin jugadas ni
 cambios en ese periodo a los que el box score les atribuye ese periodo entero de minutos sin explicar.
 
-**Marcador**: el máximo hasta cada jugada del marcador de las jugadas anotadas (tiros de campo y tiros libres). Las
-demás filas (inicio y fin de periodo, cambios, revisiones) traen a veces un marcador atrasado, y dos canastas seguidas
-pueden venir en orden inverso: con el máximo, el marcador nunca baja. Límite: si una canasta se anula de verdad y el
-marcador baja, los puntos siguientes hasta recuperar ese máximo no suben el marcador, y pueden quedar en otro tramo (en
-el formato moderno, las revisiones vienen ya corregidas en la fila del tiro).
+**Marcador**: la suma de lo que vale cada jugada anotada (1, 2 o 3), si da el resultado final de los dos equipos (el
+99,7 % de los partidos; ver `score_by_value`). Si no (falta alguna canasta en origen), el máximo hasta cada jugada del
+marcador que traen las jugadas anotadas: las demás filas (inicio y fin de periodo, cambios, revisiones) traen a veces
+un marcador atrasado, y dos canastas seguidas pueden venir en orden inverso; con el máximo nunca baja.
 
-**Puntos**: lo que sube el marcador en las jugadas del tramo (nunca negativos). Los tiros libres son del tramo en el que
+**Puntos**: lo que sube ese marcador en las jugadas del tramo (nunca negativos). Los tiros libres son del tramo en el que
 se cometió la falta que los provoca, aunque haya cambios antes de lanzarlos: es el criterio del +/- oficial (ver
 `credit_segments`; en los partidos con rotación oficial, el reparto de los puntos que caen en un cambio sigue el suyo).
 `home_score_start`/`away_score_start` suman los puntos apuntados a los tramos anteriores: no siempre son el marcador del
@@ -101,11 +103,11 @@ Charlotte de 1996-97 a 2001-02 traen el ID antiguo de la franquicia (ver `TEAM_I
   cambio, y cada uno tiene a veces algún error suelto); ningún jugador en pista falta en el box score, ningún cambio es
   imposible (sale quien no está o entra quien ya está), en la versión de la rotación ningún cambio oficial cae a mitad
   de un tramo (en la del jugada a jugada no se mira: sus cambios pueden ir unos segundos desplazados respecto a los
-  oficiales, como en toda la temporada regular), nadie aparece en una jugada de pista (como autor, asistente, taponador,
+  oficiales), nadie aparece en una jugada de pista (como autor, asistente, taponador,
   ladrón, quien recibe la falta o disputa el salto) sin estar en el quinteto de su equipo, salvo en el instante de un
   cambio (ver `off_lineup_games`), y nadie sigue en pista después de su expulsión (ver `ejected_on_court_games`).
 - `possessions_validated`: se cumplen las dos condiciones: las posesiones de cada equipo difieren como mucho un
-  `POSS_TOLERANCE` (8 %, incluido) de sus posesiones oficiales (playoffs y play-in) o, si no las hay, de la estimación
+  `POSS_TOLERANCE` (8 %, incluido) de sus posesiones oficiales o, si no las hay (temporada regular), de la estimación
   del box score del equipo (tiros de campo − rebotes ofensivos + pérdidas + 0,44 · tiros libres), y el total de los dos
   equipos en el partido difiere como mucho en tantas posesiones como periodos se jugaron (no se mira cada periodo por
   separado). En 2021-22
@@ -294,11 +296,14 @@ def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFra
                CASE WHEN kind = 'foul' THEN sub_type END AS foul_sub,
                CASE WHEN kind = 'reb' AND sub_type IN ('offensive', 'defensive') THEN sub_type END AS reb_type,
                kind IN ('fg', 'ft', 'reb', 'tov', 'court') OR (kind = 'foul' AND NOT technical_foul) AS court,
-               -- marcador: el máximo hasta ahora de las jugadas anotadas. Otras filas (inicio y fin de periodo,
+               -- marcador de origen: el máximo hasta ahora de las jugadas anotadas. Otras filas (inicio y fin de periodo,
                -- cambios, revisiones) traen a veces un marcador atrasado o adelantado, y dos canastas pueden venir
                -- en orden inverso; con el máximo nunca baja (con todas las filas cuadraba peor el marcador final)
                COALESCE(MAX(CASE WHEN made THEN score_home END) OVER upto, 0) AS home_score,
-               COALESCE(MAX(CASE WHEN made THEN score_away END) OVER upto, 0) AS away_score
+               COALESCE(MAX(CASE WHEN made THEN score_away END) OVER upto, 0) AS away_score,
+               -- lo que vale la jugada anotada (ver `score_by_value`)
+               CASE WHEN NOT COALESCE(made, FALSE) THEN 0 WHEN kind = 'ft' THEN 1
+                    WHEN f.atype = '3pt' OR f.description ILIKE '%3PT%' THEN 3 ELSE 2 END AS value
         FROM f
         LEFT JOIN wyatt_pbp w ON NOT f.paired AND f.kind = 'sub' AND w.game_id = f.game_id AND w.event_num = f.event_num
                              AND w.msg = 8 AND w.p1 = f.person
@@ -776,6 +781,22 @@ def segment_times(ev: pd.DataFrame) -> pd.DataFrame:
     nxt = t.groupby(["game_id", "period"])["start"].shift(-1)
     t["end"] = nxt.fillna(pd.Series(p_end, index=t.index)).astype(float)
     return t.drop(columns=["first_elapsed"])
+
+
+def score_by_value(ev: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    """`ev` con home_score y away_score sumando lo que vale cada jugada anotada de cada equipo (`value`), en los
+    partidos en los que esa suma da el resultado final de los dos. El marcador de origen trae a veces un valor suelto
+    equivocado (en `0021700026`, un tiro libre pasa el marcador de 85 a 91 y la canasta siguiente dice 87) o filas en
+    otro orden, sobre todo en 2017-18, y los puntos irían a otro tramo. Donde la suma no cuadra (falta alguna canasta)
+    se queda el marcador de origen. `games`: game_id, home_id, away_id, home_pts, away_pts."""
+    g = games.set_index("game_id")
+    sums, match = {}, pd.Series(True, index=ev.index)
+    for side in SIDES:
+        own = ev["team"].eq(ev["game_id"].map(g[f"{side}_id"]).astype("Int64")).fillna(False).astype(bool)
+        points = ev["value"].where(own, 0)
+        sums[side] = points.groupby(ev["game_id"]).cumsum()
+        match &= points.groupby(ev["game_id"]).transform("sum").eq(ev["game_id"].map(g[f"{side}_pts"]))
+    return ev.assign(**{f"{s}_score": sums[s].where(match, ev[f"{s}_score"]).astype("int64") for s in SIDES})
 
 
 def play_points(ev: pd.DataFrame) -> pd.DataFrame:
@@ -1272,7 +1293,8 @@ def validate_games(stints: pd.DataFrame, games: pd.DataFrame, roster: pd.DataFra
 
 def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame, roster: pd.DataFrame,
                 team_box: pd.DataFrame, rotation: pd.DataFrame | None = None,
-                official: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+                official: pd.DataFrame | None = None,
+                only_failing: set | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Tramos de los partidos de `events` y el estado de cada partido (`status`: ok, sin jugada a jugada, sin
     sustituciones, marcador distinto o quinteto incompleto).
 
@@ -1286,10 +1308,18 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
       repartidos como su +/- (`official_credit`), y se queda la que mejor valida (si empatan, la de la rotación). Una
       tercera, la de la rotación cortando también en los cambios oficiales que faltan en el jugada a jugada
       (`official_cuts`), solo se usa si valida mejor que las otras dos. Las posesiones se validan contra las oficiales.
+    - `only_failing`: partidos (los de temporada regular) en los que la rotación solo se prueba si la versión del jugada
+      a jugada no pasa las dos validaciones.
     """
     status = pd.Series("no_pbp", index=pd.Index(games["game_id"], name="game_id"))
-    last = events.groupby("game_id")[["home_score", "away_score"]].last()
     g = games.set_index("game_id")
+    # equipo de cada jugada: el de origen o, si falta, el del jugador en el box score
+    team_of = roster.set_index(["game_id", "nba_person_id"])["franchise_id"]
+    team_of = team_of[~team_of.index.duplicated()]
+    idx = pd.MultiIndex.from_arrays([events["game_id"], events["person"].fillna(-1).astype("int64")])
+    by_box = pd.Series(team_of.reindex(idx).to_numpy(), index=events.index).astype("Int64")
+    events = score_by_value(alias_teams(events.assign(team=events["team"].fillna(by_box)), games), games)
+    last = events.groupby("game_id")[["home_score", "away_score"]].last()
     score_ok = last["home_score"].eq(g["home_pts"].reindex(last.index)) & last["away_score"].eq(g["away_pts"].reindex(last.index))
     has_subs = events.loc[events["kind"].eq("sub"), "game_id"].unique()
     status.loc[last.index] = "score_mismatch"
@@ -1300,17 +1330,8 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
     if ev.empty:
         return pd.DataFrame(), status.rename("status").reset_index()
 
-    # equipo de cada jugada: el de origen o, si falta, el del jugador en el box score
-    team_of = roster.set_index(["game_id", "nba_person_id"])["franchise_id"]
-    team_of = team_of[~team_of.index.duplicated()]
-    idx = pd.MultiIndex.from_arrays([ev["game_id"], ev["person"].fillna(-1).astype("int64")])
-    ev["team"] = ev["team"].fillna(pd.Series(team_of.reindex(idx).to_numpy(), index=ev.index).astype("Int64"))
     home = ev["game_id"].map(g["home_id"]).astype("Int64")
     away = ev["game_id"].map(g["away_id"]).astype("Int64")
-    for old_id, new_id in TEAM_ID_ALIASES.items():
-        plays = (ev["team"].eq(old_id) & (home.eq(new_id) | away.eq(new_id))
-                 & ~(home.eq(old_id) | away.eq(old_id))).fillna(False).astype(bool)
-        ev.loc[plays, "team"] = new_id
     ev.loc[~(ev["team"].eq(home) | ev["team"].eq(away)).fillna(False), "team"] = pd.NA
     ev["sub_in"], name_candidates = resolve_sub_names(ev, roster)
     ev["elapsed"] = ev["elapsed"].clip(period_start(ev["period"]), period_end(ev["period"]))
@@ -1371,6 +1392,10 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
         return st.merge(checks, on="game_id", how="left"), broken
 
     stints, broken = _checked(stints, segs, ev)
+    if only_failing and rot_ids:
+        valid = stints.loc[stints["game_validated"] & stints["possessions_validated"], "game_id"]
+        rot_ids -= set(only_failing) & set(valid)
+        rot = rot[rot["game_id"].isin(rot_ids)]
     if rot_ids:
         # Versión con la rotación oficial: sus quintetos y los puntos que caen en un cambio repartidos como su +/-
         # (antes de apuntar las posesiones, para que el rebote tras el último tiro libre y la violación de carril
@@ -1439,16 +1464,19 @@ COLUMNS = (
 )
 
 
-def postseason_official(rotation: pd.DataFrame, official: pd.DataFrame,
-                        games: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """La rotación y las posesiones oficiales (`load_official`) solo de los partidos de playoffs y play-in de `games`
-    (game_id, season, season_type), aunque Bronze tenga más. Si falta una de las dos entera, falla: Bronze sin
-    descargar, y los quintetos o las posesiones de playoffs saldrían peor sin que nada lo dijera. Avisa de los partidos
-    de playoffs y play-in de temporadas acabadas a los que les falta alguna de las dos, o uno de sus dos equipos."""
-    post = games[games["season_type"].ne("regular")]
-    ids = set(post["game_id"])
+def official_games(rotation: pd.DataFrame, official: pd.DataFrame,
+                   games: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """La rotación y las posesiones oficiales (`load_official`) de los partidos de `games` (game_id, season,
+    season_type). Las de playoffs y play-in son obligatorias: si falta una de las dos entera, falla (Bronze sin
+    descargar, y los quintetos o las posesiones de playoffs saldrían peor sin que nada lo dijera), y avisa de los
+    partidos de temporadas acabadas a los que les falta alguna de las dos, o uno de sus dos equipos. Las de temporada
+    regular son opcionales (solo hacen falta en los partidos que no validan sin ellas): se usan las que haya y se dice
+    de cuántos partidos de temporadas acabadas están."""
+    ids = set(games["game_id"])
     rotation, official = rotation[rotation["game_id"].isin(ids)], official[official["game_id"].isin(ids)]
-    if not post.empty and (rotation.empty or official.empty):
+    post = games[games["season_type"].ne("regular")]
+    has_post = [df["game_id"].isin(set(post["game_id"])).any() for df in (rotation, official)]
+    if not post.empty and not all(has_post):
         raise FileNotFoundError(f"Falta la rotación o las posesiones oficiales de playoffs y play-in en "
                                 f"{paths.NBA_API_GAMES}: descárgalas con "
                                 "`python -m src.ingestion.download_nba_rotations` (unas 2 horas)")
@@ -1457,8 +1485,11 @@ def postseason_official(rotation: pd.DataFrame, official: pd.DataFrame,
         n = df.groupby("game_id")["team"].nunique()
         return set(n.index[n.ge(2)])
 
-    done = post.loc[post["season"].le(paths.LAST_COMPLETE_SEASON), "game_id"]
-    missing = sorted(set(done) - (both_teams(rotation) & both_teams(official)))
+    whole = both_teams(rotation) & both_teams(official)
+    done = games[games["season"].le(paths.LAST_COMPLETE_SEASON)]
+    regular = done.loc[done["season_type"].eq("regular"), "game_id"]
+    print(f"     datos oficiales de temporada regular: {regular.isin(whole).sum():,} de {len(regular):,} partidos")
+    missing = sorted(set(done.loc[done["season_type"].ne("regular"), "game_id"]) - whole)
     if missing:
         print(f"     AVISO: {len(missing):,} partidos de playoffs y play-in de temporadas acabadas sin rotación o "
               f"posesiones oficiales de sus dos equipos ({', '.join(missing[:5])}{'...' if len(missing) > 5 else ''}): "
@@ -1477,7 +1508,7 @@ def build_lineup_stints(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     team_box = con.execute("SELECT game_id, franchise_id, fga, orb, tov, fta FROM silver_team_games WHERE season >= ?",
                            [FIRST_LINEUP_SEASON]).df()
     xref = dict(con.execute("SELECT nba_person_id, player_id FROM xref_players").fetchall())
-    rotation, official = postseason_official(*load_official(), games)
+    rotation, official = official_games(*load_official(), games)
     print(f"     rotación oficial: {rotation['game_id'].nunique():,} partidos; posesiones oficiales: "
           f"{official['game_id'].nunique():,} partidos")
     register_wyatt(con)
@@ -1489,7 +1520,8 @@ def build_lineup_stints(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         ids = set(gs["game_id"])
         stints, status = reconstruct(events, people, gs, roster[roster["game_id"].isin(ids)],
                                      team_box[team_box["game_id"].isin(ids)],
-                                     rotation[rotation["game_id"].isin(ids)], official[official["game_id"].isin(ids)])
+                                     rotation[rotation["game_id"].isin(ids)], official[official["game_id"].isin(ids)],
+                                     only_failing=set(gs.loc[gs["season_type"].eq("regular"), "game_id"]))
         statuses.append(status)
         if not stints.empty:
             parts.append(stints)
