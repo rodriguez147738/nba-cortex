@@ -199,11 +199,13 @@ de tiro), se leen directamente de Bronze con DuckDB.
   jugadores, con sus puntos y posesiones. Las reglas están en el docstring de `src/silver/lineups.py`; las que importan
   al usarlo:
   - **Marcador**: la suma de lo que vale cada jugada anotada (1, 2 o 3), si da el resultado final de los dos equipos,
-    como en 37.902 de los 38.020 partidos de 1997-2026 con jugada a jugada. En los demás (falta alguna canasta en
-    origen), el máximo hasta cada jugada del marcador que traen las jugadas anotadas; las otras filas (inicio y fin de
-    periodo, cambios, revisiones) traen a veces un marcador atrasado. Hasta T-44 se usaba siempre ese máximo, pero el
-    marcador de origen trae a veces un valor suelto equivocado (en `0021700026`, un tiro libre lo pasa de 85 a 91 y la
-    canasta siguiente dice 87) o filas en otro orden, y esos puntos iban a otro tramo: cambian de jugada en 205
+    como en 38.004 de los 38.020 partidos de 1997-2026 con jugada a jugada. En los otros 16 faltan jugadas en origen (15
+    no se reconstruyen porque su marcador tampoco cuadra; en `0020900216` falta un punto) y se usa el máximo hasta cada
+    jugada del marcador que traen las jugadas anotadas; las otras filas (inicio y fin de periodo, cambios, revisiones)
+    traen a veces un marcador atrasado. En el formato antiguo, un tiro libre está anotado si su descripción trae los
+    puntos («(8 PTS)»): un centenar de fallados no trae ni eso ni «MISS». Hasta T-44 se usaba siempre ese máximo, pero
+    el marcador de origen trae a veces un valor suelto equivocado (en `0021700026`, un tiro libre lo pasa de 85 a 91 y
+    la canasta siguiente dice 87) o filas en otro orden, y esos puntos iban a otro tramo: cambian de jugada en 205
     partidos, 163 de ellos de la temporada regular de 2017-18, y 26 más pasan las dos validaciones.
   - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos, y
     la posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival, o la cierre una
@@ -274,18 +276,18 @@ de tiro), se leen directamente de Bronze con DuckDB.
     sus dos equipos; un test de datos lo comprueba también.
   - **Rotación oficial en temporada regular (T-44)**: solo se prueba en los partidos en los que el jugada a jugada no
     pasa las dos validaciones (`only_failing`), y se piden con `--games failing`, que los lee del Silver actual: tras
-    una primera construcción sin ellos, se descargan y se vuelve a ejecutar el pipeline. En los demás no hace falta:
-    comparados 3.882 partidos ya validados (3.118 de 2000-01 a 2002-03 y 764 al azar de todas las temporadas), la
-    rotación da exactamente los mismos tramos en 3.881, y en el otro (`0022200685`) solo cambian 7 s. De los 1.045 que
-    fallaban se recuperan 869: 844 con los datos oficiales y 25 más con el marcador sumado (ver arriba); ningún partido
-    que ya validaba deja de hacerlo. 389 fallaban solo por posesiones, y en todos la estimación del box score se aleja
-    de las oficiales más que nuestro recuento (hasta un 14,5 %, frente a un 4,8 %). Los 176 que siguen fallando: 22 sin
-    reconstruir; 78 por el +/- (en 44, no cuadran solo dos jugadores que cambian en el mismo instante en que hay puntos,
-    casi siempre tiros libres, y a la vez cambian otros que sí cuadran: ningún reparto de esos puntos entre nuestros
-    tramos los cuadra a todos); 32 por minutos (en 15 también el +/-, todos con una rotación incoherente); 24 por
-    alguien que aparece en una jugada sin estar en pista; 17 por un jugador que sigue en pista después de su expulsión,
-    y 3 por otras causas. Cuatro partidos no tienen posesiones oficiales (como `0020300778`) y se quedan con la
-    estimación del box score.
+    una primera construcción sin ellos, se descargan y se vuelve a ejecutar el pipeline. En los demás no hace falta: de
+    4.020 partidos ya validados y descargados (3.128 de 2000-01 a 2002-03 y 892 repartidos por las demás temporadas),
+    4.006 tienen una rotación coherente, que da exactamente los mismos tramos en 4.005; en el otro (`0022200685`) solo
+    cambian 7 s. De los 1.045 que fallaban se recuperan 869: 844 con los datos oficiales y 25 más con el marcador sumado
+    (ver arriba); ningún partido que ya validaba deja de hacerlo. 389 fallaban solo por posesiones, y en todos la
+    estimación del box score se aleja de las oficiales más que nuestro recuento (hasta un 14,5 %, frente a un 4,8 %).
+    Los 176 que siguen fallando: 22 sin reconstruir; 78 por el +/- (en 44, no cuadran solo dos jugadores que cambian en
+    el mismo instante en que hay puntos, casi siempre tiros libres, y a la vez cambian otros que sí cuadran: ningún
+    reparto de esos puntos entre nuestros tramos los cuadra a todos); 32 por minutos (en 15 también el +/-, todos con
+    una rotación incoherente); 24 por alguien que aparece en una jugada sin estar en pista; 17 por un jugador que sigue
+    en pista después de su expulsión, y 3 por otras causas. Cuatro partidos no tienen posesiones oficiales (como
+    `0020300778`) y se quedan con la estimación del box score.
   - **Validación por partido**, sin descartar nada. `game_validated`: minutos ±1 y +/- exacto de cada jugador frente al
     box score (en los partidos con rotación oficial vale también que todos cuadren con la suma de su +/- oficial: la NBA
     no siempre reparte igual en los dos los puntos que caen en un cambio, y cada uno tiene a veces algún error suelto,

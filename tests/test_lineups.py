@@ -729,11 +729,13 @@ def test_points_are_what_each_basket_is_worth_when_they_add_up_to_the_final_scor
     first_ft = glitch.index[glitch["kind"].eq("ft")][0]
     glitch.loc[first_ft:, "home_score"] = 4                               # 2, 4 (y no 3), 4
     glitch.loc[glitch.index < first_ft, "away_score"] = 3                 # y el triple visitante, apuntado antes
-    fixed = score_by_value(glitch, games)
+    fixed, ids = score_by_value(glitch, games)
+    assert ids == {GID}
     pd.testing.assert_frame_equal(fixed[["home_score", "away_score"]], good)
     assert fixed.drop(columns=["home_score", "away_score"]).equals(glitch.drop(columns=["home_score", "away_score"]))
     missing = glitch.assign(value=glitch["value"].where(glitch.index != first_ft, 0))
-    assert score_by_value(missing, games)[["home_score", "away_score"]].equals(glitch[["home_score", "away_score"]])
+    source, ids = score_by_value(missing, games)
+    assert source[["home_score", "away_score"]].equals(glitch[["home_score", "away_score"]]) and ids == set()
 
 
 def test_a_wrong_score_in_the_source_does_not_move_points_to_another_stint():
@@ -742,7 +744,7 @@ def test_a_wrong_score_in_the_source_does_not_move_points_to_another_stint():
     events, people, games, roster, team_box = _game(False)
     events.loc[events["elapsed"].ge(100), "away_score"] = 3
     stints, status = reconstruct(events, people, games, roster, team_box)
-    assert status["status"].tolist() == ["ok"]
+    assert status["status"].tolist() == ["ok"] and status["by_value"].tolist() == [True]
     assert stints[["home_pts", "away_pts"]].values.tolist() == [[4, 0], [0, 3]]
     assert stints["game_validated"].all()
     # un marcador final equivocado en origen tampoco descarta el partido si las canastas suman el resultado
@@ -766,6 +768,11 @@ def test_the_rotation_only_replaces_regular_season_games_that_do_not_validate():
     wrong_box = roster.assign(plus_minus=roster["plus_minus"].where(roster["nba_person_id"].ne(16), 5))
     fixed, _ = reconstruct(events, people, games, wrong_box, team_box, rot, only_failing={GID})
     assert fixed[points].values.tolist() == [[2, 0], [2, 3]] and fixed["game_validated"].all()
+    # tampoco basta con los minutos y el +/-: si no pasa la validación de posesiones, también se prueba la rotación
+    far = pd.DataFrame({"game_id": GID, "team": [HOME, AWAY], "possessions": [20.0, 20.0]})
+    fixed, _ = reconstruct(events, people, games, roster, team_box, rot, far, only_failing={GID})
+    assert fixed[points].values.tolist() == [[2, 0], [2, 3]]
+    assert fixed["game_validated"].all() and not fixed["possessions_validated"].any()
     events, people, games, roster, team_box = _game(True)
     events["sub_in_name"] = events["sub_in_name"].replace("J. Smith", "Nadie Conocido")
     _, status = reconstruct(events, people, games, roster, team_box, _rot(), only_failing={GID})
@@ -1118,6 +1125,11 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         _pbp_row(old, 9, "Turnover", "PT07M00.00S", "22", t_away, desc="Yue No Turnover (P1.T14)"),
         # expulsión: tipo propio, con el expulsado (Codex, ronda 9)
         _pbp_row(old, 10, "Ejection", "PT06M00.00S", "21", t_away, sub="Second Technical", desc="Doe Ejection"),
+        # tiro libre fallado sin "MISS" ni jugador (T-44: un centenar de partidos), y un triple
+        _pbp_row(old, 11, "Free Throw", "PT05M00.00S", None, t_home, sub="Free Throw 2 of 2",
+                 desc="Free Throw 2 of 2", home=0, away=0),
+        _pbp_row(old, 12, "Made Shot", "PT04M00.00S", "11", t_home, desc="Smith 26' 3PT Jump Shot (5 PTS)", home=7,
+                 away=0),
         # formato moderno: una fila por jugador que entra o sale
         _pbp_row(new, 1, "jumpball", "PT12M00.00S", "11", t_home, home=0, away=0,
                  jumpBallWonPersonId="11", jumpBallLostPersonId="21"),
@@ -1174,15 +1186,16 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         ev[season] = (events.set_index("seq"), people)
 
     o, o_people = ev[1998]
-    assert o["kind"].tolist() == ["fg", "foul", "sub", "ft", "ft", "foul", "ft", "foul", "tov", "ejection"]
+    assert o["kind"].tolist() == ["fg", "foul", "sub", "ft", "ft", "foul", "ft", "foul", "tov", "ejection",
+                                  "ft", "fg"]
     assert not o["paired"].any() and not o["v3"].any()
     assert (o.loc[3, "sub_out"], o.loc[3, "sub_in"], o.loc[3, "sub_in_name"]) == (15, 16, "Smith")
-    assert o.loc[[4, 5, 7], "made"].tolist() == [True, False, True]
+    assert o.loc[[4, 5, 7, 11, 12], "made"].tolist() == [True, False, True, False, True]
     assert o.loc[[4, 5, 7], "ft_type"].tolist() == ["normal", "normal", "technical"]
     assert o.loc[[2, 6, 8], "tech_foul"].tolist() == [False, True, True]
     assert o.loc[[2, 6, 8], "court"].tolist() == [True, False, True]     # la técnica no prueba estar en pista
-    assert o["home_score"].tolist() == [2, 2, 2, 3, 3, 3, 4, 4, 4, 4]    # las filas sin marcador lo arrastran
-    assert o["value"].tolist() == [2, 0, 0, 1, 0, 0, 1, 0, 0, 0]
+    assert o["home_score"].tolist() == [2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 7]    # las filas sin marcador lo arrastran
+    assert o["value"].tolist() == [2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 3]
     assert o.loc[10, "person"] == 21 and not o.loc[10, "court"]
     assert o.loc[1, "elapsed"] == 60 and o.loc[9, "elapsed"] == 300
     assert {13} <= set(o_people["person"])                                # asistente, de Wyatt

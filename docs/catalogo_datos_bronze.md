@@ -120,12 +120,15 @@ Inventario completo y verificado de todos los archivos descargados en el proyect
 > De stats.nba.com vía nba_api, de 1997 a 2026: cada partido de playoffs y play-in (los 2.477 de `Games.csv` de Eoin;
 > ninguno vacío ni con error) y, de la temporada regular, 5.065 de 35.546 (T-44): los 1.045 que no pasaban las
 > validaciones de los quintetos sin estos datos (`--games failing`), que son los que hacen falta, y 4.020 que ya las
-> pasaban, descargados para comprobarlas. Cuatro partidos (como `0020300778`) no tienen posesiones oficiales. Caché de respuestas JSON en `_cache/` (la descarga se puede cortar y retomar; solo
-> se guarda una respuesta completa, del partido pedido y con sus dos equipos; una incompleta o sin la estructura
-> esperada, como un mensaje de error, se reintenta, y una vacía no se guarda, para volver a pedirla), con 1 petición por
-> segundo; tarda unas 2 horas para playoffs y play-in y una para los de temporada regular que fallan. Los parquet se rehacen siempre con toda la caché y conservan lo que ya tenían de los
-> partidos que no están en ella, así que descargar solo unas temporadas (`--first`/`--last`) o con otra caché
-> (`--cache-dir`) no borra las demás. De los ratos, 828 duran 0 s y 212 tienen los tiempos invertidos (en 12 partidos).
+> pasaban, descargados para comprobarlas. Está también la final de la Copa NBA de 2024-25 (`0062400001`), que no cuenta
+> para la temporada y no se usa. De cinco partidos hay rotación pero no posesiones: cuatro porque la NBA no las tiene
+> (como `0020300778`) y `0020200809` porque la descarga se cortó antes de pedirlas (ya validaba sin ellas). Caché de
+> respuestas JSON en `_cache/` (la descarga se puede cortar y retomar; solo se guarda una respuesta completa, del
+> partido pedido y con sus dos equipos; una incompleta o sin la estructura esperada, como un mensaje de error, se
+> reintenta, y una vacía no se guarda, para volver a pedirla), con 1 petición por segundo; tarda unas 2 horas para
+> playoffs y play-in y una para los de temporada regular que fallan. Los parquet se rehacen siempre con toda la caché y
+> conservan lo que ya tenían de los partidos que no están en ella, así que descargar solo unas temporadas
+> (`--first`/`--last`) o con otra caché (`--cache-dir`) no borra las demás. De los ratos, 828 duran 0 s y 212 tienen los tiempos invertidos (en 12 partidos).
 > Se usa en los quintetos en pista (`silver.lineup_stints`, T-38): sin los datos de playoffs y play-in, el pipeline
 > falla; sin los de temporada regular, unos 850 partidos se quedan sin validar.
 

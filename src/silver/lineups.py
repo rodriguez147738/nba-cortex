@@ -44,7 +44,7 @@ hasta los 370 s): una tercera versión corta también en los cambios oficiales s
 1 s o menos (ver `official_cuts`), y solo se usa si valida mejor que las otras dos. Sin la descarga de playoffs y
 play-in la reconstrucción falla en lugar de seguir sin ella, porque sus quintetos saldrían peor sin que nada lo dijera
 (ver `official_games`). La de temporada regular es opcional, y su rotación solo se prueba en los partidos en los que el
-jugada a jugada no pasa las dos validaciones: en los demás sale lo mismo (tramos idénticos en 3.881 de los 3.882
+jugada a jugada no pasa las dos validaciones: en los demás sale lo mismo (tramos idénticos en 4.005 de los 4.006
 partidos ya validados que se compararon, y en playoffs, en 2.376 de 2.378).
 
 **Titulares de cada periodo**: quien aparece en una jugada de pista (tiro, tiro libre, rebote, pérdida, falta que no es
@@ -52,10 +52,10 @@ técnica, violación, salto, robo, tapón, asistencia o falta recibida) o sale a
 titular que juega el periodo entero sin registrar nada), se completan con los jugadores del equipo sin jugadas ni
 cambios en ese periodo a los que el box score les atribuye ese periodo entero de minutos sin explicar.
 
-**Marcador**: la suma de lo que vale cada jugada anotada (1, 2 o 3), si da el resultado final de los dos equipos (el
-99,7 % de los partidos; ver `score_by_value`). Si no (falta alguna canasta en origen), el máximo hasta cada jugada del
-marcador que traen las jugadas anotadas: las demás filas (inicio y fin de periodo, cambios, revisiones) traen a veces
-un marcador atrasado, y dos canastas seguidas pueden venir en orden inverso; con el máximo nunca baja.
+**Marcador**: la suma de lo que vale cada jugada anotada (1, 2 o 3), si da el resultado final de los dos equipos (todos
+los partidos menos 16; ver `score_by_value`). Si no (faltan jugadas en origen), el máximo hasta cada jugada del marcador
+que traen las jugadas anotadas: las demás filas (inicio y fin de periodo, cambios, revisiones) traen a veces un marcador
+atrasado, y dos canastas seguidas pueden venir en orden inverso; con el máximo nunca baja.
 
 **Puntos**: lo que sube ese marcador en las jugadas del tramo (nunca negativos). Los tiros libres son del tramo en el que
 se cometió la falta que los provoca, aunque haya cambios antes de lanzarlos: es el criterio del +/- oficial (ver
@@ -255,7 +255,9 @@ def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFra
                                           ELSE sub_type ILIKE '%technical%' END AS technical_foul,
                    CASE WHEN kind = 'fg' THEN atype = 'Made Shot' OR shot_result LIKE '%Made%'
                         WHEN kind = 'ft' THEN CASE WHEN v3 THEN shot_result LIKE '%Made%'
-                                                   ELSE NOT starts_with(description, 'MISS') END END AS made
+                                                   -- con sus puntos ("(8 PTS)"); un centenar de fallados no trae
+                                                   -- ni eso ni "MISS" ("Free Throw 2 of 2", y después el rebote)
+                                                   ELSE regexp_matches(description, '\\(\\d+ PTS\\)') END END AS made
             FROM pbp_season p
         ),
         -- moderno: unos pocos tiros libres normales sin numerar ("Free Throw shot"); su número y el tamaño de la tanda
@@ -783,12 +785,13 @@ def segment_times(ev: pd.DataFrame) -> pd.DataFrame:
     return t.drop(columns=["first_elapsed"])
 
 
-def score_by_value(ev: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+def score_by_value(ev: pd.DataFrame, games: pd.DataFrame) -> tuple[pd.DataFrame, set]:
     """`ev` con home_score y away_score sumando lo que vale cada jugada anotada de cada equipo (`value`), en los
-    partidos en los que esa suma da el resultado final de los dos. El marcador de origen trae a veces un valor suelto
-    equivocado (en `0021700026`, un tiro libre pasa el marcador de 85 a 91 y la canasta siguiente dice 87) o filas en
-    otro orden, sobre todo en 2017-18, y los puntos irían a otro tramo. Donde la suma no cuadra (falta alguna canasta)
-    se queda el marcador de origen. `games`: game_id, home_id, away_id, home_pts, away_pts."""
+    partidos en los que esa suma da el resultado final de los dos, y cuáles son esos partidos. El marcador de origen
+    trae a veces un valor suelto equivocado (en `0021700026`, un tiro libre pasa el marcador de 85 a 91 y la canasta
+    siguiente dice 87) o filas en otro orden, sobre todo en 2017-18, y los puntos irían a otro tramo. Donde la suma no
+    cuadra (faltan jugadas en origen) se queda el marcador de origen. `games`: game_id, home_id, away_id, home_pts,
+    away_pts."""
     g = games.set_index("game_id")
     sums, match = {}, pd.Series(True, index=ev.index)
     for side in SIDES:
@@ -796,7 +799,8 @@ def score_by_value(ev: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
         points = ev["value"].where(own, 0)
         sums[side] = points.groupby(ev["game_id"]).cumsum()
         match &= points.groupby(ev["game_id"]).transform("sum").eq(ev["game_id"].map(g[f"{side}_pts"]))
-    return ev.assign(**{f"{s}_score": sums[s].where(match, ev[f"{s}_score"]).astype("int64") for s in SIDES})
+    out = ev.assign(**{f"{s}_score": sums[s].where(match, ev[f"{s}_score"]).astype("int64") for s in SIDES})
+    return out, set(ev.loc[match, "game_id"])
 
 
 def play_points(ev: pd.DataFrame) -> pd.DataFrame:
@@ -1296,7 +1300,8 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
                 official: pd.DataFrame | None = None,
                 only_failing: set | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Tramos de los partidos de `events` y el estado de cada partido (`status`: ok, sin jugada a jugada, sin
-    sustituciones, marcador distinto o quinteto incompleto).
+    sustituciones, marcador distinto o quinteto incompleto) y si su marcador es la suma de sus canastas (`by_value`;
+    si no, es el de origen).
 
     - `events`: jugadas normalizadas (load_season) en orden de partido.
     - `people`: participantes adicionales (game_id, seq, person).
@@ -1318,7 +1323,7 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
     team_of = team_of[~team_of.index.duplicated()]
     idx = pd.MultiIndex.from_arrays([events["game_id"], events["person"].fillna(-1).astype("int64")])
     by_box = pd.Series(team_of.reindex(idx).to_numpy(), index=events.index).astype("Int64")
-    events = score_by_value(alias_teams(events.assign(team=events["team"].fillna(by_box)), games), games)
+    events, by_value = score_by_value(alias_teams(events.assign(team=events["team"].fillna(by_box)), games), games)
     last = events.groupby("game_id")[["home_score", "away_score"]].last()
     score_ok = last["home_score"].eq(g["home_pts"].reindex(last.index)) & last["away_score"].eq(g["away_pts"].reindex(last.index))
     has_subs = events.loc[events["kind"].eq("sub"), "game_id"].unique()
@@ -1327,8 +1332,12 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
     keep = score_ok[score_ok].index.intersection(pd.Index(has_subs))
     status.loc[keep] = "ok"
     ev = events[events["game_id"].isin(keep)].copy()
+
+    def _status() -> pd.DataFrame:
+        return status.rename("status").reset_index().assign(by_value=status.index.isin(by_value))
+
     if ev.empty:
-        return pd.DataFrame(), status.rename("status").reset_index()
+        return pd.DataFrame(), _status()
 
     home = ev["game_id"].map(g["home_id"]).astype("Int64")
     away = ev["game_id"].map(g["away_id"]).astype("Int64")
@@ -1433,7 +1442,7 @@ def reconstruct(events: pd.DataFrame, people: pd.DataFrame, games: pd.DataFrame,
                            ignore_index=True)
         broken -= use_rot | use_cut
     status.loc[list(broken)] = "incomplete_lineup"
-    return stints, status.rename("status").reset_index()
+    return stints, _status()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1530,6 +1539,9 @@ def build_lineup_stints(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     con.execute("DROP TABLE wyatt_pbp")
     status = pd.concat(statuses, ignore_index=True)
     print("     estado de los partidos: " + ", ".join(f"{k} {v:,}" for k, v in status["status"].value_counts().items()))
+    # si sube mucho, se ha dejado de leer bien cuánto vale alguna jugada (los tramos saldrían casi igual, sin aviso)
+    origin = status.loc[status["status"].ne("no_pbp") & ~status["by_value"], "game_id"]
+    print(f"     con el marcador de origen (sus canastas no suman el resultado final): {len(origin):,} partidos")
     return to_table(pd.concat(parts, ignore_index=True), games, xref)
 
 
