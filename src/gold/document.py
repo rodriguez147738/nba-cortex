@@ -69,8 +69,9 @@ TABLES = {
                            "partido cambia mucho más la serie (ver `docs/arquitectura_datos.md`). "
                            "Al agregar, ponderar por posesiones: hay tramos de 0 segundos con puntos (técnicos tras un cambio, o una canasta y "
                            "su adicional entre dos tandas de cambios) y algunos con puntos y `home_poss + away_poss = 0`, "
-                           "en los que un valor por 100 posesiones no está definido (excluirlos o no dividir por la "
-                           "exposición). `home_score_start` es la suma de los puntos apuntados a los tramos anteriores.")),
+                           "en los que un valor por 100 posesiones no está definido: al sumar, sus puntos cuentan (se suman "
+                           "puntos y posesiones y se divide después); solo una regresión que divida por la exposición de "
+                           "cada tramo tiene que excluirlos. `home_score_start` es la suma de los puntos apuntados a los tramos anteriores.")),
     "fact_player_game": ("1 fila por jugador y partido jugado", "game_id, nba_person_id",
                          "Box score individual (Eoin). Incluye a quien jugó unos segundos sin registrar nada (visto en pista en "
                          "el jugada a jugada de Wyatt o, sin él, en hoopR o con 0 minutos en Eoin). Sin las filas que "

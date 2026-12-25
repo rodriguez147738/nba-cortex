@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from src.common import paths
+from src.ingestion.download_nba_pbp import GAMES as NBA_PBP_GAMES
 
 pytestmark = pytest.mark.data
 SEASONS = range(paths.FIRST_SEASON, paths.LAST_COMPLETE_SEASON + 1)
@@ -1005,6 +1006,9 @@ def test_lineup_stints(gold):
     lost = q(gold, f"SELECT season_type, COUNT(*) FROM ({games}) WHERE season = 2020 AND NOT covered GROUP BY 1")
     assert lost == [], ("falta en Bronze el jugada a jugada de 2019-20: `python -m src.ingestion.download_nba_pbp` y otra "
                         "vez el pipeline")
+    recovered = q(gold, """SELECT game_id, BOOL_AND(game_validated AND possessions_validated) FROM fact_lineup_stint
+                           WHERE list_contains(?, game_id) GROUP BY 1""", [list(NBA_PBP_GAMES)])
+    assert dict(recovered) == dict.fromkeys(NBA_PBP_GAMES, True)          # y los once pasan las dos validaciones
     # playoffs y play-in de las temporadas acabadas, con la rotación y las posesiones oficiales (Bronze
     # nba_api_games/): medido, los 2.477 partidos con tramos y las dos validaciones en 2.468 (99,6 %; 3 de los 9 que
     # fallan, por un jugador que sigue en pista tras su expulsión); el peor año, 2014-15, con 79 de 81. Sin la rotación

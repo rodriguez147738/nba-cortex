@@ -7,7 +7,7 @@ cambios mal anotados otro de temporada regular (`0021900094`) y no trae el play-
 (`0051900111`). stats.nba.com los tiene bien: aquí se descargan esos once (`GAMES`) con PlayByPlayV3, y Silver los usa
 en lugar de los de Eoin (`pbp_source` en `src/silver/lineups.py`).
 
-Cada respuesta completa (del partido pedido, con jugadas de los dos equipos y hasta el final del partido) se guarda tal
+Cada respuesta completa (del partido pedido, con jugadas de los dos equipos y sin huecos; ver `complete`) se guarda tal
 cual en `_cache/playbyplay/` (JSON por partido, como en `download_nba_rotations.py`) y al final se combinan en
 play_by_play.parquet: una fila por jugada, con los campos de la NBA (los nombres de columna son los de Eoin, que vienen
 de la misma fuente). Si falta alguno de los partidos pedidos no se escribe nada: es un fichero pequeño (menos de un
@@ -28,6 +28,7 @@ from src.ingestion.download_nba_rotations import PAUSE, cached, raw_response
 
 OUT_DIR = paths.NBA_API_GAMES
 KIND = "playbyplay"
+GAME_CLOCK_END = "PT00M00.00S"
 # Partidos de temporadas acabadas que Eoin no trae bien y stats.nba.com sí
 GAMES = (
     "0021900094",  # MIN 106 - MIL 134: en Eoin está entero, pero con 73 cambios en lugar de 60
@@ -58,18 +59,27 @@ def parse_pbp(data: dict) -> pd.DataFrame:
 
 
 def complete(kind: str, game_id: str, data: dict) -> pd.DataFrame:
-    """Las jugadas de una respuesta si es del partido pedido, tiene jugadas de los dos equipos y llega al final del
-    cuarto periodo o de una prórroga. Si no, ValueError (o KeyError/TypeError si no tiene la forma esperada): `cached`
-    la vuelve a pedir y no la guarda. Que el marcador final cuadre con el del partido lo comprueba Silver."""
+    """Las jugadas de una respuesta si es del partido pedido, tiene jugadas de los dos equipos y está entera: números de
+    jugada (`actionId`) seguidos desde el 1 y todos los periodos, al menos cuatro, con su inicio y su final a 0:00. Si
+    no, ValueError (o KeyError/TypeError si no tiene la forma esperada): `cached` la vuelve a pedir y no la guarda. Que
+    el marcador final cuadre con el del partido lo comprueba Silver."""
     df = parse_pbp(data)
     if df.empty or df["gameId"].iloc[0] != game_id:
         raise ValueError(f"respuesta vacía o de otro partido en lugar de {game_id}")
     teams = df.loc[df["teamId"].gt(0), "teamId"].nunique()
     if teams != 2:
         raise ValueError(f"jugadas de {teams} equipo(s) en lugar de 2")
-    last = df.sort_values(["period", "actionId"]).iloc[-1]
-    if last["period"] < 4 or (last["actionType"], last["subType"]) != ("period", "end"):
-        raise ValueError(f"partido cortado en el periodo {last['period']}, {last['clock']}")
+    df = df.sort_values("actionId", ignore_index=True)
+    if df["actionId"].tolist() != list(range(1, len(df) + 1)):
+        raise ValueError("faltan jugadas: los números de jugada no son seguidos desde el 1")
+    periods = df.groupby("period", sort=False)
+    if list(periods.groups) != list(range(1, max(4, df["period"].max()) + 1)):
+        raise ValueError(f"faltan periodos o están desordenados: {list(periods.groups)}")
+    for period, plays in periods:
+        # el final no siempre es la última fila: puede seguirle una revisión de vídeo (`0021900880`)
+        marks = plays[plays["actionType"].eq("period")].set_index("subType")["clock"]
+        if "start" not in marks or marks.get("end") != GAME_CLOCK_END:
+            raise ValueError(f"periodo {period} sin su inicio o su final a 0:00")
     return df
 
 
@@ -89,13 +99,16 @@ def download(out: Path, cache: Path, ids: Sequence[str] = GAMES, fetch: Callable
         if data is None:
             failed.append(gid)
         else:
-            frames.append(parse_pbp(data))
+            frames.append(complete(KIND, gid, data))
     if failed:
         raise RuntimeError(f"faltan {len(failed)} de {len(ids)} partidos ({', '.join(failed)}): vuelve a ejecutar la "
                            "descarga más tarde (lo descargado sigue en la caché)")
     df = pd.concat(frames, ignore_index=True)
     out.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(out / "play_by_play.parquet", index=False)
+    # en un temporal que luego se renombra: un corte al escribir no deja el parquet a medias
+    tmp = out / "play_by_play.tmp"
+    df.to_parquet(tmp, index=False)
+    tmp.replace(out / "play_by_play.parquet")
     return df
 
 
