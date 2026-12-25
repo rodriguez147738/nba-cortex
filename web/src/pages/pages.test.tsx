@@ -421,6 +421,33 @@ describe('líderes', () => {
     expect(urls.at(-1)).toBe('/api/v1/leaders/2016?stat=stl&per=game&season_type=regular&limit=50&offset=0')
   })
 
+  it('se salta a cualquier temporada con el selector, sin pasar de una en una y conservando los filtros', async () => {
+    mockApi({ '/leaders/2016': ptsLeaders2016, '/leaders/1955': ptsLeaders2016, '/seasons?limit=500': seasons })
+    renderAt('/lideres/2016?stat=ast&tipo=playoffs')
+    const picker = await screen.findByRole('combobox', { name: 'Ir a otra temporada' })
+    expect(picker).toHaveValue('2016')
+    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['2026-27', '2015-16', '1954-55'])
+    const user = userEvent.setup()
+    await user.selectOptions(picker, '1955')
+    // elegir no basta: navega al pulsar «Ir» (con el teclado se recorre la lista sin cargar cada temporada)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Líderes 2015-16')
+    await user.click(screen.getByRole('button', { name: 'Ir' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Líderes 1954-55' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('1955')
+    expect(screen.getByRole('combobox', { name: 'Estadística' })).toHaveValue('ast')
+    expect(screen.getByRole('radio', { name: 'Playoffs' })).toBeChecked()
+  })
+
+  it('al cambiar de temporada con las flechas, el selector enseña la nueva', async () => {
+    const twoSeasons = { total: 2, items: [seasons.items[1], { ...seasons.items[1], season: 2015 }] }
+    mockApi({ '/leaders/2016': ptsLeaders2016, '/leaders/2015': ptsLeaders2016, '/seasons?limit=500': twoSeasons })
+    renderAt('/lideres/2016')
+    expect(await screen.findByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2016')
+    await userEvent.setup().click(screen.getByRole('link', { name: '← 2014-15' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Líderes 2014-15' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2015')
+  })
+
   it('paginación de 50 en 50, conservando los filtros', async () => {
     const fetchMock = mockApi({ '/leaders/2016': { ...ptsLeaders2016, total: 120 }, '/seasons?limit=500': seasons })
     renderAt('/lideres/2016?stat=ast&tipo=playoffs&desde=50')

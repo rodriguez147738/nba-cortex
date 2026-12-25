@@ -105,6 +105,17 @@ test('temporada 1954-55: divisiones y Baltimore sin balance', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Cuadro de playoffs' })).toBeVisible()
 })
 
+test('líderes: de 2025-26 a 1985-86 con el selector, sin perder la estadística', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/lideres/2026?stat=fg3&per=total')
+  await page.getByRole('combobox', { name: 'Ir a otra temporada' }).selectOption('1986')
+  await page.getByRole('button', { name: 'Ir' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Líderes 1985-86')
+  await expect(page).toHaveURL('/lideres/1986?stat=fg3&per=total')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('1986')
+  expect(errors).toEqual([])
+})
+
 test('draft de 2003: por orden, con su equipo de la temporada siguiente', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/draft/2003')

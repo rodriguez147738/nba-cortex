@@ -23,13 +23,13 @@ por defecto `http://127.0.0.1:8000`).
 | Ruta | Qué muestra |
 |---|---|
 | `/` | Temporadas por décadas, con su campeón, y accesos rápidos |
-| `/temporada/:season` | Clasificación por conferencias (o divisiones antes de 1971), campeón, líderes y premios |
+| `/temporada/:season` | Clasificación por conferencias (o divisiones antes de 1971), campeón, líderes y premios; flechas y selector para ir a otra temporada |
 | `/dia/:date` (`/dia` = último día con partidos) | Partidos del día, con paso al día anterior y siguiente con partidos |
 | `/partido/:gameId` | Marcador, estadísticas de equipo, box score y bajas |
 | `/jugador/:playerId` | Ficha, palmarés (con los anillos y los quintetos ideales), temporadas en promedios o totales (con el total de los traspasados y la carrera al pie) y votaciones |
 | `/equipo/:teamAbbr/:season` | Balance, puesto, rendimiento, series de playoffs y plantilla |
 | `/playoffs/:season` (`?desde=<partido>`) y `/playoffs/:season/:seriesId` | Cuadro de playoffs con las probabilidades del simulador de superar cada ronda, desde el inicio o desde un día; partidos de una serie con la probabilidad de ganarla antes de cada uno, y promedios de cada jugador de los dos equipos |
-| `/lideres/:season` (`/lideres` = última temporada terminada) | Líderes por estadística, promedio o total y fase |
+| `/lideres/:season` (`/lideres` = última temporada terminada) | Líderes por estadística, promedio o total y fase; flechas y selector para ir a otra temporada |
 | `/draft/:season` (`/draft` = el último) | Elecciones del draft de ese año, con el equipo de la temporada siguiente; paso al anterior y al siguiente y selector de año |
 | `/premios?ver=` | Campeones y premios: todo por temporada, solo los campeones con su MVP de las Finales (`campeones`) o un premio (`mvp`, `finals_mvp`, `dpoy`, `roy`, `smoy`, `mip`, `clutch_poy`) |
 | `/buscar?q=` | Búsqueda de jugadores |
