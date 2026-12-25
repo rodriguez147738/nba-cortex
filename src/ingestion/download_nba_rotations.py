@@ -139,18 +139,20 @@ def parse_possessions(data: dict) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=POSSESSION_COLS)
 
 
-def _fetch(kind: str, game_id: str) -> dict:
-    """El JSON de una consulta tal cual. nba_api lo interpreta al recibirlo (`load_response`) y falla con un
-    AttributeError si el partido no tiene estadísticas avanzadas (`0020300778`: `statistics` nulo): aquí no hace falta,
-    porque lo leen `PARSERS`, así que se le quita ese paso."""
-    from nba_api.stats.endpoints import boxscoreadvancedv3, gamerotation  # import tardío: los tests no lo necesitan
-    if kind == "rotation":
-        endpoint = gamerotation.GameRotation(game_id=game_id, league_id="00", timeout=60, get_request=False)
-    else:
-        endpoint = boxscoreadvancedv3.BoxScoreAdvancedV3(game_id=game_id, timeout=60, get_request=False)
+def raw_response(endpoint) -> dict:
+    """El JSON de una consulta de nba_api (creada con `get_request=False`) tal cual. nba_api lo interpreta al recibirlo
+    (`load_response`) y falla con un AttributeError si el partido no tiene estadísticas avanzadas (`0020300778`:
+    `statistics` nulo): aquí no hace falta, porque lo leen `PARSERS`, así que se le quita ese paso."""
     endpoint.load_response = lambda: None
     endpoint.get_request()
     return endpoint.get_dict()
+
+
+def _fetch(kind: str, game_id: str) -> dict:
+    from nba_api.stats.endpoints import boxscoreadvancedv3, gamerotation  # import tardío: los tests no lo necesitan
+    if kind == "rotation":
+        return raw_response(gamerotation.GameRotation(game_id=game_id, league_id="00", timeout=60, get_request=False))
+    return raw_response(boxscoreadvancedv3.BoxScoreAdvancedV3(game_id=game_id, timeout=60, get_request=False))
 
 
 PARSERS: dict[str, Callable[[dict], pd.DataFrame]] = {"rotation": parse_rotation, "advanced": parse_possessions}
@@ -173,9 +175,10 @@ def complete(kind: str, game_id: str, data: dict) -> pd.DataFrame:
 
 
 def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dict] = _fetch,
-           retries: int = 3, pause: float = PAUSE) -> tuple[dict | None, str]:
+           retries: int = 3, pause: float = PAUSE,
+           check: Callable[[str, str, dict], pd.DataFrame] = complete) -> tuple[dict | None, str]:
     """La respuesta de una consulta, de la caché o descargada (y guardada). Devuelve (respuesta, estado). Solo se
-    guarda una respuesta completa (`complete`), en un fichero temporal que luego se renombra, para que un corte no deje
+    guarda una respuesta completa (`check`), en un fichero temporal que luego se renombra, para que un corte no deje
     en la caché un JSON a medias; una de la caché que no se pueda leer o no esté completa se vuelve a descargar. Una
     vacía (el partido no tiene esos datos) no se guarda, para volver a pedirla la próxima vez. Solo se reintentan los
     fallos de red o HTTP (`RETRY_ERRORS`) y las respuestas incompletas o que no se pueden leer, con esperas
@@ -184,7 +187,7 @@ def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dic
     if path.exists():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if not complete(kind, game_id, data).empty:
+            if not check(kind, game_id, data).empty:
                 return data, "cache"
         except BAD_RESPONSE:
             pass
@@ -198,7 +201,7 @@ def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dic
             error = f"{type(exc).__name__}: {str(exc)[:200]}"
             continue
         try:
-            empty = complete(kind, game_id, data).empty
+            empty = check(kind, game_id, data).empty
         except BAD_RESPONSE as exc:
             error = f"respuesta incompleta ({type(exc).__name__}: {str(exc)[:200]})"
             continue

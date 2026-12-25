@@ -846,14 +846,16 @@ def test_the_rotation_only_replaces_regular_season_games_that_do_not_validate():
     assert status["status"].tolist() == ["ok"]
 
 
-def test_build_uses_the_rotation_by_season_type(monkeypatch):
-    """En la tabla Silver, un partido de temporada regular que valida se queda con el jugada a jugada, y el mismo
-    partido en playoffs usa la rotación."""
+def _build(monkeypatch, ids: dict[str, str], without_plays: tuple = ()) -> pd.DataFrame:
+    """`build_lineup_stints` con el partido de `_game` repetido en cada ID de `ids` (ID → tipo de partido). Los de
+    `without_plays` no tienen jugada a jugada."""
     events, people, games, roster, team_box = _game(False)
-    ids = {GID: "regular", "0041400101": "playoffs"}
 
     def both(df: pd.DataFrame) -> pd.DataFrame:
         return pd.concat([df.assign(game_id=i) for i in ids], ignore_index=True)
+
+    def plays(df: pd.DataFrame) -> pd.DataFrame:
+        return pd.concat([df.assign(game_id=i) for i in ids if i not in without_plays], ignore_index=True)
 
     con = duckdb.connect()
     tables = {
@@ -868,14 +870,32 @@ def test_build_uses_the_rotation_by_season_type(monkeypatch):
     for name, df in tables.items():
         con.register("df", df)
         con.execute(f"CREATE TABLE {name} AS SELECT * FROM df")
-    monkeypatch.setattr(lineups, "load_season", lambda con, season: (both(events), both(people)))
+    monkeypatch.setattr(lineups, "load_season", lambda con, season: (plays(events), plays(people)))
     monkeypatch.setattr(lineups, "register_wyatt", lambda con: None)
     poss = pd.DataFrame({"game_id": GID, "team": [HOME, AWAY], "possessions": [2.0, 1.0]})
     monkeypatch.setattr(lineups, "load_official", lambda: (both(_rot(2, -1)), both(poss)))
-    out = lineups.build_lineup_stints(con)
+    return lineups.build_lineup_stints(con)
+
+
+def test_build_uses_the_rotation_by_season_type(monkeypatch, capsys):
+    """En la tabla Silver, un partido de temporada regular que valida se queda con el jugada a jugada, y el mismo
+    partido en playoffs usa la rotación."""
+    out = _build(monkeypatch, {GID: "regular", "0041400101": "playoffs"})
     pts = {k: v[["home_pts", "away_pts"]].values.tolist() for k, v in out.groupby("season_type")}
     assert pts == {"regular": [[4, 0], [0, 3]], "playoffs": [[2, 0], [2, 3]]}
     assert (out["game_validated"] & out["possessions_validated"]).all()
+    assert "sin quintetos" not in capsys.readouterr().out
+
+
+def test_build_warns_of_postseason_games_without_lineups(monkeypatch, capsys):
+    """Un partido de playoffs o play-in sin quintetos se dice por su ID, con la descarga que lo arregla (T-47); uno de
+    temporada regular, no: solo cuenta en el resumen."""
+    ids = {GID: "regular", "0021400999": "regular", "0041400101": "playoffs", "0041400305": "playoffs"}
+    out = _build(monkeypatch, ids, without_plays=("0021400999", "0041400305"))
+    assert sorted(out["game_id"].unique()) == sorted([GID, "0041400101"])
+    warning = [line for line in capsys.readouterr().out.splitlines() if "sin quintetos" in line]
+    assert len(warning) == 1 and "AVISO: 1 partidos" in warning[0] and "(0041400305)" in warning[0]
+    assert "src.ingestion.download_nba_pbp" in warning[0]
 
 
 def _three_batch_times():
@@ -1170,6 +1190,56 @@ def _pbp_row(game, n, atype, clock, person=None, team=None, sub="", descriptor=N
                 "subsInPersonId")}}
 
 
+def test_cut_games_come_from_the_nba(tmp_path, monkeypatch):
+    """T-47: un partido cortado en Eoin, u otro que no tiene, sale entero del jugada a jugada de stats.nba.com
+    (`download_nba_pbp`), sin mezclar jugadas de los dos; los demás no cambian, y sin la descarga queda lo de Eoin."""
+    import duckdb
+
+    from src.silver import lineups
+    cut, missing, whole = "0041900305", "0051900111", "0041900304"
+    home, away = 1610612738, 1610612748
+    # en Eoin, el cortado viene en el formato moderno, y los IDs de partido, sin los ceros de delante
+    eoin = [_pbp_row(cut.lstrip("0"), 5, "2pt", "PT11M00.00S", "11", str(home), shot="Made", home=2, away=0),
+            _pbp_row(cut.lstrip("0"), 6, "substitution", "PT10M00.00S", "15", str(home), sub="out"),
+            _pbp_row(whole.lstrip("0"), 1, "2pt", "PT11M00.00S", "21", str(away), shot="Made", home=0, away=2)]
+    pd.DataFrame(eoin).astype({"orderNumber": "Int64", "scoreHome": "Int32", "scoreAway": "Int32"}
+                              ).to_parquet(tmp_path / "PlayByPlay.parquet", index=False)
+    nba = [{"gameId": g, "actionNumber": 10 * n, "actionId": n, "period": 1, "clock": clock, "teamId": team,
+            "personId": person, "description": desc, "actionType": atype, "subType": "", "shotResult": shot,
+            "scoreHome": h, "scoreAway": 0 if h else None}
+           for g in (cut, missing)
+           for n, (atype, clock, person, team, desc, shot, h) in enumerate([
+               ("Made Shot", "PT11M00.00S", 11, home, "Theis 2' Layup (2 PTS)", "Made", 2),
+               ("Substitution", "PT10M00.00S", 11, home, "SUB: Hayward FOR Theis", "", None),
+               ("Rebound", "PT09M00.00S", 0, away, "HEAT Rebound", "", None)], 1)]
+    wyatt = pd.DataFrame({"game_id": [cut], "eventnum": ["20"], "eventmsgtype": ["8"], "eventmsgactiontype": ["0"],
+                          "player1_id": ["11"], "player2_id": ["16"], "player3_id": ["0"]})
+    wyatt.to_csv(tmp_path / "play_by_play.csv", index=False)
+    monkeypatch.setattr(lineups, "EOIN_PBP", tmp_path / "PlayByPlay.parquet")
+    monkeypatch.setattr(lineups, "WYATT_PBP", tmp_path / "play_by_play.csv")
+    monkeypatch.setattr(lineups.paths, "NBA_API_GAMES", tmp_path / "nba_api_games")
+    con = duckdb.connect()
+    con.execute("CREATE TABLE silver_games AS SELECT UNNEST(?) AS game_id, 2020 AS season", [[cut, missing, whole]])
+    lineups.register_wyatt(con)
+
+    before, _ = lineups.load_season(con, 2020)                           # sin la descarga
+    assert before["game_id"].value_counts().to_dict() == {cut: 2, whole: 1}
+
+    (tmp_path / "nba_api_games").mkdir()
+    pd.DataFrame(nba).astype({"scoreHome": "Int64", "scoreAway": "Int64"}
+                             ).to_parquet(tmp_path / "nba_api_games" / "play_by_play.parquet", index=False)
+    ev, _ = lineups.load_season(con, 2020)
+    assert ev["game_id"].value_counts().to_dict() == {cut: 3, missing: 3, whole: 1}
+    same = [df[df["game_id"].eq(whole)].drop(columns="sub_in_name").reset_index(drop=True) for df in (ev, before)]
+    pd.testing.assert_frame_equal(*same, check_dtype=False)              # (`sub_in_name`, nula en los dos)
+    e = ev[ev["game_id"].eq(cut)].set_index("seq")
+    assert e["kind"].tolist() == ["fg", "sub", "reb"] and not e["v3"].any()
+    assert e.loc[1, "made"] and e["home_score"].tolist() == [2, 2, 2] and e["value"].tolist() == [2, 0, 0]
+    # quien entra, por el número de jugada de Wyatt y por la descripción, como en el resto del formato antiguo
+    assert (e.loc[2, "sub_out"], e.loc[2, "sub_in"], e.loc[2, "sub_in_name"]) == (11, 16, "Hayward")
+    assert pd.isna(e.loc[3, "person"]) and e.loc[3, "team"] == away
+
+
 def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     import duckdb
 
@@ -1245,6 +1315,7 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     wyatt.to_csv(wyatt_path, index=False)
     monkeypatch.setattr(lineups, "EOIN_PBP", pbp_path)
     monkeypatch.setattr(lineups, "WYATT_PBP", wyatt_path)
+    monkeypatch.setattr(lineups.paths, "NBA_API_GAMES", tmp_path)
 
     con = duckdb.connect()
     con.execute("CREATE TABLE silver_games AS SELECT * FROM (VALUES (?, 1998), (?, 2024), (?, 2020)) t(game_id, season)",

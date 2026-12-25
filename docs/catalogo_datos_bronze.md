@@ -115,7 +115,7 @@ Inventario completo y verificado de todos los archivos descargados en el proyect
 
 ---
 
-## 5c. `nba_api_games/` (rotación y posesiones oficiales por partido, `src/ingestion/download_nba_rotations.py`)
+## 5c. `nba_api_games/` (rotación, posesiones y jugada a jugada oficiales por partido, `download_nba_rotations.py` y `download_nba_pbp.py`)
 
 > De stats.nba.com vía nba_api, de 1997 a 2026: cada partido de playoffs y play-in (los 2.477 de `Games.csv` de Eoin;
 > ninguno vacío ni con error) y, de la temporada regular, 5.065 de 35.546 (T-44): los 1.045 que no pasaban las
@@ -131,11 +131,18 @@ Inventario completo y verificado de todos los archivos descargados en el proyect
 > (`--first`/`--last`) o con otra caché (`--cache-dir`) no borra las demás. De los ratos, 828 duran 0 s y 212 tienen los tiempos invertidos (en 12 partidos).
 > Se usa en los quintetos en pista (`silver.lineup_stints`, T-38): sin los datos de playoffs y play-in, el pipeline
 > falla; sin los de temporada regular, unos 850 partidos se quedan sin validar.
+>
+> `play_by_play.parquet` (T-47, `src/ingestion/download_nba_pbp.py`, un minuto) tiene el jugada a jugada completo de
+> once partidos de 2019-20 que `PlayByPlay.parquet` de Eoin no trae bien: nueve cortados a medias (ocho de temporada
+> regular y `0041900305`, el quinto de la final del Este, que acaba a falta de 4:45), `0021900094` con 73 cambios en
+> lugar de 60, y el play-in `0051900111`, que no está. Los quintetos lo usan en lugar del de Eoin; sin él, esos once
+> partidos se quedan sin quintetos y el pipeline avisa.
 
 | Archivo | Años disponibles | Filas | Qué contiene |
 | :--- | :---: | :---: | :--- |
 | `game_rotation.parquet` | **1997 – 2026** | 438.651 | `GameRotation`: cada entrada y salida de cada jugador (`in_time_real`/`out_time_real`, en décimas de segundo desde el inicio), con sus puntos y su +/- (`pt_diff`) en ese rato. |
 | `team_possessions.parquet` | **1997 – 2026** | 15.076 | `BoxScoreAdvancedV3`: posesiones oficiales, ritmo y minutos de cada equipo en cada partido (la V2 ya no devuelve datos). |
+| `play_by_play.parquet` | **2020** | 5.644 | `PlayByPlayV3`: jugadas de los once partidos incompletos en Eoin, con los nombres de columna de la NBA (los mismos que usa Eoin). Formato antiguo: una fila por cambio, con quien sale. |
 | `download_status.parquet` | — | 15.085 | Qué devolvió cada consulta (descargada, de la caché, vacía o error; si esta vez falla o sale vacía pero Bronze ya tenía sus datos, el estado que tenía). |
 
 ---
@@ -153,4 +160,4 @@ Inventario completo y verificado de todos los archivos descargados en el proyect
 | `kaggle_eoinamoore_historical/PlayerStatistics.csv` | **1946 – 2026** | 1.682.508 | *Box scores* individuales partido a partido (**102.249 de Playoffs 1947–2026**). |
 | `kaggle_eoinamoore_historical/PlayerStatisticsExtended.csv` | **1996 – 2026** | 848.781 | *Box scores* extendidos de **110 columnas** (**50.355 de Playoffs 1997–2026**). |
 | `kaggle_eoinamoore_historical/TeamStatistics.csv` | **1946 – 2026** | 147.414 | *Box scores* de equipo partido a partido (**8.878 de Playoffs 1947–2026**). |
-| `kaggle_eoinamoore_historical/PlayByPlay.parquet` | **1996-97 – 2026-27** | 18.977.889 | Jugada a jugada de 39.586 partidos (incluye algunos de pretemporada y All-Star). Dos formatos: el antiguo de stats.nba.com (hasta parte de 2019-20; en las sustituciones solo trae el ID de quien sale) y el moderno (una fila por jugador que entra o sale, posesión, asistente, taponador). Fuente de `silver.lineup_stints` (T-38). |
+| `kaggle_eoinamoore_historical/PlayByPlay.parquet` | **1996-97 – 2026-27** | 18.977.889 | Jugada a jugada de 39.586 partidos (incluye algunos de pretemporada y All-Star). Dos formatos: el antiguo de stats.nba.com (hasta parte de 2019-20; en las sustituciones solo trae el ID de quien sale) y el moderno (una fila por jugador que entra o sale, posesión, asistente, taponador). Fuente de `silver.lineup_stints` (T-38). Once partidos de 2019-20 están incompletos o faltan: se toman de stats.nba.com (5c, T-47). |
