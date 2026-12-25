@@ -42,7 +42,8 @@ TABLES = {
                           "game_id, stint_number",
                           ("Reconstruido del jugada a jugada (Eoin, con Wyatt para quien entra en el formato antiguo; "
                            "en playoffs y play-in, con los quintetos de la rotación oficial de stats.nba.com si es "
-                           "coherente y valida al menos igual). "
+                           "coherente y valida al menos igual, y cortando también en sus cambios que faltan en el "
+                           "jugada a jugada si así valida mejor). "
                            "Quintetos en formato ancho: `home_player_1..5`/`away_player_1..5` (ID BBRef, nulo si no hay "
                            "cruce) y `home_nba_person_1..5`/`away_nba_person_1..5` (ID NBA), ordenados por `player_id`. "
                            "Tiempo en segundos de partido (`start_seconds`, `end_seconds`; prórrogas de 300); los tramos "

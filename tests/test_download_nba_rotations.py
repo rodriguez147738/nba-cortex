@@ -59,6 +59,22 @@ def test_parse_possessions():
     assert D.parse_possessions({"boxScoreAdvanced": {"homeTeam": {"teamId": 0, "statistics": {}}}}).empty
 
 
+@pytest.mark.parametrize("kind, data, error", [
+    ("rotation", {"error": "bad response"}, KeyError),                  # sin resultSets: no es una respuesta vacía
+    ("rotation", {"resultSets": [None]}, TypeError),
+    ("rotation", {"resultSets": {"name": "HomeTeam"}}, TypeError),
+    ("advanced", {"error": "bad response"}, KeyError),
+    ("advanced", {"boxScoreAdvanced": {"homeTeam": {"teamId": 1, "statistics": [1]}}}, TypeError),
+    ("advanced", {"boxScoreAdvanced": ["no es un objeto"]}, TypeError),
+])
+def test_complete_rejects_responses_without_the_expected_shape(kind, data, error):
+    """Una respuesta con otra forma es un error que se reintenta (`BAD_RESPONSE`), no una respuesta vacía ni un error
+    que pare la descarga (Codex y Antigravity, ronda 10)."""
+    with pytest.raises(error):
+        D.complete(kind, "0042200103", data)
+    assert issubclass(error, D.BAD_RESPONSE) and issubclass(AttributeError, D.BAD_RESPONSE)
+
+
 def test_cached_downloads_once_and_retries_errors(tmp_path):
     calls = []
 
@@ -150,6 +166,9 @@ def test_cached_retries_incomplete_responses_and_does_not_keep_them(tmp_path):
                          pause=0)
     assert data is None and how.startswith("error: respuesta incompleta")
     assert not (tmp_path / "advanced" / "0042200103.json").exists()
+    data, how = D.cached(tmp_path, "rotation", "0042200101", lambda kind, gid: {"error": "bad response"}, retries=2,
+                         pause=0)
+    assert data is None and how.startswith("error: respuesta incompleta (KeyError")
 
 
 @pytest.mark.parametrize("bad", ['{"resultSets": [{"name": "HomeTeam", "rowSet": []}]}',   # sin cabeceras
@@ -175,3 +194,27 @@ def test_download_with_another_cache_keeps_what_bronze_already_had(tmp_path):
         assert sorted(saved["game_id"].unique()) == ["0042200103", "0049600044"]
     status = out["download_status"].set_index(["game_id", "kind"])["status"]
     assert status[("0042200103", "rotation")] == "descargado" and status[("0049600044", "rotation")] == "descargado"
+
+
+@pytest.mark.parametrize("answer", ["error", "vacía"])
+def test_a_query_that_fails_now_keeps_its_previous_status(tmp_path, answer):
+    """Si una consulta que ya estaba en Bronze falla o sale vacía con otra caché, sus datos se conservan y su estado
+    también: no queda como error o vacía con 0 filas (Antigravity, ronda 10)."""
+    def both(kind, gid):
+        return _rotation(gid) if kind == "rotation" else _advanced(gid)
+
+    def failing(kind, gid):
+        if gid == "0049600044" and kind == "rotation":
+            if answer == "error":
+                raise requests.Timeout("stats.nba.com no responde")
+            return {"resultSets": []}
+        return both(kind, gid)
+
+    D.download(["0042200103", "0049600044"], tmp_path / "out", tmp_path / "private", both, pause=0)
+    out = D.download(["0049600044"], tmp_path / "out", tmp_path / "out" / "_cache", failing, pause=0)
+    assert sorted(out["game_rotation"]["game_id"].unique()) == ["0042200103", "0049600044"]
+    status = out["download_status"].set_index(["game_id", "kind"])
+    assert not status.index.duplicated().any()
+    assert status.loc[("0049600044", "rotation"), "status"] == "descargado"
+    assert status.loc[("0049600044", "rotation"), "rows"] == 2
+    assert status.loc[("0049600044", "advanced"), "status"] == "descargado"     # esta, de la caché nueva

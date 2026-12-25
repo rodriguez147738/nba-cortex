@@ -201,9 +201,9 @@ de tiro), se leen directamente de Bronze con DuckDB.
   - **Marcador**: el máximo hasta cada jugada del de las jugadas anotadas. Otras filas (inicio y fin de periodo,
     cambios, revisiones) traen a veces un marcador atrasado y dos canastas pueden venir en orden inverso. Tomando el
     marcador de cada fila, retrocedía en algunos partidos, y en 2017-18 solo validaba el 89,8 % de ellos (ahora, el
-    96,6 %). Límite: si una canasta se anula de verdad, los puntos siguientes hasta recuperar el máximo pueden quedar
-    en otro tramo (no se ha encontrado ningún caso: en el formato moderno, las revisiones vienen corregidas en la fila
-    del tiro).
+    96,2 % de los de temporada regular). Límite: si una canasta se anula de verdad, los puntos siguientes hasta
+    recuperar el máximo pueden quedar en otro tramo (no se ha encontrado ningún caso: en el formato moderno, las
+    revisiones vienen corregidas en la fila del tiro).
   - **Tiros libres**: cuentan para el tramo en el que se cometió la falta, aunque haya cambios antes de lanzarlos, y
     la posesión de la tanda también (aunque el último se falle y la cierre el rebote del rival, o la cierre una
     violación de carril del equipo que lanza, anotada como pérdida). Es el criterio del
@@ -247,15 +247,21 @@ de tiro), se leen directamente de Bronze con DuckDB.
     tandas de cambios del mismo instante, que la rotación da todas a la vez, salen de los cambios del jugada a jugada,
     tanda a tanda, desde el quinteto oficial de justo antes hasta el de justo después (al empezar un periodo, hacia
     atrás desde el de después): así se conserva el jugador que entra, pierde el balón y sale con el reloj parado, que en
-    la ronda 9 de la revisión se perdía en 24 partidos de playoffs. Si esos cambios no llevan de un quinteto al otro,
-    solo cuentan los que la rotación confirma (un rato de 0 s prueba que alguien entró y salió en ese instante). Los
-    puntos que caen en el instante de un cambio van al tramo con el que el +/- de cada jugador en cada rato se acerca
-    más al oficial (con los ratos seguidos de un mismo jugador unidos, para no contarlo dos veces en un tramo de 0 s).
-    Si falta un cambio en el jugada a jugada, el tramo no se corta ahí y los minutos no cuadran con ningún quinteto
-    (en `0042200116`, Derrick White sale a los 339 s y no hay ningún cambio anotado hasta los 370 s): una tercera
-    versión corta también en los cambios oficiales sin ninguna tanda del jugada a jugada a menos de 1 s, y solo se usa
-    si valida mejor que las otras dos. Recupera 4 partidos de los playoffs de 2022-23, con los minutos y el +/- de cada
-    jugador iguales a los del box score y a los de la rotación; ningún otro cambia.
+    la ronda 9 de la revisión se perdía en 24 partidos de playoffs y play-in. Si esos cambios no llevan de un quinteto
+    al otro, solo cuentan los que la rotación confirma (un rato de 0 s prueba que alguien entró y salió en ese
+    instante). **Límite conocido**: si al jugada a jugada le falta además la entrada de quien juega en ese tramo (sale
+    A, B pierde el balón, sale B y vuelve A, sin la fila de la entrada de B), ni así salen cinco y el tramo toma el
+    quinteto de después de los cambios, sin B: su jugada va a un quinteto sin él y la validación no lo ve (son 0 minutos
+    y no se mira quién aparece en el instante de un cambio). Solo se ha reproducido con un caso inventado: las 33
+    pérdidas de playoffs y play-in entre dos tandas de cambios del mismo instante están en un quinteto con su autor
+    (ronda 10). Los puntos que caen en el instante de un cambio van al tramo con el que el +/- de cada jugador en cada
+    rato se acerca más al oficial (con los ratos seguidos de un mismo jugador unidos, para no contarlo dos veces en un
+    tramo de 0 s). Si falta un cambio en el jugada a jugada, el tramo no se corta ahí y los minutos no cuadran con
+    ningún quinteto (en `0042200116`, Derrick White sale a los 339 s y no hay ningún cambio anotado hasta los 370 s):
+    una tercera versión corta también en los cambios oficiales sin ninguna tanda del jugada a jugada a 1 s o menos (no
+    antes de la primera jugada del periodo: no hay nada que separar), y solo se usa si valida mejor que las otras dos.
+    Recupera 4 partidos de los playoffs de 2022-23, con los minutos y el +/- de cada jugador iguales a los del box score
+    y a los de la rotación; ningún otro cambia.
     En unos pocos partidos (6) la rotación no es coherente (de 3 a 12 jugadores en pista, ratos solapados o
     tiempos invertidos): ahí mandan las sustituciones del jugada a jugada. De sus 154.242 ratos, 356 duran 0 s (22 con
     +/-, que cuenta en la suma del +/- oficial) y 59 tienen los tiempos invertidos (todos en 3 de esos partidos). Con

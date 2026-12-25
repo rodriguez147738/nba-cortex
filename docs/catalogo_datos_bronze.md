@@ -119,18 +119,18 @@ Inventario completo y verificado de todos los archivos descargados en el proyect
 
 > De stats.nba.com vía nba_api, para cada partido de playoffs y play-in de 1997 a 2026 (los 2.477 de `Games.csv` de
 > Eoin; ninguno vacío ni con error). Caché de respuestas JSON en `_cache/` (la descarga se puede cortar y retomar; solo
-> se guarda una respuesta completa, del partido pedido y con sus dos equipos; una incompleta se reintenta y una vacía
-> no se guarda, para volver a pedirla), con 1 petición por segundo; tarda unas 2 horas. Los parquet se rehacen siempre
-> con toda la caché y conservan lo que ya tenían de los partidos que no están en ella, así que descargar solo unas
-> temporadas (`--first`/`--last`) o con otra caché (`--cache-dir`) no borra las demás. De los 154.242 ratos, 356 duran
-> 0 s y 59 tienen los tiempos invertidos (en 3 partidos). Se usa en los quintetos en pista (`silver.lineup_stints`,
-> T-38): sin esta carpeta, el pipeline falla.
+> se guarda una respuesta completa, del partido pedido y con sus dos equipos; una incompleta o sin la estructura
+> esperada, como un mensaje de error, se reintenta, y una vacía no se guarda, para volver a pedirla), con 1 petición por
+> segundo; tarda unas 2 horas. Los parquet se rehacen siempre con toda la caché y conservan lo que ya tenían de los
+> partidos que no están en ella, así que descargar solo unas temporadas (`--first`/`--last`) o con otra caché
+> (`--cache-dir`) no borra las demás. De los 154.242 ratos, 356 duran 0 s y 59 tienen los tiempos invertidos (en 3
+> partidos). Se usa en los quintetos en pista (`silver.lineup_stints`, T-38): sin esta carpeta, el pipeline falla.
 
 | Archivo | Años disponibles | Filas | Qué contiene |
 | :--- | :---: | :---: | :--- |
 | `game_rotation.parquet` | **1997 – 2026** | 154.242 | `GameRotation`: cada entrada y salida de cada jugador (`in_time_real`/`out_time_real`, en décimas de segundo desde el inicio), con sus puntos y su +/- (`pt_diff`) en ese rato. |
 | `team_possessions.parquet` | **1997 – 2026** | 4.954 | `BoxScoreAdvancedV3`: posesiones oficiales, ritmo y minutos de cada equipo en cada partido (la V2 ya no devuelve datos). |
-| `download_status.parquet` | — | 4.954 | Qué devolvió cada consulta (descargada, de la caché, vacía o error). |
+| `download_status.parquet` | — | 4.954 | Qué devolvió cada consulta (descargada, de la caché, vacía o error; si esta vez falla o sale vacía pero Bronze ya tenía sus datos, el estado que tenía). |
 
 ---
 

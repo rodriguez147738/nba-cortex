@@ -13,8 +13,10 @@ anteriores de otras temporadas) y lo que ya tenían los parquet de los partidos 
   - game_rotation.parquet: una fila por entrada de un jugador (game_id, team_id, person_id, entrada y salida en
     décimas, puntos, pt_diff)
   - team_possessions.parquet: una fila por equipo y partido (game_id, team_id, possessions, pace, minutes)
-y un `download_status.parquet` con el estado de cada consulta (descargada, de la caché, vacía o error). Se para tras
-`MAX_FAILED_GAMES` partidos seguidos con error.
+y un `download_status.parquet` con el estado de cada consulta (descargada, de la caché, vacía o error; si esta vez
+falla o sale vacía pero Bronze ya tenía sus datos, el estado que tenía). Una respuesta sin la estructura esperada (p.
+ej., un mensaje de error) no es vacía: es un error y se reintenta. Se para tras `MAX_FAILED_GAMES` partidos seguidos
+con error.
 
 Uso:  python -m src.ingestion.download_nba_rotations [--out DIR] [--cache-dir DIR] [--first 1997] [--last 2026]
 """
@@ -40,8 +42,9 @@ MAX_FAILED_GAMES = 10  # partidos seguidos con error tras los que se para la des
 # fallos que se reintentan: de red o HTTP (requests, que usa nba_api) y respuestas que no se pueden leer (JSON roto o
 # sin las claves esperadas). Un error de programación o de entorno (ImportError, TypeError...) sale enseguida.
 RETRY_ERRORS = (requests.RequestException, ValueError, KeyError, TimeoutError, ConnectionError)
-# una respuesta que no tiene la forma esperada, de otro partido o sin uno de los dos equipos (`complete`)
-BAD_RESPONSE = (ValueError, KeyError, TypeError)
+# una respuesta que no tiene la forma esperada, de otro partido o sin uno de los dos equipos (`complete`); los
+# parsers comprueban la forma, y AttributeError queda por si algo se les escapa
+BAD_RESPONSE = (ValueError, KeyError, TypeError, AttributeError)
 ROTATION_COLS = ["game_id", "team_id", "person_id", "player_first", "player_last", "in_time_real", "out_time_real",
                  "player_pts", "pt_diff", "usg_pct"]
 POSSESSION_COLS = ["game_id", "team_id", "team_tricode", "is_home", "minutes", "possessions", "pace"]
@@ -61,10 +64,19 @@ def game_ids(games_csv: Path = GAMES_CSV, first: int = 1997, last: int = 2026) -
     return [g for (g,) in rows if first <= season_of(g) <= last]
 
 
+def _require(value, kind: type, what: str):
+    """`value` si es de tipo `kind`; si no, TypeError: la respuesta no tiene la forma esperada."""
+    if not isinstance(value, kind):
+        raise TypeError(f"{what}: {type(value).__name__} en lugar de {kind.__name__}")
+    return value
+
+
 def parse_rotation(data: dict) -> pd.DataFrame:
-    """Respuesta de GameRotation → una fila por entrada de un jugador (los dos equipos)."""
+    """Respuesta de GameRotation → una fila por entrada de un jugador (los dos equipos). Sin `resultSets` (p. ej., un
+    mensaje de error) no es una respuesta vacía sino una que no se puede leer: KeyError."""
+    sets = [_require(rs, dict, "resultSets[]") for rs in _require(data["resultSets"], list, "resultSets")]
     frames = [pd.DataFrame(rs["rowSet"], columns=[h.lower() for h in rs["headers"]])
-              for rs in data.get("resultSets", []) if rs.get("name") in ("AwayTeam", "HomeTeam")]
+              for rs in sets if rs.get("name") in ("AwayTeam", "HomeTeam")]
     frames = [f for f in frames if not f.empty]
     if not frames:
         return pd.DataFrame(columns=ROTATION_COLS)
@@ -74,12 +86,13 @@ def parse_rotation(data: dict) -> pd.DataFrame:
 
 
 def parse_possessions(data: dict) -> pd.DataFrame:
-    """Respuesta de BoxScoreAdvancedV3 → una fila por equipo con sus posesiones oficiales."""
-    box = data.get("boxScoreAdvanced") or {}
+    """Respuesta de BoxScoreAdvancedV3 → una fila por equipo con sus posesiones oficiales. Sin `boxScoreAdvanced`
+    (p. ej., un mensaje de error) no es una respuesta vacía sino una que no se puede leer: KeyError."""
+    box = _require(data["boxScoreAdvanced"] or {}, dict, "boxScoreAdvanced")
     rows = []
     for side in ("homeTeam", "awayTeam"):
-        team = box.get(side) or {}
-        stats = team.get("statistics") or {}
+        team = _require(box.get(side) or {}, dict, side)
+        stats = _require(team.get("statistics") or {}, dict, f"{side}.statistics")
         if not team.get("teamId") or stats.get("possessions") is None:
             continue
         rows.append({"game_id": box.get("gameId"), "team_id": int(team["teamId"]),
@@ -158,7 +171,8 @@ def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dic
 def keep_previous(result: dict[str, pd.DataFrame], out: Path) -> dict[str, pd.DataFrame]:
     """Añade a cada tabla las filas de su parquet en `out` de los partidos (en el estado, de las consultas) que esta
     vez no salen: con otra caché (`--cache-dir`) o con una respuesta que esta vez falla, Bronze no pierde lo que ya
-    tenía."""
+    tenía. En el estado, una consulta que esta vez falla o sale vacía (0 filas) conserva el que tenía con datos, que
+    son los que siguen en Bronze."""
     merged = {}
     for name, df in result.items():
         path = out / f"{name}.parquet"
@@ -166,6 +180,8 @@ def keep_previous(result: dict[str, pd.DataFrame], out: Path) -> dict[str, pd.Da
             old = pd.read_parquet(path)
             if name == "download_status":
                 key = ["game_id", "kind"]
+                had_rows = pd.MultiIndex.from_frame(old.loc[old["rows"].gt(0), key])
+                df = df[~(df["rows"].eq(0) & pd.MultiIndex.from_frame(df[key]).isin(had_rows))]
                 keep = ~pd.MultiIndex.from_frame(old[key]).isin(pd.MultiIndex.from_frame(df[key]))
             else:
                 keep = ~old["game_id"].isin(set(df["game_id"]))

@@ -16,6 +16,7 @@ from src.silver.lineups import (
     merge_spells,
     official_credit,
     official_cuts,
+    play_points,
     possession_credit,
     possession_ends,
     postseason_official,
@@ -848,19 +849,62 @@ def test_free_throws_between_two_batches_of_the_same_instant():
     assert stints["game_validated"].all() and stints["possessions_validated"].all()
 
 
-@pytest.mark.parametrize("change_at, cut", [(300.0, True), (200.5, False)])
+def _moved_change(change_at: float) -> pd.DataFrame:
+    """La rotación de `_game` con el cambio de 15 por 16 en `change_at` en lugar de a los 200 s."""
+    return _rot().assign(in_s=lambda d: d["in_s"].replace(200.0, change_at),
+                         out_s=lambda d: d["out_s"].replace(200.0, change_at))
+
+
+@pytest.mark.parametrize("change_at, cut", [(300.0, True), (200.5, False), (201.0, False), (201.1, True)])
 def test_official_cuts_where_the_pbp_misses_a_change(change_at, cut):
-    """Un cambio oficial sin ninguna tanda del jugada a jugada a menos de 1 s abre un tramo nuevo (detrás de las
-    jugadas de ese instante); uno a 0,5 s de la tanda de los 200 s es esa misma tanda."""
+    """Un cambio oficial sin ninguna tanda del jugada a jugada a 1 s o menos abre un tramo nuevo; uno a 0,5 s o a 1 s
+    justo de la tanda de los 200 s es esa misma tanda (Codex, ronda 10)."""
     events = _game(False)[0]
-    rot = _rot().assign(in_s=lambda d: d["in_s"].replace(200.0, change_at),
-                        out_s=lambda d: d["out_s"].replace(200.0, change_at))
-    out = official_cuts(events, rot)
+    out = official_cuts(events, _moved_change(change_at))
     assert len(out) == len(events) + cut
     if cut:
         row = out.index[out["seq"].eq(-1)][0]
-        assert out.at[row, "elapsed"] == 300.0 and out.at[row - 1, "elapsed"] < 300 < out.at[row + 1, "elapsed"]
+        assert out.at[row, "elapsed"] == change_at
+        assert out.at[row - 1, "elapsed"] < change_at < out.at[row + 1, "elapsed"]
         assert out["seg"].max() == 2 and out.at[row + 1, "seg"] == 2
+
+
+def test_official_cut_goes_after_the_plays_of_its_instant():
+    """Con una falta, una canasta y su tiro libre adicional en el instante del corte, el corte va detrás de las tres:
+    no cambia el marcador ni suma puntos ni posesiones (Codex, ronda 10)."""
+    fmt = {"v3": True, "paired": True}
+    events = _game(False)[0]
+    at_300 = _events([_ev("court", 1, HOME, 11, **fmt), _ev("foul", 300, AWAY, 21, **fmt),
+                      _ev("fg", 300, HOME, 11, made=True, pts=2, **fmt),
+                      _ev("ft", 300, HOME, 11, made=True, ft_n=1, ft_of=1, pts=1, **fmt)]).iloc[1:]
+    at_300[["home_score", "away_score"]] += [4, 0]                     # el marcador del partido a los 300 s
+    rest = events[events["elapsed"].gt(300)]
+    events = pd.concat([events[events["elapsed"].le(300)], at_300, rest], ignore_index=True)
+    events["seq"] = range(1, len(events) + 1)
+    events["poss_end"] = pd.array([pd.NA] * len(events), dtype="Int64")
+    events.loc[events["kind"].eq("ft") & events["elapsed"].eq(300), "poss_end"] = HOME   # el adicional la cierra
+    out = official_cuts(events, _moved_change(300.0))
+    row = out.index[out["seq"].eq(-1)][0]
+    assert out.loc[row - 3:row - 1, "kind"].tolist() == ["foul", "fg", "ft"] and out.at[row + 1, "elapsed"] == 400
+    assert (out.at[row, "home_score"], out.at[row, "away_score"]) == (7, 0)
+    assert play_points(out).loc[row].tolist() == [0, 0] and pd.isna(out.at[row, "poss_end"])
+    assert pd.isna(out.at[row, "team"]) and pd.isna(out.at[row, "person"]) and not out.at[row, "court"]
+
+
+def test_official_cuts_never_copy_another_game_or_cut_before_the_first_play():
+    """Dos partidos seguidos; el segundo empieza a los 100 s (sin filas antes): un cambio oficial a los 50 s no se
+    corta (no hay nada que separar) y uno a los 300 s copia el marcador del segundo partido, no el final del primero
+    (Codex y Antigravity, ronda 10)."""
+    first = _game(False)[0]
+    second = first[first["elapsed"].ge(100)].assign(game_id="0021400002")
+    events = pd.concat([first, second], ignore_index=True)
+    changes = _rot_rows([(HOME, 15, 0, 50, 0), (HOME, 16, 50, 300, 0), (HOME, 17, 300, 720, 0)])
+    rot = pd.concat([_rot(), changes.assign(game_id="0021400002")], ignore_index=True)
+    out = official_cuts(events, rot)
+    cuts = out[out["seq"].eq(-1)]
+    assert cuts["elapsed"].tolist() == [300.0] and cuts["game_id"].tolist() == ["0021400002"]
+    assert (cuts["home_score"].iloc[0], cuts["away_score"].iloc[0]) == (4, 0)    # el primero acabó 4-3
+    assert play_points(out).groupby(out["game_id"]).sum().values.tolist() == [[4, 3], [4, 3]]
 
 
 def test_rotation_cuts_a_stint_at_an_official_change_missing_in_the_pbp():
@@ -1005,6 +1049,8 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         # tiros libres normales sin numerar ("Free Throw shot", ronda 3: 0022000711): tanda de dos por su orden
         _pbp_row(new, 12, "freethrow", "PT00M00.20S", "16", t_home, sub="shot", shot="Missed", home=3, away=0),
         _pbp_row(new, 13, "freethrow", "PT00M00.20S", "16", t_home, sub="shot", shot="Missed", home=3, away=0),
+        # expulsión en el formato moderno (Codex, ronda 10)
+        _pbp_row(new, 14, "ejection", "PT00M00.10S", "21", t_away, sub="other", desc="Doe Ejection", home=3, away=0),
         # principios de 2019-20: formato moderno con una sola fila por cambio
         _pbp_row(hybrid, 1, "substitution", "PT11M00.00S", "15", t_home, sub="out",
                  desc="[ATL] substitution O'Neale replaced by Ingles", subsInPersonId="16"),
@@ -1049,7 +1095,8 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     assert (n.loc[2, "sub_out"], n.loc[3, "sub_in"]) == (15, 16) and pd.isna(n.loc[2, "sub_in"])
     assert n.loc[5, "ft_type"] == "retain" and n.loc[6, "tech_foul"] and n.loc[6, "court"]
     assert {12, 21} <= set(n_people["person"])
-    assert n["home_score"].tolist() == [0, 0, 0, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+    assert n["home_score"].tolist() == [0, 0, 0, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+    assert n.loc[14, "kind"] == "ejection" and n.loc[14, "person"] == 21 and not n.loc[14, "court"]
     assert n.loc[[10, 11, 12, 13], "ft_type"].tolist() == ["normal", "retain", "normal", "normal"]
     assert n.loc[[12, 13], "ft_n"].tolist() == [1, 2] and n.loc[[12, 13], "ft_of"].tolist() == [2, 2]
     assert n.loc[8, "kind"] == "tov" and n.loc[8, "team"] == int(t_away) and pd.isna(n.loc[8, "person"])

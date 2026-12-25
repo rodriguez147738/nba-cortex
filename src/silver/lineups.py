@@ -40,7 +40,7 @@ jugador en cada rato se acerca más al oficial (ver `official_credit`). Los rato
 quién está en pista en un tramo con duración. Si falta un cambio en el jugada a jugada, el tramo no se corta ahí y los
 minutos no cuadran con ningún quinteto (en `0042200116`, Derrick White sale a los 339 s y no hay ningún cambio anotado
 hasta los 370 s): una tercera versión corta también en los cambios oficiales sin ninguna tanda del jugada a jugada a
-menos de 1 s (ver `official_cuts`), y solo se usa si valida mejor que las otras dos. Solo se usa en playoffs y play-in,
+1 s o menos (ver `official_cuts`), y solo se usa si valida mejor que las otras dos. Solo se usa en playoffs y play-in,
 aunque Bronze tuviera rotaciones de la temporada regular, y sin la descarga la reconstrucción falla en lugar de seguir sin ella, porque los quintetos de
 playoffs saldrían peor sin que nada lo dijera (ver `postseason_official`).
 
@@ -142,7 +142,7 @@ MINUTES_TOLERANCE = 60  # segundos: Eoin da minutos enteros hasta 2023-24
 FILL_TOLERANCE = 90  # segundos de margen para dar a un titular silencioso un periodo entero sin explicar
 POSS_TOLERANCE = 0.08  # diferencia relativa máxima con las posesiones oficiales o la estimación del box score
 TIME_EPS = 0.01  # segundos: los instantes de la rotación oficial (décimas) y del jugada a jugada se comparan con margen
-CUT_TOLERANCE = 1.0  # segundos: un cambio oficial tan cerca de una tanda de cambios del jugada a jugada es esa tanda
+CUT_TOLERANCE = 1.0  # segundos: un cambio oficial a esta distancia o menos de una tanda del jugada a jugada es ella
 # Faltas técnicas de Wyatt (EVENTMSGACTIONTYPE) que no prueban estar en pista (ver participation.py)
 TECHNICAL_FOULS = ("11", "12", "16", "17", "18", "19", "25", "30")
 # Tiros libres que conservan la posesión. Moderno: el `descriptor` del tiro libre; antiguo: el `subType` del tiro libre
@@ -1036,7 +1036,10 @@ def _zero_lineups(out: pd.DataFrame, t: pd.DataFrame, zero: np.ndarray, spells: 
        hacia atrás desde el de después).
     2. Si no cuadran, desde el de justo antes, solo los que la rotación confirma (`_confirmed`), en cada tramo que así
        tenga cinco por equipo.
-    3. Si no, el quinteto de tras los cambios del instante (el que ya tiene `out`).
+        3. Si no, el quinteto de tras los cambios del instante (el que ya tiene `out`). Límite conocido: si al jugada a
+       jugada le falta también la entrada de quien juega en el tramo (sale A, B pierde el balón, sale B y vuelve A,
+       sin la entrada de B), ni 1 ni 2 dan cinco y la jugada va a un quinteto sin B; la validación no lo ve. Solo se
+       ha reproducido con un caso inventado (ronda 10).
     `spells`: los ratos con duración; `rot`: todos (los de 0 s confirman cambios)."""
     keys = ["game_id", "period", "seg"]
     by_seg = {k: list(v[["team", "sub_out", "sub_in"]].itertuples(index=False)) for k, v in subs.groupby(keys)}
@@ -1099,10 +1102,11 @@ def rotation_lineups(rot: pd.DataFrame, times: pd.DataFrame, games: pd.DataFrame
 def official_cuts(ev: pd.DataFrame, rot: pd.DataFrame, tol: float = CUT_TOLERANCE) -> pd.DataFrame:
     """`ev` (jugadas en orden de partidos con rotación oficial) con una fila de cambio sin jugadores (`kind` 'sub', sin
     equipo, `seq` -1) en cada instante en que cambia la rotación oficial y el jugada a jugada no tiene ninguna tanda de
-    cambios a menos de `tol` segundos, dentro del periodo: falta ese cambio en el jugada a jugada (en `0042200116`,
+    cambios a `tol` segundos o menos, dentro del periodo: falta ese cambio en el jugada a jugada (en `0042200116`,
     Derrick White sale a los 339 s y el siguiente cambio anotado es a los 370 s). Va detrás de las jugadas de ese
     instante (la que para el juego; los tiros libres siguen a su falta). `seg` se renumera; el resto de columnas de la
-    fila nueva, vacías o las de la jugada anterior (el marcador)."""
+    fila nueva, vacías o las de la jugada anterior del mismo periodo (el marcador). Un cambio antes de la primera
+    jugada de su periodo no se corta: no hay nada que separar (en 1997-2026 no pasa)."""
     ev = ev.reset_index(drop=True)
     spells = rot[rot["out_s"] > rot["in_s"]]
     changes = pd.concat([spells[["game_id", "in_s"]].rename(columns={"in_s": "t"}),
@@ -1127,15 +1131,17 @@ def official_cuts(ev: pd.DataFrame, rot: pd.DataFrame, tol: float = CUT_TOLERANC
         r = rows.get((gid, per))
         if r is None:
             continue
-        idx = np.searchsorted(reached[r], grp["t"].to_numpy(), side="right")
+        ts = grp["t"].to_numpy()
+        idx = np.searchsorted(reached[r], ts, side="right")
+        idx, ts = idx[idx > 0], ts[idx > 0]   # antes de la primera jugada del periodo no hay nada que separar
         pos += [r[i] if i < len(r) else r[-1] + 1 for i in idx]
-        at += grp["t"].tolist()
-        gid_of += [gid] * len(grp)
-        per_of += [per] * len(grp)
+        at += ts.tolist()
+        gid_of += [gid] * len(idx)
+        per_of += [per] * len(idx)
     if not pos:
         return ev
     pos = np.asarray(pos)
-    new = ev.loc[np.maximum(pos - 1, 0)].copy()
+    new = ev.loc[pos - 1].copy()   # la jugada anterior, del mismo periodo
     new = new.assign(game_id=gid_of, period=per_of, kind="sub", elapsed=at, seq=-1, court=False, tech_foul=False)
     for c in ("team", "person", "sub_out", "sub_in", "ft_n", "ft_of", "made", "poss_end"):
         if c in new:
