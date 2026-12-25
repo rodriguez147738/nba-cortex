@@ -36,6 +36,7 @@ git config core.hooksPath .githooks          # hooks comunes (tests y protecció
 .venv\Scripts\python.exe -m src.ingestion.download_playoffs_nba_api
 .venv\Scripts\python.exe -m src.ingestion.scrape_bbref      # ~25 min, respeta el límite de BBRef
 .venv\Scripts\python.exe -m src.ingestion.download_nba_rotations   # ~2 h: rotación oficial de playoffs y play-in
+.venv\Scripts\python.exe -m src.ingestion.download_nba_pbp   # 1 min: 11 partidos de 2019-20 incompletos en Eoin
 
 # 2. Silver + Gold (+ docs/contratos_gold.md y docs/cobertura_datos.md)
 .venv\Scripts\python.exe -m src.pipeline

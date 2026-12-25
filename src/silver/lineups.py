@@ -19,6 +19,9 @@ Fuente: el jugada a jugada de Eoin Moore (`PlayByPlay.parquet`), en dos formatos
   `subsInPersonId` o, si falta, en Wyatt o en la descripción ("O'Neale replaced by Ingles"). Desde 2024-25 algunas
   jugadas de equipo traen el equipo en `playerteamId` y no en `teamId`; desde 2025-26 el tiro desesperado sobre la
   bocina viene como `heave` (un tiro de campo).
+Once partidos de 2019-20 incompletos en Eoin (nueve cortados a medias, como el quinto de la final del Este,
+`0041900305`; `0021900094`, con los cambios mal anotados, y el play-in `0051900111`, que no está) salen del jugada a
+jugada de stats.nba.com, en el formato antiguo (T-47; `src/ingestion/download_nba_pbp.py`, ver `pbp_source`).
 Solo se reconstruyen los partidos de `silver.games` con sustituciones y cuyo marcador final cuadra con el del partido.
 Los que quedan con algún quinteto imposible (que no es de cinco, o con un jugador en los dos equipos: un cambio que no
 se puede resolver) se descartan.
@@ -53,7 +56,7 @@ titular que juega el periodo entero sin registrar nada), se completan con los ju
 cambios en ese periodo a los que el box score les atribuye ese periodo entero de minutos sin explicar.
 
 **Marcador**: la suma de lo que vale cada jugada anotada (1, 2 o 3), si da el resultado final de los dos equipos (todos
-los partidos menos 16; ver `score_by_value`). Si no (faltan jugadas en origen), el máximo hasta cada jugada del marcador
+los partidos menos 7; ver `score_by_value`). Si no (faltan jugadas en origen), el máximo hasta cada jugada del marcador
 que traen las jugadas anotadas: las demás filas (inicio y fin de periodo, cambios, revisiones) traen a veces un marcador
 atrasado, y dos canastas seguidas pueden venir en orden inverso; con el máximo nunca baja.
 
@@ -217,6 +220,18 @@ _KIND = """CASE
     ELSE 'other' END"""
 
 
+def pbp_source() -> str:
+    """Consulta con todas las jugadas de Bronze: las de Eoin y, en los partidos que hay en `play_by_play.parquet` de
+    `nba_api_games/` (`download_nba_pbp.py`), las de stats.nba.com en lugar de las suyas, incompletas o que faltan.
+    Las columnas que no trae la NBA (asistente, `subsInPersonId`...) quedan nulas, como en el formato antiguo de Eoin."""
+    eoin, nba = f"read_parquet({sql_path(EOIN_PBP)})", paths.NBA_API_GAMES / "play_by_play.parquet"
+    if not nba.exists():
+        return f"SELECT * FROM {eoin}"
+    return (f"SELECT * FROM {eoin} WHERE {bronze.gid('gameId')} NOT IN "
+            f"(SELECT gameId FROM read_parquet({sql_path(nba)})) "
+            f"UNION ALL BY NAME SELECT * FROM read_parquet({sql_path(nba)})")
+
+
 def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Jugadas normalizadas de una temporada (una fila por jugada, en orden) y participantes adicionales
     (`game_id, seq, person`). Requiere la vista `silver_games` y la tabla `wyatt_pbp` (register_wyatt)."""
@@ -235,7 +250,7 @@ def load_season(con: duckdb.DuckDBPyConnection, season: int) -> tuple[pd.DataFra
                    TRY_CAST(assistPersonId AS BIGINT) AS ast_id, TRY_CAST(blockPersonId AS BIGINT) AS blk_id,
                    TRY_CAST(foulDrawnPersonId AS BIGINT) AS fd_id, TRY_CAST(jumpBallWonPersonId AS BIGINT) AS jw_id,
                    TRY_CAST(jumpBallLostPersonId AS BIGINT) AS jl_id, TRY_CAST(subsInPersonId AS BIGINT) AS subs_in_id
-            FROM read_parquet({sql_path(EOIN_PBP)})
+            FROM ({pbp_source()})
             WHERE {bronze.gid('gameId')} IN (SELECT game_id FROM g) AND period IS NOT NULL
         )
         SELECT *, BOOL_OR(atype = 'substitution') OVER (PARTITION BY game_id) AS v3,
@@ -1562,6 +1577,13 @@ def build_lineup_stints(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     con.execute("DROP TABLE wyatt_pbp")
     status = pd.concat(statuses, ignore_index=True)
     print("     estado de los partidos: " + ", ".join(f"{k} {v:,}" for k, v in status["status"].value_counts().items()))
+    lost = status.loc[status["status"].ne("ok"), "game_id"]
+    lost = sorted(set(lost) & set(games.loc[games["season_type"].ne("regular")
+                                            & games["season"].le(paths.LAST_COMPLETE_SEASON), "game_id"]))
+    if lost:
+        print(f"     AVISO: {len(lost)} partidos de playoffs y play-in de temporadas acabadas sin quintetos "
+              f"({', '.join(lost[:5])}{'...' if len(lost) > 5 else ''}): si son de los incompletos en Eoin, "
+              "ejecuta `python -m src.ingestion.download_nba_pbp` (un minuto) y otra vez el pipeline")
     # si sube mucho, se ha dejado de leer bien cuánto vale alguna jugada (los tramos saldrían casi igual, sin aviso)
     origin = status.loc[status["status"].ne("no_pbp") & ~status["by_value"], "game_id"]
     print(f"     con el marcador de origen (sus canastas no suman el resultado final): {len(origin):,} partidos")
