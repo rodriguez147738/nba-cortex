@@ -624,6 +624,45 @@ def test_award_winners_newest_first_with_ties_and_traded_teams(client):
     errors(client, "/award-winners", season=1900)
 
 
+def test_award_winners_runners_up_share_place_when_tied(tmp_path):
+    """Sintético: el 2.º y el 3.º de cada votación con sus equipos; los empatados comparten puesto y se saltan los
+    siguientes (con dos ganadores, el siguiente es 3.º); sin cuota, al final; sin votación, ninguno."""
+    def vote(award, player_id, share, winner=False, first=0.0):
+        return {"season": 2016, "award": award, "player_id": player_id, "player_name": player_id.title(),
+                "award_share": share, "first_place_votes": first, "winner": winner}
+    votes = [
+        vote("mvp", "curryst01", 1.0, winner=True), vote("mvp", "duranke01", 0.3, first=2.5),  # traspasado: PHO y BRK
+        vote("mvp", "zzz01", 0.2), vote("mvp", "aaa01", 0.2),  # empate en el 3.º: los dos, por nombre
+        vote("mvp", "fourth01", 0.1), vote("mvp", "nullshare01", None),
+        # empate en el 1.º: el siguiente es 3.º y no hay 2.º
+        vote("roy", "onealsh01", 0.4, winner=True), vote("roy", "smithax01", 0.4, winner=True),
+        vote("roy", "next01", 0.3),
+        # empate en el 2.º: no hay 3.º
+        vote("smoy", "curryst01", 0.9, winner=True), vote("smoy", "bbb01", 0.5), vote("smoy", "ccc01", 0.5),
+        vote("smoy", "ddd01", 0.4),
+        vote("dpoy", "duranke01", 0.5, winner=True),  # solo consta el ganador
+        # el ganador va primero aunque no conste su cuota: el votado es 2.º
+        vote("mip", "curryst01", None, winner=True), vote("mip", "eee01", 0.2, first=None),
+    ]
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", {**DATA, "fact_award_vote": votes}))) as c:
+        items = get(c, "/award-winners", season=2016)["items"]
+    podium = {(w["award"], w["player_id"]): [(r["rank"], r["player_id"], r["teams"]) for r in w["runners_up"]]
+              for w in items}
+    assert podium == {
+        ("mvp", "curryst01"): [(2, "duranke01", ["PHO", "BRK"]), (3, "aaa01", []), (3, "zzz01", [])],
+        ("finals_mvp", "jamesle01"): [],
+        ("dpoy", "duranke01"): [],
+        ("roy", "onealsh01"): [(3, "next01", [])],
+        ("roy", "smithax01"): [(3, "next01", [])],
+        ("smoy", "curryst01"): [(2, "bbb01", []), (2, "ccc01", [])],
+        ("mip", "curryst01"): [(2, "eee01", [])],
+    }
+    # con su nombre y sus votos al 1.º (null si no constan)
+    assert items[0]["runners_up"][0] == {"rank": 2, "player_id": "duranke01", "player_name": "Duranke01",
+                                         "teams": ["PHO", "BRK"], "first_place_votes": 2.5}
+    assert next(w for w in items if w["award"] == "mip")["runners_up"][0]["first_place_votes"] is None
+
+
 def test_finals_mvp_team_is_the_finals_one_not_the_regular_season_ones(tmp_path):
     """Sintético: un MVP de las Finales con temporada regular en otros equipos (Durant 2016, traspasado entre PHO y
     BRK) lleva solo el equipo con el que jugó la final."""

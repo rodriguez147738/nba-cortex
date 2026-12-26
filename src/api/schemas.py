@@ -245,6 +245,15 @@ class Championship(BaseModel):
 AwardCode = Literal["mvp", "finals_mvp", "dpoy", "roy", "smoy", "mip", "clutch_poy"]
 
 
+class RunnerUp(BaseModel):
+    """El 2.º o el 3.º de una votación, con sus equipos de esa temporada regular."""
+    rank: int  # 2 o 3; los empatados comparten puesto y se saltan los siguientes (dos 2.º: no hay 3.º)
+    player_id: str
+    player_name: str
+    teams: list[str]
+    first_place_votes: float | None  # como los del ganador; null si no constan
+
+
 class AwardWinner(BaseModel):
     season: int
     award: AwardCode
@@ -257,6 +266,9 @@ class AwardWinner(BaseModel):
     # Basketball-Reference no recoge su votación
     award_share: float | None
     first_place_votes: float | None
+    # los siguientes de la votación de esa temporada, 2.º y 3.º (con empate en el 1.º, solo el 3.º), por puesto y
+    # nombre; vacía si solo consta el ganador (mejor novato hasta 1963) y en el MVP de las Finales (sin votación)
+    runners_up: list[RunnerUp]
 
 
 # --- draft ----------------------------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { endpoints } from '../api/client'
-import type { AwardWinner, Page, Season } from '../api/types.gen'
+import type { AwardWinner, Page, RunnerUp, Season } from '../api/types.gen'
 import { useApi, type ApiState } from '../api/useApi'
 import { Async, ErrorView, Loading } from '../components/Async'
 import { PlayerLink, SeasonLink, TeamLink } from '../components/links'
@@ -11,7 +11,7 @@ import {
   AWARD_CODES, AWARD_SHORT, readAwardsView, ROY_NOTE, ROY_OFFICIAL_SINCE, winnersBySeason, type AwardCode,
   type AwardsView,
 } from '../lib/awards'
-import { DASH, pct, seasonLabel, votes } from '../lib/format'
+import { DASH, seasonLabel, votes } from '../lib/format'
 import { awardLabel } from '../lib/labels'
 import { to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
@@ -109,21 +109,64 @@ function Champions({ seasons, winners }: { seasons: Season[]; winners: AwardWinn
   )
 }
 
-/** Las columnas de la lista de un premio. Las de la votación se ocultan si no hay ninguna (MVP de las Finales). */
+/** Un jugador con sus equipos de esa temporada entre paréntesis (los de un traspasado, todos). */
+function PlayerWithTeams({ player, season }: { player: AwardWinner | RunnerUp; season: number }) {
+  return (
+    <>
+      <PlayerLink id={player.player_id} name={player.player_name} />
+      {player.teams.length > 0 && (
+        <span className="player-teams">
+          {' ('}
+          {player.teams.map((t, i) => <Fragment key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={season} /></Fragment>)}
+          )
+        </span>
+      )}
+    </>
+  )
+}
+
+const ORDINAL = { 2: 'Segundo', 3: 'Tercero' } as const
+
+const tiedAt = (w: AwardWinner, rank: number) => w.runners_up.filter((r) => r.rank === rank)
+
+/** Los empatados de un puesto, uno debajo de otro; sin ninguno, una raya. */
+function Stacked({ tied, render }: { tied: RunnerUp[]; render: (r: RunnerUp) => ReactNode }) {
+  if (tied.length === 0) return <>{DASH}</>
+  return <span className="stacked">{tied.map((r) => <span key={r.player_id}>{render(r)}</span>)}</span>
+}
+
+/**
+ * El 2.º o el 3.º de la votación y, al lado, sus votos al 1.º: los empatados, uno debajo de otro, cada uno a la altura
+ * de sus votos.
+ */
+const podiumColumns = (rank: 2 | 3): Column<AwardWinner>[] => [
+  { key: `rank${rank}`, label: `${rank}.º`, title: `${ORDINAL[rank]} en la votación (los empatados, todos)`,
+    value: (w) => tiedAt(w, rank).map((r) => r.player_name).join(', ') || null,
+    render: (w) => <Stacked tied={tiedAt(w, rank)} render={(r) => <PlayerWithTeams player={r} season={w.season} />} /> },
+  { key: `first${rank}`, label: 'Votos al 1.º', title: `Votos al primer puesto del ${rank}.º`, numeric: true,
+    // para ordenar, el mayor de los empatados
+    value: (w) => {
+      const all = tiedAt(w, rank).map((r) => r.first_place_votes).filter((v) => v !== null)
+      return all.length ? Math.max(...all) : null
+    },
+    render: (w) => <Stacked tied={tiedAt(w, rank)} render={(r) => votes(r.first_place_votes)} /> },
+]
+
+/**
+ * Las columnas de la lista de un premio: cada jugador con su equipo entre paréntesis, para que quepan el 2.º y el 3.º.
+ * Las de la votación se ocultan si no hay ninguna (MVP de las Finales).
+ */
 const awardColumns = (award: AwardCode): Column<AwardWinner>[] => [
   { key: 'season', label: 'Temporada', value: (w) => w.season, render: (w) => <SeasonLink season={w.season} /> },
-  { key: 'player', label: 'Jugador', value: (w) => w.player_name,
-    render: (w) => <PlayerLink id={w.player_id} name={w.player_name} /> },
-  { key: 'teams', label: 'Equipo',
-    title: award === 'finals_mvp' ? 'El equipo con el que jugó la final' : 'Sus equipos de esa temporada (los traspasados, todos)',
-    value: (w) => w.teams.join(' '),
-    render: (w) => (w.teams.length === 0 ? DASH
-      : w.teams.map((t, i) => <span key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={w.season} /></span>)) },
+  { key: 'player', label: 'Ganador',
+    title: award === 'finals_mvp' ? 'Con el equipo con el que jugó la final'
+      : 'Con sus equipos de esa temporada (los traspasados, todos)',
+    value: (w) => w.player_name, render: (w) => <PlayerWithTeams player={w} season={w.season} /> },
   // votos repartidos en fracciones (Magic Johnson, MVP de 1989: 42,5): con su decimal, sin redondear
   { key: 'first', label: 'Votos al 1.º', title: 'Votos al primer puesto', numeric: true, value: (w) => w.first_place_votes,
     render: (w) => votes(w.first_place_votes) },
-  { key: 'share', label: 'Cuota', title: 'Cuota de voto: puntos obtenidos sobre el máximo posible (%)', numeric: true,
-    value: (w) => w.award_share, render: (w) => pct(w.award_share) },
+  ...podiumColumns(2),
+  ...podiumColumns(3),
 ]
 
 function AwardList({ award, winners }: { award: AwardCode; winners: AwardWinner[] }) {
@@ -134,9 +177,11 @@ function AwardList({ award, winners }: { award: AwardCode; winners: AwardWinner[
       <p className="section-note">
         {first !== undefined && `Desde la temporada ${seasonLabel(first)}. `}
         {award === 'finals_mvp'
-          ? 'En «Equipo», el suyo en la final: siempre el campeón, salvo Jerry West en 1968-69, que la perdió con los '
-            + 'Lakers. Basketball-Reference no recoge su votación.'
-          : 'Cuota de voto: los puntos que obtuvo sobre el máximo posible; una raya si no consta la votación.'}
+          ? 'Entre paréntesis, su equipo en la final: siempre el campeón, salvo Jerry West en 1968-69, que la perdió '
+            + 'con los Lakers. Basketball-Reference no recoge su votación.'
+          : 'Una raya si no consta la votación. El orden lo deciden los puntos de toda la votación, no solo los votos '
+            + 'al 1.º: por eso a veces uno con menos queda por delante. Los empatados comparten puesto (con dos 2.º, no '
+            + 'hay 3.º).'}
         {hasUnofficialRoy(rows) && ` ${ROY_NOTE}`}
       </p>
       <StatTable caption={`Ganadores: ${awardLabel(award)}`} hideCaption columns={awardColumns(award)} rows={rows}

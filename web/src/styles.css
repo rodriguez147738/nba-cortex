@@ -787,6 +787,17 @@ main.container {
   text-decoration: none;
 }
 
+/* --- premios: cada jugador con su equipo entre paréntesis; los empatados de un puesto, uno debajo de otro y sin partir
+   la línea, para que cada uno quede a la altura de sus votos ------------------------------------------------------- */
+.player-teams {
+  font-size: 0.85em;
+}
+
+.stacked > * {
+  display: block;
+  white-space: nowrap;
+}
+
 /* --- día y partido ------------------------------------------------------------------------------------------- */
 .date-picker {
   display: flex;

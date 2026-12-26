@@ -149,7 +149,7 @@ test('palmarés: los cuatro anillos de Robert Parish, tres con BOS y uno con CHI
   expect(errors).toEqual([])
 })
 
-test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', async ({ page }) => {
+test('premios: el MVP unánime de Curry con el 2.º y el 3.º, y el empate del mejor novato de 2000', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/premios')
   const all = page.getByRole('table', { name: 'Campeón y premios de cada temporada' })
@@ -164,7 +164,13 @@ test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', a
   const curry = page.getByRole('table', { name: 'Ganadores: MVP' }).getByRole('row')
     .filter({ has: page.getByRole('link', { name: '2015-16' }) })
   await expect(curry).toContainText('131')
-  await expect(curry).toContainText('100,0')
+  // el 2.º y el 3.º, con su equipo y, al lado, sus votos al 1.º
+  const cellsOf = async (row: typeof curry) => row.locator('td, th').allTextContents()
+  expect((await cellsOf(curry)).slice(3)).toEqual(['Kawhi Leonard (SAS)', '0', 'LeBron James (CLE)', '0'])
+  const magic = page.getByRole('table', { name: 'Ganadores: MVP' }).getByRole('row')
+    .filter({ has: page.getByRole('link', { name: '1988-89' }) })
+  expect((await cellsOf(magic)).slice(1)).toEqual(['Magic Johnson (LAL)', '42,5', 'Michael Jordan (CHI)', '27,5',
+    'Karl Malone (UTA)', '5'])
   expect(errors).toEqual([])
 })
 

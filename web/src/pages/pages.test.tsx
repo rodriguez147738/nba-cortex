@@ -828,20 +828,32 @@ describe('campeones y premios', () => {
       .toHaveTextContent('La NBA entrega el ROY desde 1952-53')
   })
 
-  it('un premio, elegido en el selector: sus ganadores con equipos, votos y cuota', async () => {
+  it('un premio, elegido en el selector: el ganador, el 2.º y el 3.º, con su equipo y sus votos al 1.º', async () => {
     const fetchMock = mockApi({ '/seasons?limit=500': seasonsWith2000, [WINNERS]: awardWinners })
     renderAt('/premios')
     await screen.findByRole('table', { name: 'Campeón y premios de cada temporada' })
     await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Ver' }), 'roy')
     const table = await screen.findByRole('table', { name: 'Ganadores: ROY' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent))
+      .toEqual(['Temporada', 'Ganador', 'Votos al 1.º', '2.º', 'Votos al 1.º', '3.º', 'Votos al 1.º'])
+    expect(within(table).getByTitle('Votos al primer puesto del 2.º')).toHaveTextContent('Votos al 1.º')
+    // cada jugador con su equipo entre paréntesis; con el empate en el 1.º (2000), Lamar Odom es 3.º y no hay 2.º;
+    // hasta 1963 solo consta el ganador
     expect(bodyRows(table).map(cells)).toEqual([
-      ['2015-16', 'Karl-Anthony Towns', 'MIN', '130', '100,0'],
-      ['1999-00', 'Elton Brand', 'CHI', '58', '47,9'],
-      ['1999-00', 'Steve Francis', 'HOU', '58', '47,9'],
-      ['1954-55', 'Bob Pettit', 'MLH', '—', '—'],
-      ['1949-50', 'Alex Groza', 'INO', '—', '—'],
+      ['2015-16', 'Karl-Anthony Towns (MIN)', '130', 'Kristaps Porziņģis (NYK)', '0', 'Nikola Jokić (DEN)', '0'],
+      ['1999-00', 'Elton Brand (CHI)', '58', '—', '—', 'Lamar Odom (LAC)', '3'],
+      ['1999-00', 'Steve Francis (HOU)', '58', '—', '—', 'Lamar Odom (LAC)', '3'],
+      ['1954-55', 'Bob Pettit (MLH)', '—', '—', '—', '—', '—'],
+      ['1949-50', 'Alex Groza (INO)', '—', '—', '—', '—', '—'],
     ])
-    const note = screen.getByText(/Cuota de voto/)
+    const [towns] = bodyRows(table)
+    expect(within(towns).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['2015-16', '/temporada/2016'], ['Karl-Anthony Towns', '/jugador/townska01'], ['MIN', '/equipo/MIN/2016'],
+      ['Kristaps Porziņģis', '/jugador/porzikr01'], ['NYK', '/equipo/NYK/2016'],
+      ['Nikola Jokić', '/jugador/jokicni01'], ['DEN', '/equipo/DEN/2016'],
+    ])
+    const note = screen.getByText(/El orden lo deciden los puntos/)
+    expect(note).toHaveTextContent('El orden lo deciden los puntos de toda la votación, no solo los votos al 1.º')
     expect(note).toHaveTextContent('Desde la temporada 1949-50.')
     expect(note).toHaveTextContent('La NBA entrega el ROY desde 1952-53')
     // el título dice qué lista se ve
@@ -857,24 +869,58 @@ describe('campeones y premios', () => {
     renderAt('/premios?ver=dpoy')
     const table = await screen.findByRole('table', { name: 'Ganadores: DPOY' })
     const [mutombo] = bodyRows(table)
-    expect(within(mutombo).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    expect(cells(mutombo).slice(0, 2)).toEqual(['2000-01', 'Dikembe Mutombo (ATL · PHI)'])
+    expect(within(mutombo).getAllByRole('link').slice(0, 4).map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['2000-01', '/temporada/2001'], ['Dikembe Mutombo', '/jugador/mutomdi01'],
       ['ATL', '/equipo/ATL/2001'], ['PHI', '/equipo/PHI/2001'],
     ])
-    expect(screen.getByText(/Cuota de voto/)).not.toHaveTextContent('La NBA entrega')
+    expect(screen.getByText(/El orden lo deciden los puntos/)).not.toHaveTextContent('La NBA entrega')
   })
 
-  it('votos repartidos, con su decimal; sin equipos en los datos, una raya', async () => {
+  it('votos repartidos, con su decimal; sin equipos ni votos en los datos, solo el nombre', async () => {
     const noTeams = { ...awardWinners.items[0], season: 1957, player_id: 'sinequi01', player_name: 'Sin Equipos',
-      teams: [], award_share: null, first_place_votes: null }
+      teams: [], award_share: null, first_place_votes: null,
+      runners_up: [{ rank: 2, player_id: 'otrovot01', player_name: 'Otro Votado', teams: [], first_place_votes: null }] }
     mockApi({ [WINNERS]: { ...awardWinners, items: [...awardWinners.items, noTeams] } })
     renderAt('/premios?ver=mvp')
     const table = await screen.findByRole('table', { name: 'Ganadores: MVP' })
     expect(bodyRows(table).map(cells)).toEqual([
-      ['2015-16', 'Stephen Curry', 'GSW', '131', '100,0'],
-      ['1988-89', 'Magic Johnson', 'LAL', '42,5', '78,2'],
-      ['1956-57', 'Sin Equipos', '—', '—', '—'],
+      ['2015-16', 'Stephen Curry (GSW)', '131', 'Kawhi Leonard (SAS)', '0', 'LeBron James (CLE)', '0'],
+      ['1988-89', 'Magic Johnson (LAL)', '42,5', 'Michael Jordan (CHI)', '27,5', 'Karl Malone (UTA)', '5'],
+      ['1956-57', 'Sin Equipos', '—', 'Otro Votado', '—', '—', '—'],
     ])
+  })
+
+  it('empatados en un puesto: todos, uno debajo de otro y cada uno con sus votos, y sin el puesto que se saltan', async () => {
+    // como en los datos: en el DPOY de 1983, cuatro 3.º; en el MIP de 2010, tres 2.º y ningún 3.º
+    const ru = (rank: number, player_id: string, player_name: string, team: string, first_place_votes: number) =>
+      ({ rank, player_id, player_name, teams: [team], first_place_votes })
+    const moncrief = { ...awardWinners.items[3], season: 1983, player_id: 'moncrsi01', player_name: 'Sidney Moncrief',
+      teams: ['MIL'], runners_up: [ru(2, 'rollitr01', 'Tree Rollins', 'ATL', 10),
+        ru(3, 'jonesbo01', 'Bobby Jones', 'PHI', 6), ru(3, 'birdla01', 'Larry Bird', 'BOS', 6),
+        ru(3, 'cheekma01', 'Maurice Cheeks', 'PHI', 6), ru(3, 'coopemi01', 'Michael Cooper', 'LAL', 6)] }
+    // empatados en puntos, no en votos al 1.º
+    const brooks = { ...awardWinners.items[3], award: 'mip' as const, season: 2010, player_id: 'brookaa01',
+      player_name: 'Aaron Brooks', teams: ['HOU'], runners_up: [ru(2, 'hillge01', 'George Hill', 'SAS', 7),
+        ru(2, 'duranke01', 'Kevin Durant', 'OKC', 17), ru(2, 'gasolma01', 'Marc Gasol', 'MEM', 9)] }
+    mockApi({ [WINNERS]: { ...awardWinners, items: [...awardWinners.items, moncrief, brooks] } })
+    renderAt('/premios?ver=dpoy')
+    const dpoy = await screen.findByRole('table', { name: 'Ganadores: DPOY' })
+    const stacked = (cell: Element) => [...cell.querySelectorAll('.stacked > span')].map((s) => s.textContent)
+    const [, moncriefRow] = bodyRows(dpoy)
+    // cada empatado en su línea (un bloque cada uno), con su equipo, y sus votos en la columna de al lado, en el mismo
+    // orden
+    expect(stacked(moncriefRow.children[5]))
+      .toEqual(['Bobby Jones (PHI)', 'Larry Bird (BOS)', 'Maurice Cheeks (PHI)', 'Michael Cooper (LAL)'])
+    expect(stacked(moncriefRow.children[6])).toEqual(['6', '6', '6', '6'])
+    renderAt('/premios?ver=mip')
+    const mip = await screen.findByRole('table', { name: 'Ganadores: Jugador más mejorado' })
+    const [row] = bodyRows(mip)
+    expect(stacked(row.children[3])).toEqual(['George Hill (SAS)', 'Kevin Durant (OKC)', 'Marc Gasol (MEM)'])
+    expect(stacked(row.children[4])).toEqual(['7', '17', '9'])
+    // ningún 3.º: en esta lista, la única temporada es 2010, así que sus columnas ni salen (como las de votos sin votos)
+    expect(within(mip).getAllByRole('columnheader').map((h) => h.textContent))
+      .toEqual(['Temporada', 'Ganador', 'Votos al 1.º', '2.º', 'Votos al 1.º'])
   })
 
   it('campeones: la final de cada temporada terminada lleva a su cuadro, con el MVP de las Finales', async () => {
@@ -914,13 +960,15 @@ describe('campeones y premios', () => {
     mockApi({ [WINNERS]: awardWinners })
     renderAt('/premios?ver=finals_mvp')
     const table = await screen.findByRole('table', { name: 'Ganadores: MVP de las Finales' })
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Temporada', 'Jugador', 'Equipo'])
-    expect(within(table).getByTitle('El equipo con el que jugó la final')).toHaveTextContent('Equipo')
-    expect(bodyRows(table).map(cells)).toEqual([['2015-16', 'LeBron James', 'CLE']])
+    // sin votación: ni votos ni 2.º y 3.º
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Temporada', 'Ganador'])
+    expect(within(table).getByTitle('Con el equipo con el que jugó la final')).toHaveTextContent('Ganador')
+    expect(bodyRows(table).map(cells)).toEqual([['2015-16', 'LeBron James (CLE)']])
     const note = screen.getByText(/Basketball-Reference no recoge su votación/)
     expect(note).toHaveTextContent('Desde la temporada 2015-16.')
+    expect(note).toHaveTextContent('Entre paréntesis, su equipo en la final')
     expect(note).toHaveTextContent('Jerry West')
-    expect(note).not.toHaveTextContent('Cuota de voto')
+    expect(note).not.toHaveTextContent('El orden lo deciden')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('MVP de las Finales')
   })
 

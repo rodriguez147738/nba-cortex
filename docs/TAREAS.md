@@ -36,6 +36,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-42 | Anillos en el palmarés de cada jugador: API (`championships` en `/players/{player_id}`: las temporadas en las que estuvo en la plantilla del campeón en los playoffs, con su equipo) y web | F4 | Claude | Codex | hecha (PR #17) |
 | T-43 | Totales y carrera en la ficha de cada jugador: API (totales de cada temporada y `career` en `/players/{player_id}`) y web (promedios o totales, con la carrera al pie, en temporada regular y playoffs) | F4 | Claude | Codex | hecha (PR #19) |
 | T-45 | Web: selector para saltar a cualquier temporada en Líderes y en la página de cada temporada, como el del draft (componente común `YearPicker`) | F4 | Claude | Codex | en curso (Claude) |
+| T-46 | API y web: el 2.º y el 3.º de cada votación en la lista de cada premio (nombre, equipo y votos al 1.º), con el equipo al lado de cada jugador para que quepa todo (`runners_up` en `/award-winners`) | F4 | Claude | Codex | en curso (Claude) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |
