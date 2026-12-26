@@ -179,9 +179,9 @@ function AwardList({ award, winners }: { award: AwardCode; winners: AwardWinner[
         {award === 'finals_mvp'
           ? 'Entre paréntesis, su equipo en la final: siempre el campeón, salvo Jerry West en 1968-69, que la perdió '
             + 'con los Lakers. Basketball-Reference no recoge su votación.'
-          : 'Una raya si no consta la votación. El orden lo deciden los puntos de toda la votación, no solo los votos '
-            + 'al 1.º: por eso a veces uno con menos queda por delante. Los empatados comparten puesto (con dos 2.º, no '
-            + 'hay 3.º).'}
+          : 'El orden lo deciden los puntos de toda la votación, no solo los votos al 1.º: por eso a veces uno con '
+            + 'menos queda por delante. Los empatados comparten puesto: con dos ganadores no hay 2.º, y con dos 2.º no '
+            + 'hay 3.º. Una raya, también, si no consta la votación o si nadie más recibió votos.'}
         {hasUnofficialRoy(rows) && ` ${ROY_NOTE}`}
       </p>
       <StatTable caption={`Ganadores: ${awardLabel(award)}`} hideCaption columns={awardColumns(award)} rows={rows}

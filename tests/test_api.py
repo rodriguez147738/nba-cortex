@@ -643,6 +643,9 @@ def test_award_winners_runners_up_share_place_when_tied(tmp_path):
         vote("dpoy", "duranke01", 0.5, winner=True),  # solo consta el ganador
         # el ganador va primero aunque no conste su cuota: el votado es 2.º
         vote("mip", "curryst01", None, winner=True), vote("mip", "eee01", 0.2, first=None),
+        # dos ganadores con cuotas distintas: el segundo sigue siendo ganador, no 2.º
+        vote("clutch_poy", "aaa01", 0.5, winner=True), vote("clutch_poy", "bbb01", 0.4, winner=True),
+        vote("clutch_poy", "ccc01", 0.3),
     ]
     with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", {**DATA, "fact_award_vote": votes}))) as c:
         items = get(c, "/award-winners", season=2016)["items"]
@@ -656,6 +659,8 @@ def test_award_winners_runners_up_share_place_when_tied(tmp_path):
         ("roy", "smithax01"): [(3, "next01", [])],
         ("smoy", "curryst01"): [(2, "bbb01", []), (2, "ccc01", [])],
         ("mip", "curryst01"): [(2, "eee01", [])],
+        ("clutch_poy", "aaa01"): [(3, "ccc01", [])],
+        ("clutch_poy", "bbb01"): [(3, "ccc01", [])],
     }
     # con su nombre y sus votos al 1.º (null si no constan)
     assert items[0]["runners_up"][0] == {"rank": 2, "player_id": "duranke01", "player_name": "Duranke01",

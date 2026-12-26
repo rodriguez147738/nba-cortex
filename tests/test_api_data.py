@@ -193,6 +193,8 @@ def test_award_runners_up(client):
     assert podium("dpoy", 1983) == [[(2, "rollitr01", ["ATL"]), (3, "jonesbo01", ["PHI"]), (3, "birdla01", ["BOS"]),
                                      (3, "cheekma01", ["PHI"]), (3, "coopemi01", ["LAL"])]]
     assert [r[0] for r in podium("mip", 2010)[0]] == [2, 2, 2]
+    # ganador unánime (Kareem, 1970): nadie más recibió votos
+    assert podium("roy", 1970) == [[]]
 
 
 def test_player_championships(client):

@@ -267,7 +267,8 @@ class AwardWinner(BaseModel):
     award_share: float | None
     first_place_votes: float | None
     # los siguientes de la votación de esa temporada, 2.º y 3.º (con empate en el 1.º, solo el 3.º), por puesto y
-    # nombre; vacía si solo consta el ganador (mejor novato hasta 1963) y en el MVP de las Finales (sin votación)
+    # nombre; vacía en el MVP de las Finales (sin votación), si no consta la votación (mejor novato hasta 1963, sexto
+    # hombre de 1983) y si el ganador fue unánime y nadie más recibió votos (mejor novato de 1970, 1984 y 1990)
     runners_up: list[RunnerUp]
 
 

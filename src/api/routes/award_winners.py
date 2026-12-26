@@ -33,11 +33,11 @@ PODIUM = """
            list({'rank': r.rank, 'player_id': r.player_id, 'player_name': r.player_name,
                  'teams': COALESCE(t.teams, []), 'first_place_votes': r.first_place_votes}
                 ORDER BY r.rank, r.player_name, r.player_id) AS runners_up
-    FROM (SELECT season, award, player_id, player_name, first_place_votes,
+    FROM (SELECT season, award, player_id, player_name, first_place_votes, winner,
                  rank() OVER (PARTITION BY season, award ORDER BY winner DESC, award_share DESC NULLS LAST) AS rank
           FROM fact_award_vote) r
     LEFT JOIN teams t USING (season, player_id)
-    WHERE r.rank BETWEEN 2 AND 3
+    WHERE r.rank BETWEEN 2 AND 3 AND NOT r.winner
     GROUP BY r.season, r.award"""
 
 

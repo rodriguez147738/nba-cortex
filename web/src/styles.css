@@ -1288,12 +1288,14 @@ main.container {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  /* día: anterior y siguiente arriba, el selector de fecha en su propia fila */
-  .day-nav {
+  /* día, temporada y draft: anterior y siguiente arriba, el selector en su propia fila */
+  .day-nav,
+  .pager {
     flex-wrap: wrap;
   }
 
-  .day-nav .date-picker {
+  .day-nav .date-picker,
+  .pager .date-picker {
     order: 3;
     flex-basis: 100%;
     justify-content: center;

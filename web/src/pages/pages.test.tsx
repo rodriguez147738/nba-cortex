@@ -352,6 +352,16 @@ describe('temporada', () => {
     expect(screen.getByText(/Campeón:/)).toHaveTextContent('Campeón: CLE · final 4-3 contra GSW')
   })
 
+  it('se salta a la página de cualquier temporada con el selector', async () => {
+    mockApi({ '/seasons/2016': season2016, '/seasons/1955': season1955, '/seasons?limit=500': seasons })
+    renderAt('/temporada/2016')
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Ir a otra temporada' }), '1955')
+    await user.click(screen.getByRole('button', { name: 'Ir' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Temporada 1954-55' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('1955')
+  })
+
   it('antes de 1971, por divisiones; el equipo desaparecido, en una nota', async () => {
     mockApi({ '/seasons/1955': season1955, '/seasons?limit=500': seasons })
     renderAt('/temporada/1955')
@@ -854,6 +864,8 @@ describe('campeones y premios', () => {
     ])
     const note = screen.getByText(/El orden lo deciden los puntos/)
     expect(note).toHaveTextContent('El orden lo deciden los puntos de toda la votación, no solo los votos al 1.º')
+    expect(note).toHaveTextContent('con dos ganadores no hay 2.º, y con dos 2.º no hay 3.º')
+    expect(note).toHaveTextContent('si no consta la votación o si nadie más recibió votos')
     expect(note).toHaveTextContent('Desde la temporada 1949-50.')
     expect(note).toHaveTextContent('La NBA entrega el ROY desde 1952-53')
     // el título dice qué lista se ve

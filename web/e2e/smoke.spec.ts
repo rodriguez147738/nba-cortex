@@ -105,6 +105,16 @@ test('temporada 1954-55: divisiones y Baltimore sin balance', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Cuadro de playoffs' })).toBeVisible()
 })
 
+test('móvil estrecho: con las flechas y el selector, la página no se desborda a lo ancho', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  for (const path of ['/lideres/2016', '/temporada/2016', '/draft/2003']) {
+    await page.goto(path)
+    await expect(page.getByRole('button', { name: 'Ir', exact: true })).toBeVisible()
+    await expect(page.getByRole('table').first()).toBeVisible()
+    expect(await page.evaluate<number>('document.documentElement.scrollWidth'), path).toBeLessThanOrEqual(360)
+  }
+})
+
 test('líderes: de 2025-26 a 1985-86 con el selector, sin perder la estadística', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/lideres/2026?stat=fg3&per=total')
