@@ -5,7 +5,7 @@ import type { SeasonSelections, SelectionGroup } from '../api/types.gen'
 import { useApi } from '../api/useApi'
 import { SELECTION_NAMES, type SelectionKind } from '../lib/awards'
 import { seasonLabel } from '../lib/format'
-import { allStarTeamLabel, lineupLabel } from '../lib/labels'
+import { allStarTeamLabel, lineupLabel, POSITION_NAMES } from '../lib/labels'
 import { to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 import { Async } from './Async'
@@ -24,7 +24,8 @@ function GroupCard({ group, season }: { group: SelectionGroup; season: number })
       <ul>
         {group.players.map((p) => (
           <li key={p.player_id}>
-            {p.position && <span className="selection-position">{p.position}</span>}
+            {/* el espacio separa la letra del nombre al copiar y en los lectores de pantalla */}
+            {p.position && <><abbr className="selection-position" title={POSITION_NAMES[p.position]}>{p.position}</abbr>{' '}</>}
             <span><PlayerWithTeams player={p} season={season} /></span>
           </li>
         ))}
@@ -80,7 +81,7 @@ function Missing({ kind, season }: { kind: SelectionKind; season: number }) {
   const state = useApi<SeasonSelections>(endpoints.selections(kind))
   return (
     <>
-      <div className="status" role="status">
+      <div className="status empty" role="status">
         <p className="status-title">No hay {SELECTION_NAMES[kind]} de {seasonLabel(season)}</p>
       </div>
       <Async state={state}>

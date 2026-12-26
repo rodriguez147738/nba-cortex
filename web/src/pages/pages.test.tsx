@@ -1048,8 +1048,9 @@ describe('quintetos y All-Star', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All-NBA')
     expect(document.title).toBe('All-NBA 2015-16 · NBA Cortex')
     expect(cards()).toEqual([
-      ['Primer quinteto', ['GStephen Curry (GSW)', 'FLeBron James (CLE)']], ['Segundo quinteto', ['FKevin Durant (OKC)']],
+      ['Primer quinteto', ['G Stephen Curry (GSW)', 'F LeBron James (CLE)']], ['Segundo quinteto', ['F Kevin Durant (OKC)']],
     ])
+    expect(screen.getAllByTitle('Alero o ala-pívot').map((a) => a.textContent)).toEqual(['F', 'F'])
     expect(screen.getByRole('link', { name: 'Kevin Durant' })).toHaveAttribute('href', '/jugador/duranke01')
     expect(screen.getByRole('link', { name: 'OKC' })).toHaveAttribute('href', '/equipo/OKC/2016')
     expect(screen.getByText(/G: base o escolta/)).toHaveTextContent('Desde la temporada 1948-49.')
@@ -1097,6 +1098,22 @@ describe('quintetos y All-Star', () => {
     expect(note).toHaveTextContent('Falta el segundo quinteto de esta temporada')
   })
 
+  it('sin elegir temporada, cada lista enseña su última, aunque no sea la misma', async () => {
+    mockApi({ '/selections/all_star': { ...allStar2016, season: 2017, years: [2017, 2016] }, '/selections/all_nba': allNba2016 })
+    renderAt('/premios?ver=all_star')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2016-17' })).toBeInTheDocument()
+    await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Ver' }), 'all_nba')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2015-16' })).toBeInTheDocument()
+  })
+
+  it('una temporada sin esa lista y sin conexión para buscar las demás: el aviso y el error', async () => {
+    mockApi({ '/selections/all_star?season=1999': { status: 404, body: { detail: 'No hay All-Star de 1999' } },
+      '/selections/all_star': { status: 500, body: null } })
+    renderAt('/premios?ver=all_star&temporada=1999')
+    expect(await screen.findByText('No hay All-Star de 1998-99')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Error del servidor')
+  })
+
   it('una temporada sin esa lista: lo dice, con las que hay antes y después; con una dirección no válida, la última', async () => {
     const all = { ...allStar2016, years: [2016, 2000, 1998, 1997] }
     mockApi({ '/selections/all_star?season=1999': { status: 404, body: { detail: 'No hay All-Star de 1999' } },
@@ -1106,7 +1123,8 @@ describe('quintetos y All-Star', () => {
     expect(document.title).toBe('All-Star 1998-99 · NBA Cortex')
     expect(await screen.findByRole('link', { name: '← 1997-98' }))
       .toHaveAttribute('href', '/premios?ver=all_star&temporada=1998')
-    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toBeInTheDocument()
+    // la que no hay no está en el selector: no enseña otra en su lugar
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveDisplayValue('Elegir…')
     await userEvent.setup().click(screen.getByRole('link', { name: '1999-00 →' }))
     expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 1999-00' })).toBeInTheDocument()
     renderAt('/premios?ver=all_star&temporada=abc')

@@ -34,9 +34,12 @@ ALL_STAR_PLAYERS = """
 def selections(kind: SelectionKind, db: Db,
                season: Annotated[int | None, Query(ge=1947, le=2100,
                                                    description="Temporada; sin ella, la última con datos")] = None):
-    """Los elegidos de una temporada, por quinteto (el primero, el segundo…) o por equipo del All-Star (`East`, `West`
-    o el del capitán). En cada quinteto, por posición (G, F, C) si consta, y por nombre; con empate en la votación
-    puede haber más de cinco. Con sus equipos de esa temporada regular, como en `/award-winners`."""
+    """Los elegidos de una temporada, por quinteto (el primero, el segundo…) o por equipo del All-Star: `East` y `West`,
+    los de los capitanes (`Team LeBron`, de 2018 a 2023) o tres equipos (2025 y 2026: `Team Stars`, `Team Stripes` y
+    `Team World`). En cada quinteto, por posición (G, F, C) si consta, y por nombre; con empate en la votación puede
+    haber más de cinco. En el All-Star, todos los elegidos, también los que causaron baja y sus sustitutos, sin
+    distinguirlos. Con sus equipos de esa temporada regular, como en `/award-winners`: `teams` vacía si no la jugó
+    (Magic Johnson, All-Star de 1992)."""
     players, params = (ALL_STAR_PLAYERS, []) if kind == "all_star" else (LINEUP_PLAYERS, [LINEUPS[kind]])
     years = [r["season"] for r in rows(db, f"SELECT DISTINCT season FROM ({players}) ORDER BY season DESC", params)]
     if season is None and years:

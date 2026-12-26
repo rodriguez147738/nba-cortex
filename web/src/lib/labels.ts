@@ -89,6 +89,9 @@ export function selectionLabel(code: string, team: number | null): string {
 export const lineupLabel = (team: number): string =>
   NTH_TEAM[team - 1] ? `${NTH_TEAM[team - 1]} quinteto` : `${team}.º quinteto`
 
+/** Las posiciones de los quintetos, por su letra. */
+export const POSITION_NAMES: Record<string, string> = { G: 'Base o escolta', F: 'Alero o ala-pívot', C: 'Pívot' }
+
 /** Los equipos del All-Star: las conferencias, en español; los de los capitanes (Team LeBron), tal cual. */
 export const allStarTeamLabel = (team: string): string =>
   team === 'East' ? 'Este' : team === 'West' ? 'Oeste' : team

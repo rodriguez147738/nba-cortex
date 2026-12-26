@@ -198,7 +198,9 @@ def test_selections(client):
     assert list(names(chosen("all_rookie", 1989))) == [1]
     assert list(names(chosen("all_star", 2016))) == ["East", "West"]
     assert list(names(chosen("all_star", 2023))) == ["Team Giannis", "Team LeBron"]
-    assert len(chosen("all_star", paths.LAST_COMPLETE_SEASON)["groups"]) == 3
+    # formato de tres equipos
+    assert list(names(chosen("all_star", 2025))) == ["Team Chuck", "Team Kenny", "Team Shaq"]
+    assert list(names(chosen("all_star", 2026))) == ["Team Stars", "Team Stripes", "Team World"]
     assert (chosen("all_star", 2000)["previous"], chosen("all_star", 1998)["next"]) == (1998, 2000)
     # Magic Johnson, elegido en 1992 ya retirado: sin equipo
     magic = [p for g in chosen("all_star", 1992)["groups"] for p in g["players"] if p["player_id"] == "johnsma02"]

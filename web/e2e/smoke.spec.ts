@@ -118,6 +118,13 @@ test('quintetos y All-Star: desde el selector de premios, el último año y lueg
   await page.getByRole('combobox', { name: 'Ver' }).selectOption('all_star')
   await expect(page.getByRole('region', { name: 'Este', exact: true })).toContainText('LeBron James (CLE)')
   await expect(page.getByRole('region', { name: 'Oeste' })).toContainText('Kobe Bryant (LAL)')
+  // «Atrás»: primero la lista de antes y luego la temporada de antes
+  await page.goBack()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('All-NBA')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2016')
+  await page.goBack()
+  await expect(page).toHaveURL('/premios?ver=all_nba')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).not.toHaveValue('2016')
   expect(errors).toEqual([])
 })
 

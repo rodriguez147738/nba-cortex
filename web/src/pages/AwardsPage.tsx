@@ -208,7 +208,8 @@ export function AwardsPage() {
   const winners = useApi<Page<AwardWinner>>(selection ? null : endpoints.awardWinners())
   useTitle(title(view))
 
-  // de unos quintetos a otros (o al All-Star) se sigue en la misma temporada
+  // de unos quintetos a otros (o al All-Star) se sigue en la temporada elegida; sin elegir ninguna, cada lista enseña su
+  // última, que puede no ser la misma (el All-Star se juega en febrero y los quintetos se votan al acabar)
   const choose = (next: AwardsView) => setParams(next === 'todos' ? {}
     : { ver: next, ...(isSelectionKind(next) && season !== null && { temporada: String(season) }) })
 
