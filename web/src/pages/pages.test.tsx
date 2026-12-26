@@ -866,7 +866,7 @@ describe('campeones y premios', () => {
     const note = screen.getByText(/El orden lo deciden los puntos/)
     expect(note).toHaveTextContent('El orden lo deciden los puntos de toda la votación, no solo los votos al 1.º')
     expect(note).toHaveTextContent('con dos ganadores no hay 2.º, y con dos 2.º no hay 3.º')
-    expect(note).toHaveTextContent('si no consta la votación o si nadie más recibió votos')
+    expect(note).toHaveTextContent('si no constan los demás votados o si nadie más recibió votos')
     expect(note).toHaveTextContent('Desde la temporada 1949-50.')
     expect(note).toHaveTextContent('La NBA entrega el ROY desde 1952-53')
     // el título dice qué lista se ve
@@ -919,9 +919,9 @@ describe('campeones y premios', () => {
     mockApi({ [WINNERS]: { ...awardWinners, items: [...awardWinners.items, moncrief, brooks] } })
     renderAt('/premios?ver=dpoy')
     const dpoy = await screen.findByRole('table', { name: 'Ganadores: DPOY' })
-    const stacked = (cell: Element) => [...cell.querySelectorAll('.stacked > span')].map((s) => s.textContent)
+    const stacked = (cell: Element) => [...cell.querySelectorAll('.stacked > li')].map((s) => s.textContent)
     const [, moncriefRow] = bodyRows(dpoy)
-    // cada empatado en su línea (un bloque cada uno), con su equipo, y sus votos en la columna de al lado, en el mismo
+    // cada empatado en su línea (una lista), con su equipo, y sus votos en la columna de al lado, en el mismo
     // orden
     expect(stacked(moncriefRow.children[5]))
       .toEqual(['Bobby Jones (PHI)', 'Larry Bird (BOS)', 'Maurice Cheeks (PHI)', 'Michael Cooper (LAL)'])

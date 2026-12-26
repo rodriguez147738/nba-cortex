@@ -139,6 +139,11 @@ test('líderes: de 2025-26 a 1985-86 con el selector, sin perder la estadística
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Líderes 1985-86')
   await expect(page).toHaveURL('/lideres/1986?stat=fg3&per=total')
   await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('1986')
+  // «Atrás» vuelve a la temporada de antes, con su selector y sus filtros
+  await page.goBack()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Líderes 2025-26')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2026')
+  await expect(page.getByRole('combobox', { name: 'Estadística' })).toHaveValue('fg3')
   expect(errors).toEqual([])
 })
 

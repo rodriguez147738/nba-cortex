@@ -54,9 +54,7 @@ function SelectionsView({ s }: { s: SeasonSelections }) {
       <Note s={s} />
       <nav className="pager" aria-label="Otras temporadas">
         {s.previous !== null ? <Link to={href(s.previous)} rel="prev">← {seasonLabel(s.previous)}</Link> : <span />}
-        {/* key: aquí la temporada va en la consulta y Layout no vuelve a montar la página al cambiarla */}
-        <YearPicker key={s.season} label="Ir a otra temporada" years={s.years} current={s.season} format={seasonLabel}
-          href={href} />
+        <YearPicker label="Ir a otra temporada" years={s.years} current={s.season} format={seasonLabel} href={href} />
         {s.next !== null ? <Link to={href(s.next)} rel="next">{seasonLabel(s.next)} →</Link> : <span />}
       </nav>
       <h2><Link to={to.season(s.season)}>Temporada {seasonLabel(s.season)}</Link></h2>

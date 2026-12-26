@@ -114,10 +114,10 @@ const ORDINAL = { 2: 'Segundo', 3: 'Tercero' } as const
 
 const tiedAt = (w: AwardWinner, rank: number) => w.runners_up.filter((r) => r.rank === rank)
 
-/** Los empatados de un puesto, uno debajo de otro; sin ninguno, una raya. */
+/** El de un puesto o, con empate, todos, uno debajo de otro; sin ninguno, una raya. */
 function Stacked({ tied, render }: { tied: RunnerUp[]; render: (r: RunnerUp) => ReactNode }) {
-  if (tied.length === 0) return <>{DASH}</>
-  return <span className="stacked">{tied.map((r) => <span key={r.player_id}>{render(r)}</span>)}</span>
+  if (tied.length <= 1) return <>{tied[0] ? render(tied[0]) : DASH}</>
+  return <ul className="stacked">{tied.map((r) => <li key={r.player_id}>{render(r)}</li>)}</ul>
 }
 
 /**
@@ -166,7 +166,7 @@ function AwardList({ award, winners }: { award: AwardCode; winners: AwardWinner[
             + 'con los Lakers. Basketball-Reference no recoge su votación.'
           : 'El orden lo deciden los puntos de toda la votación, no solo los votos al 1.º: por eso a veces uno con '
             + 'menos queda por delante. Los empatados comparten puesto: con dos ganadores no hay 2.º, y con dos 2.º no '
-            + 'hay 3.º. Una raya, también, si no consta la votación o si nadie más recibió votos.'}
+            + 'hay 3.º. Una raya, también, si no constan los demás votados o si nadie más recibió votos.'}
         {hasUnofficialRoy(rows) && ` ${ROY_NOTE}`}
       </p>
       <StatTable caption={`Ganadores: ${awardLabel(award)}`} hideCaption columns={awardColumns(award)} rows={rows}

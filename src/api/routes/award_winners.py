@@ -26,18 +26,19 @@ WINNERS = """
     SELECT season, 'finals_mvp', player_id, player_name, NULL, NULL, [team_abbr] FROM fact_finals_mvp"""
 
 # El 2.º y el 3.º de cada votación: puesto como en Basketball-Reference, los empatados lo comparten y se saltan los
-# siguientes (DPOY 1983: cuatro 3.º; MIP 2010: tres 2.º y ningún 3.º). Primero el ganador, que tiene siempre la mayor
-# cuota (con empate en el 1.º, mejor novato de 2000, el siguiente es 3.º). Necesita el CTE `teams`.
+# siguientes (DPOY 1983: cuatro 3.º; MIP 2010: tres 2.º y ningún 3.º). Primero el ganador (con empate en el 1.º, mejor
+# novato de 2000, el siguiente es 3.º) y luego por puntos, no por cuota: viene redondeada a tres decimales y daría
+# empates falsos (MVP 2002: 17 y 16 puntos, los dos con 0,013). Necesita el CTE `teams`.
 PODIUM = """
     SELECT r.season, r.award,
            list({'rank': r.rank, 'player_id': r.player_id, 'player_name': r.player_name,
                  'teams': COALESCE(t.teams, []), 'first_place_votes': r.first_place_votes}
                 ORDER BY r.rank, r.player_name, r.player_id) AS runners_up
-    FROM (SELECT season, award, player_id, player_name, first_place_votes, winner,
-                 rank() OVER (PARTITION BY season, award ORDER BY winner DESC, award_share DESC NULLS LAST) AS rank
+    FROM (SELECT season, award, player_id, player_name, first_place_votes, points_won, COALESCE(winner, FALSE) AS won,
+                 rank() OVER (PARTITION BY season, award ORDER BY won DESC, points_won DESC NULLS LAST) AS rank
           FROM fact_award_vote) r
     LEFT JOIN teams t USING (season, player_id)
-    WHERE r.rank BETWEEN 2 AND 3 AND NOT r.winner
+    WHERE r.rank BETWEEN 2 AND 3 AND NOT r.won AND r.points_won IS NOT NULL
     GROUP BY r.season, r.award"""
 
 

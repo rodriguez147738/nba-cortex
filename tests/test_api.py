@@ -57,7 +57,7 @@ SCHEMA = {
                            "loser_franchise_id BIGINT, winner_wins BIGINT, loser_wins BIGINT, "
                            "series_result VARCHAR, games BIGINT, start_date TIMESTAMP, end_date TIMESTAMP",
     "fact_award_vote": "season BIGINT, award VARCHAR, player_id VARCHAR, player_name VARCHAR, first_place_votes DOUBLE, "
-                       "award_share DOUBLE, winner BOOLEAN",
+                       "points_won DOUBLE, award_share DOUBLE, winner BOOLEAN",
     "fact_finals_mvp": "season BIGINT, player_id VARCHAR, player_name VARCHAR, team_abbr VARCHAR",
     "fact_all_league": "season BIGINT, selection_type VARCHAR, player_id VARCHAR, player_name VARCHAR, "
                        "position VARCHAR, team_number BIGINT",
@@ -627,10 +627,12 @@ def test_award_winners_newest_first_with_ties_and_traded_teams(client):
 
 def test_award_winners_runners_up_share_place_when_tied(tmp_path):
     """Sintético: el 2.º y el 3.º de cada votación con sus equipos; los empatados comparten puesto y se saltan los
-    siguientes (con dos ganadores, el siguiente es 3.º); sin cuota, al final; sin votación, ninguno."""
-    def vote(award, player_id, share, winner=False, first=0.0):
+    siguientes (con dos ganadores, el siguiente es 3.º); sin puntos o sin votación, ninguno."""
+    def vote(award, player_id, share, winner=False, first=0.0, points=None):
+        if points is None and share is not None:
+            points = share * 1000
         return {"season": 2016, "award": award, "player_id": player_id, "player_name": player_id.title(),
-                "award_share": share, "first_place_votes": first, "winner": winner}
+                "award_share": share, "points_won": points, "first_place_votes": first, "winner": winner}
     votes = [
         vote("mvp", "curryst01", 1.0, winner=True), vote("mvp", "duranke01", 0.3, first=2.5),  # traspasado: PHO y BRK
         vote("mvp", "zzz01", 0.2), vote("mvp", "aaa01", 0.2),  # empate en el 3.º: los dos, por nombre
@@ -641,12 +643,14 @@ def test_award_winners_runners_up_share_place_when_tied(tmp_path):
         # empate en el 2.º: no hay 3.º
         vote("smoy", "curryst01", 0.9, winner=True), vote("smoy", "bbb01", 0.5), vote("smoy", "ccc01", 0.5),
         vote("smoy", "ddd01", 0.4),
-        vote("dpoy", "duranke01", 0.5, winner=True),  # solo consta el ganador
+        # solo consta el ganador: sin puntos no hay puesto
+        vote("dpoy", "duranke01", 0.5, winner=True), vote("dpoy", "nopoints01", None),
         # el ganador va primero aunque no conste su cuota: el votado es 2.º
         vote("mip", "curryst01", None, winner=True), vote("mip", "eee01", 0.2, first=None),
         # dos ganadores con cuotas distintas: el segundo sigue siendo ganador, no 2.º
         vote("clutch_poy", "aaa01", 0.5, winner=True), vote("clutch_poy", "bbb01", 0.4, winner=True),
-        vote("clutch_poy", "ccc01", 0.3),
+        # y el orden lo dan los puntos: misma cuota (redondeada) y un punto menos es otro puesto
+        vote("clutch_poy", "ccc01", 0.013, points=17), vote("clutch_poy", "ddd01", 0.013, points=16),
     ]
     with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", {**DATA, "fact_award_vote": votes}))) as c:
         items = get(c, "/award-winners", season=2016)["items"]
