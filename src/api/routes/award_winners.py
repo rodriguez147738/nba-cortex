@@ -9,7 +9,7 @@ from typing import Annotated, get_args
 from fastapi import APIRouter, Query
 
 from src.api.db import rows, scalar
-from src.api.routes import Db, PageParams
+from src.api.routes import SEASON_TEAMS, Db, PageParams
 from src.api.schemas import AwardCode, AwardWinner, Page
 
 router = APIRouter(tags=["premios"])
@@ -57,12 +57,7 @@ def award_winners(page: PageParams, db: Db,
     if season is not None:
         filters, params = filters + " AND season = ?", [*params, season]
     items = rows(db, f"""
-        WITH teams AS (  -- equipos de cada temporada regular: los de un traspasado en orden (stint) o el único
-            SELECT season, player_id,
-                   COALESCE(list(team_abbr ORDER BY stint) FILTER (WHERE NOT is_season_total),
-                            list(team_abbr) FILTER (WHERE is_season_total)) AS teams
-            FROM fact_player_season WHERE season_type = 'regular' GROUP BY season, player_id
-        ), w AS ({WINNERS}), podium AS ({PODIUM})
+        WITH teams AS ({SEASON_TEAMS}), w AS ({WINNERS}), podium AS ({PODIUM})
         SELECT w.season, w.award, w.player_id, w.player_name, COALESCE(w.finals_team, t.teams, []) AS teams,
                w.award_share, w.first_place_votes, COALESCE(p.runners_up, []) AS runners_up
         FROM w LEFT JOIN teams t USING (season, player_id) LEFT JOIN podium p USING (season, award)

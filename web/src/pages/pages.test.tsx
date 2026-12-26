@@ -2,10 +2,11 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { SeasonDetail } from '../api/types.gen'
+import type { SeasonDetail, SeasonSelections } from '../api/types.gen'
 import { today } from '../lib/format'
 import { mockApi, renderAt } from '../test/api'
 import {
+  allNba2016, allStar2016,
   awardWinners, day20071114, days20071114, draft2003, durant, finalsPlayers2016, g7Detail, gsw2016, odds2016,
   oldGame, playoffs1954, playoffs2016, ptsLeaders2016, search, season1955, season2016, seasons, seasonsWith2000,
   seriesOdds2016, undrafted, validationError,
@@ -1028,5 +1029,82 @@ describe('campeones y premios', () => {
     expect(within(nav).getByRole('link', { name: 'Premios' })).toHaveAttribute('href', '/premios')
     const quick = await screen.findByRole('complementary', { name: 'Accesos rápidos' })
     expect(within(quick).getByRole('link', { name: /Último draft/ })).toHaveAttribute('href', '/draft/2016')
+  })
+})
+
+describe('quintetos y All-Star', () => {
+  const cards = () => screen.getAllByRole('region').filter((r) => r.matches('.selection-card'))
+    .map((r) => [r.getAttribute('aria-label'), within(r).getAllByRole('listitem').map((li) => li.textContent)])
+
+  it('se eligen en el mismo selector que los premios: la última temporada, con un quinteto en cada tarjeta', async () => {
+    const fetchMock = mockApi({ [WINNERS]: awardWinners, '/selections/all_nba': allNba2016 })
+    renderAt('/premios?ver=mvp')
+    await screen.findByRole('table', { name: 'Ganadores: MVP' })
+    const view = screen.getByRole('combobox', { name: 'Ver' })
+    expect(within(within(view).getByRole('group', { name: 'Quintetos y All-Star' })).getAllByRole('option')
+      .map((o) => o.textContent)).toEqual(['All-NBA', 'All-Defensive', 'All-Rookie', 'All-Star'])
+    await userEvent.setup().selectOptions(view, 'all_nba')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2015-16' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All-NBA')
+    expect(document.title).toBe('All-NBA: elegidos de cada temporada · NBA Cortex')
+    expect(cards()).toEqual([
+      ['Primer quinteto', ['GStephen Curry (GSW)', 'FLeBron James (CLE)']], ['Segundo quinteto', ['FKevin Durant (OKC)']],
+    ])
+    expect(screen.getByRole('link', { name: 'Kevin Durant' })).toHaveAttribute('href', '/jugador/duranke01')
+    expect(screen.getByRole('link', { name: 'OKC' })).toHaveAttribute('href', '/equipo/OKC/2016')
+    expect(screen.getByText(/G: base o escolta/)).toHaveTextContent('Desde la temporada 1948-49.')
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).at(-1)).toBe('/api/v1/selections/all_nba')
+  })
+
+  it('se cambia de temporada con el selector y con las flechas, y se conserva al pasar a otra lista', async () => {
+    const season = (s: SeasonSelections, year: number, next: number) => ({ ...s, season: year, previous: null, next })
+    mockApi({
+      '/selections/all_nba': allNba2016, '/selections/all_nba?season=1949': season(allNba2016, 1949, 2015),
+      '/selections/all_nba?season=2015': season(allNba2016, 2015, 2016),
+      '/selections/all_star?season=2015': season(allStar2016, 2015, 2016),
+    })
+    renderAt('/premios?ver=all_nba')
+    const user = userEvent.setup()
+    const picker = await screen.findByRole('combobox', { name: 'Ir a otra temporada' })
+    expect(picker).toHaveValue('2016')
+    await user.selectOptions(picker, '1949')
+    await user.click(screen.getByRole('button', { name: 'Ir' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 1948-49' })).toBeInTheDocument()
+    expect(screen.getByText(/quintetos de la BAA/)).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: '2014-15 →' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2014-15' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2015')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Ver' }), 'all_star')
+    expect(await screen.findByRole('region', { name: 'Este' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Temporada 2014-15')
+    expect(cards()).toEqual([['Este', ['LeBron James (CLE)']], ['Oeste', ['Stephen Curry (GSW)']]])
+    expect(screen.getByText(/también los que causaron baja/)).not.toHaveTextContent('G: base')
+  })
+
+  it('equipos de capitanes, sin equipo en los datos y quintetos con empate', async () => {
+    const captains = { ...allStar2016, groups: [{ team_number: null, all_star_team: 'Team LeBron',
+      players: [{ player_id: 'johnsma02', player_name: 'Magic Johnson', position: null, teams: [] }] }] }
+    const six = Array.from({ length: 6 }, (_, i) => ({ player_id: `rookie0${i}`, player_name: `Rookie ${i}`, position: null,
+      teams: ['GSW'] }))
+    const rookies: SeasonSelections = { kind: 'all_rookie', season: 1989, previous: null, next: null, years: [1989],
+      groups: [{ team_number: 1, all_star_team: null, players: six }] }
+    mockApi({ '/selections/all_star': captains, '/selections/all_rookie?season=1989': rookies })
+    renderAt('/premios?ver=all_star')
+    expect(await screen.findByRole('region', { name: 'Team LeBron' })).toHaveTextContent(/Magic Johnson$/)
+    renderAt('/premios?ver=all_rookie&temporada=1989')
+    const note = await screen.findByText(/más de cinco en un quinteto por empate/)
+    // el único quinteto que falta en los datos
+    expect(note).toHaveTextContent('Falta el segundo quinteto de esta temporada')
+  })
+
+  it('una temporada sin esa lista: lo dice y lleva a la última; con una dirección no válida, la última', async () => {
+    mockApi({ '/selections/all_star?season=1999': { status: 404, body: { detail: 'No hay All-Star de 1999' } },
+      '/selections/all_star': allStar2016 })
+    renderAt('/premios?ver=all_star&temporada=1999')
+    expect(await screen.findByText('No hay All-Star de 1998-99')).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('link', { name: 'Ver los últimos' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2015-16' })).toBeInTheDocument()
+    renderAt('/premios?ver=all_star&temporada=abc')
+    expect(await screen.findAllByRole('region', { name: 'Este' })).toHaveLength(2)
   })
 })

@@ -59,8 +59,9 @@ SCHEMA = {
     "fact_award_vote": "season BIGINT, award VARCHAR, player_id VARCHAR, player_name VARCHAR, first_place_votes DOUBLE, "
                        "award_share DOUBLE, winner BOOLEAN",
     "fact_finals_mvp": "season BIGINT, player_id VARCHAR, player_name VARCHAR, team_abbr VARCHAR",
-    "fact_all_league": "season BIGINT, selection_type VARCHAR, player_id VARCHAR, player_name VARCHAR, team_number BIGINT",
-    "fact_all_star": "season BIGINT, player_id VARCHAR, player_name VARCHAR",
+    "fact_all_league": "season BIGINT, selection_type VARCHAR, player_id VARCHAR, player_name VARCHAR, "
+                       "position VARCHAR, team_number BIGINT",
+    "fact_all_star": "season BIGINT, player_id VARCHAR, player_name VARCHAR, all_star_team VARCHAR, replaced BOOLEAN",
     "fact_draft_pick": "season BIGINT, round BIGINT, overall_pick BIGINT, team_abbr VARCHAR, player_id VARCHAR, "
                        "player_name VARCHAR, college VARCHAR",
 }
@@ -666,6 +667,60 @@ def test_award_winners_runners_up_share_place_when_tied(tmp_path):
     assert items[0]["runners_up"][0] == {"rank": 2, "player_id": "duranke01", "player_name": "Duranke01",
                                          "teams": ["PHO", "BRK"], "first_place_votes": 2.5}
     assert next(w for w in items if w["award"] == "mip")["runners_up"][0]["first_place_votes"] is None
+
+
+def test_selections_by_season_grouped_by_lineup_or_all_star_team(tmp_path):
+    """Sintético: cada lista por temporada; sin temporada, la última con datos; los quintetos, por posición y nombre."""
+    def chosen(season, kind, team, player_id, position=None):
+        return {"season": season, "selection_type": kind, "team_number": team, "player_id": player_id,
+                "player_name": player_id.title(), "position": position}
+
+    def star(season, team, player_id, replaced=False):
+        return {"season": season, "all_star_team": team, "player_id": player_id, "player_name": player_id.title(),
+                "replaced": replaced}
+    data = {**DATA, "fact_all_league": [
+        chosen(2016, "All-NBA", 2, "duranke01", "F"),
+        chosen(2016, "All-NBA", 1, "center01", "C"), chosen(2016, "All-NBA", 1, "aforward01", "F"),
+        chosen(2016, "All-NBA", 1, "zguard01", "G"), chosen(2016, "All-NBA", 1, "curryst01", "G"),
+        chosen(2010, "All-NBA", 1, "curryst01", "G"),
+        chosen(1948, "All-BAA", 1, "zzz01"), chosen(1948, "All-BAA", 1, "aaa01"),
+        # otras listas: no se mezclan con los All-NBA
+        chosen(2017, "All-Rookie", 1, "rookie01"), chosen(2016, "All-Defense", 1, "defender01"),
+    ], "fact_all_star": [
+        star(2016, "West", "curryst01"), star(2016, "East", "zzz01"), star(2016, "East", "aaa01", replaced=True),
+        star(2014, "LeBron", "curryst01"), star(2014, "Team Giannis", "aaa01"),
+    ]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        latest = get(c, "/selections/all_nba")
+        assert latest == get(c, "/selections/all_nba", season=2016)
+        assert {k: latest[k] for k in ("kind", "season", "previous", "next", "years")} == {
+            "kind": "all_nba", "season": 2016, "previous": 2010, "next": None, "years": [2016, 2010, 1948]}
+        assert [(g["team_number"], g["all_star_team"], [p["player_id"] for p in g["players"]])
+                for g in latest["groups"]] == [
+            (1, None, ["curryst01", "zguard01", "aforward01", "center01"]), (2, None, ["duranke01"])]
+        # con su posición y sus equipos de la temporada: los del traspasado, en orden y sin TOT
+        assert latest["groups"][1]["players"] == [{"player_id": "duranke01", "player_name": "Duranke01",
+                                                   "position": "F", "teams": ["PHO", "BRK"]}]
+        middle = get(c, "/selections/all_nba", season=2010)
+        assert (middle["previous"], middle["next"]) == (1948, 2016)
+        # los de la BAA, con los All-NBA; sin posición, por nombre
+        baa = get(c, "/selections/all_nba", season=1948)["groups"]
+        assert [(p["player_id"], p["position"], p["teams"]) for p in baa[0]["players"]] == [
+            ("aaa01", None, []), ("zzz01", None, [])]
+        assert get(c, "/selections/all_rookie")["years"] == [2017]
+        assert get(c, "/selections/all_defense")["groups"][0]["players"][0]["player_id"] == "defender01"
+        # All-Star: por equipo, con todos los elegidos (también los marcados en `replaced`) y «Team» delante si falta
+        stars = get(c, "/selections/all_star")
+        assert [(g["team_number"], g["all_star_team"], [p["player_id"] for p in g["players"]])
+                for g in stars["groups"]] == [(None, "East", ["aaa01", "zzz01"]), (None, "West", ["curryst01"])]
+        assert [g["all_star_team"] for g in get(c, "/selections/all_star", season=2014)["groups"]] == [
+            "Team Giannis", "Team LeBron"]
+        assert get(c, "/selections/all_star", 404, season=2015) == {"detail": "No hay All-Star de 2015"}
+        errors(c, "/selections/all_europe")
+        errors(c, "/selections/all_nba", season=1900)
+    empty = {**DATA, "fact_all_star": []}
+    with TestClient(create_app(make_gold(tmp_path / "empty.duckdb", empty))) as c:
+        assert get(c, "/selections/all_star", 404) == {"detail": "No hay All-Star"}
 
 
 def test_finals_mvp_team_is_the_finals_one_not_the_regular_season_ones(tmp_path):

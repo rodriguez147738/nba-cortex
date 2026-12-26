@@ -5,15 +5,16 @@ import { endpoints } from '../api/client'
 import type { AwardWinner, Page, RunnerUp, Season } from '../api/types.gen'
 import { useApi, type ApiState } from '../api/useApi'
 import { Async, ErrorView, Loading } from '../components/Async'
-import { PlayerLink, SeasonLink, TeamLink } from '../components/links'
+import { PlayerLink, PlayerWithTeams, SeasonLink, TeamLink } from '../components/links'
+import { Selections } from '../components/Selections'
 import { StatTable, type Column } from '../components/StatTable'
 import {
-  AWARD_CODES, AWARD_SHORT, readAwardsView, ROY_NOTE, ROY_OFFICIAL_SINCE, winnersBySeason, type AwardCode,
-  type AwardsView,
+  AWARD_CODES, AWARD_SHORT, isSelectionKind, readAwardsView, ROY_NOTE, ROY_OFFICIAL_SINCE, SELECTION_KINDS,
+  SELECTION_NAMES, winnersBySeason, type AwardCode, type AwardsView,
 } from '../lib/awards'
 import { DASH, seasonLabel, votes } from '../lib/format'
 import { awardLabel } from '../lib/labels'
-import { to } from '../lib/routes'
+import { parseSeason, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
 /** Si la lista tiene mejores novatos de antes de que la NBA entregara el premio. */
@@ -109,22 +110,6 @@ function Champions({ seasons, winners }: { seasons: Season[]; winners: AwardWinn
   )
 }
 
-/** Un jugador con sus equipos de esa temporada entre paréntesis (los de un traspasado, todos). */
-function PlayerWithTeams({ player, season }: { player: AwardWinner | RunnerUp; season: number }) {
-  return (
-    <>
-      <PlayerLink id={player.player_id} name={player.player_name} />
-      {player.teams.length > 0 && (
-        <span className="player-teams">
-          {' ('}
-          {player.teams.map((t, i) => <Fragment key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={season} /></Fragment>)}
-          )
-        </span>
-      )}
-    </>
-  )
-}
-
 const ORDINAL = { 2: 'Segundo', 3: 'Tercero' } as const
 
 const tiedAt = (w: AwardWinner, rank: number) => w.runners_up.filter((r) => r.rank === rank)
@@ -201,24 +186,31 @@ function Both<A, B>({ a, b, children }: { a: ApiState<A>; b: ApiState<B>; childr
 /** Título de la página: el de la lista que se ve. */
 function heading(view: AwardsView): string {
   if (view === 'todos') return 'Campeones y premios'
+  if (isSelectionKind(view)) return SELECTION_NAMES[view]
   return view === 'campeones' ? 'Campeones' : awardLabel(view)
 }
 
 /** Título de la pestaña. */
 function title(view: AwardsView): string {
   if (view === 'todos') return 'Campeones y premios'
+  if (isSelectionKind(view)) return `${SELECTION_NAMES[view]}: elegidos de cada temporada`
   return view === 'campeones' ? 'Campeones de la NBA' : `${awardLabel(view)}: ganadores`
 }
 
 export function AwardsPage() {
   const [params, setParams] = useSearchParams()
   const view = readAwardsView(params.get('ver'))
-  // las temporadas, solo en las listas por temporada; los ganadores, en todas (en la de campeones, el MVP de las Finales)
+  const selection = isSelectionKind(view) ? view : null
+  const season = selection ? parseSeason(params.get('temporada') ?? undefined) : null
+  // las temporadas, solo en las listas por temporada; los ganadores, en todas menos los quintetos y el All-Star (en la
+  // de campeones, el MVP de las Finales)
   const seasons = useApi<Page<Season>>(view === 'todos' || view === 'campeones' ? endpoints.seasons() : null)
-  const winners = useApi<Page<AwardWinner>>(endpoints.awardWinners())
+  const winners = useApi<Page<AwardWinner>>(selection ? null : endpoints.awardWinners())
   useTitle(title(view))
 
-  const choose = (next: AwardsView) => setParams(next === 'todos' ? {} : { ver: next })
+  // de unos quintetos a otros (o al All-Star) se sigue en la misma temporada
+  const choose = (next: AwardsView) => setParams(next === 'todos' ? {}
+    : { ver: next, ...(isSelectionKind(next) && season !== null && { temporada: String(season) }) })
 
   return (
     <>
@@ -238,6 +230,9 @@ export function AwardsPage() {
             <optgroup label="Premios individuales">
               {AWARD_CODES.map((c) => <option key={c} value={c}>{awardLabel(c)}</option>)}
             </optgroup>
+            <optgroup label="Quintetos y All-Star">
+              {SELECTION_KINDS.map((k) => <option key={k} value={k}>{SELECTION_NAMES[k]}</option>)}
+            </optgroup>
           </select>
         </label>
       </div>
@@ -245,6 +240,8 @@ export function AwardsPage() {
         <Both a={seasons} b={winners}>{(s, w) => <AllBySeason seasons={s.items} winners={w.items} />}</Both>
       ) : view === 'campeones' ? (
         <Both a={seasons} b={winners}>{(s, w) => <Champions seasons={s.items} winners={w.items} />}</Both>
+      ) : isSelectionKind(view) ? (
+        <Selections kind={view} season={season} />
       ) : (
         <Async state={winners}>{(w) => <AwardList award={view} winners={w.items} />}</Async>
       )}

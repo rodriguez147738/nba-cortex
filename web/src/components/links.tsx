@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { seasonLabel } from '../lib/format'
@@ -23,4 +23,23 @@ export function TeamLink({ abbr, season, children }: { abbr: string | null | und
 
 export function SeasonLink({ season }: { season: number }) {
   return <Link to={to.season(season)}>{seasonLabel(season)}</Link>
+}
+
+/** Un jugador con sus equipos de esa temporada entre paréntesis (los de un traspasado, todos). */
+export function PlayerWithTeams({ player, season }: {
+  player: { player_id: string; player_name: string; teams: string[] }
+  season: number
+}) {
+  return (
+    <>
+      <PlayerLink id={player.player_id} name={player.player_name} />
+      {player.teams.length > 0 && (
+        <span className="player-teams">
+          {' ('}
+          {player.teams.map((t, i) => <Fragment key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={season} /></Fragment>)}
+          )
+        </span>
+      )}
+    </>
+  )
 }

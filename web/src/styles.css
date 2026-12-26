@@ -798,6 +798,43 @@ main.container {
   white-space: nowrap;
 }
 
+/* --- quintetos y All-Star de una temporada: una tarjeta por quinteto o por equipo ------------------------------ */
+.selection-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.selection-card h3 {
+  font-size: 1rem;
+}
+
+.selection-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.selection-card li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 0;
+}
+
+.selection-card li + li {
+  border-top: 1px solid var(--line);
+}
+
+/* la posición, siempre del mismo ancho para que los nombres empiecen alineados */
+.selection-position {
+  flex: 0 0 1.2em;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: center;
+}
+
 /* --- día y partido ------------------------------------------------------------------------------------------- */
 .date-picker {
   display: flex;

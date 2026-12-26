@@ -85,6 +85,14 @@ export function selectionLabel(code: string, team: number | null): string {
   return team !== null ? `${base} (${team}.º)` : base
 }
 
+/** "Segundo quinteto", sin decir de qué: el nombre de la lista ya está en el título de la página. */
+export const lineupLabel = (team: number): string =>
+  NTH_TEAM[team - 1] ? `${NTH_TEAM[team - 1]} quinteto` : `${team}.º quinteto`
+
+/** Los equipos del All-Star: las conferencias, en español; los de los capitanes (Team LeBron), tal cual. */
+export const allStarTeamLabel = (team: string): string =>
+  team === 'East' ? 'Este' : team === 'West' ? 'Oeste' : team
+
 const ABSENCE_STATUS: Record<string, string> = {
   dnp: 'No jugó',
   dnd: 'No se vistió',
