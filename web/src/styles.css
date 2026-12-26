@@ -793,8 +793,13 @@ main.container {
   font-size: 0.85em;
 }
 
-.stacked > * {
-  display: block;
+.stacked {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stacked li {
   white-space: nowrap;
 }
 

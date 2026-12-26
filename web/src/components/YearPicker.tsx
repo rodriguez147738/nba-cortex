@@ -15,7 +15,6 @@ export function YearPicker({ label, years, current, format = String, href }: {
 }) {
   const navigate = useNavigate()
   return (
-    // defaultValue basta: al cambiar de año (con las flechas o aquí) cambia la dirección y Layout vuelve a montar la página
     <form className="date-picker" onSubmit={(e) => {
       e.preventDefault()
       const year = Number(new FormData(e.currentTarget).get('year'))
@@ -23,7 +22,8 @@ export function YearPicker({ label, years, current, format = String, href }: {
     }}>
       <label>
         <span className="visually-hidden">{label}</span>
-        <select name="year" defaultValue={current}>
+        {/* key: al cambiar de año (con las flechas o aquí), el selector enseña el nuevo aunque no se vuelva a montar */}
+        <select key={current} name="year" defaultValue={current}>
           {years.map((y) => <option key={y} value={y}>{format(y)}</option>)}
         </select>
       </label>
