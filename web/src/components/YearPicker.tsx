@@ -23,7 +23,9 @@ export function YearPicker({ label, years, current, format = String, href }: {
       <label>
         <span className="visually-hidden">{label}</span>
         {/* key: al cambiar de año (con las flechas o aquí), el selector enseña el nuevo aunque no se vuelva a montar */}
-        <select key={current} name="year" defaultValue={current}>
+        <select key={current} name="year" defaultValue={years.includes(current) ? current : ''}>
+          {/* un año que no está en la lista (All-Star de 1998-99): sin él, parecería que se ve el primero */}
+          {!years.includes(current) && <option value="" disabled>Elegir…</option>}
           {years.map((y) => <option key={y} value={y}>{format(y)}</option>)}
         </select>
       </label>

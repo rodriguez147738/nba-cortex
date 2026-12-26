@@ -272,6 +272,33 @@ class AwardWinner(BaseModel):
     runners_up: list[RunnerUp]
 
 
+# listas de /selections: quintetos All-NBA (y All-BAA, 1947-1949), All-Defensive y All-Rookie, y el All-Star
+SelectionKind = Literal["all_nba", "all_defense", "all_rookie", "all_star"]
+
+
+class SelectedPlayer(BaseModel):
+    player_id: str
+    player_name: str
+    position: str | None  # G, F o C según la fuente (desde 2024 se vota sin posiciones); null si no consta
+    teams: list[str]  # los de esa temporada regular, como en AwardWinner; vacía si no la jugó (Magic Johnson, 1992)
+
+
+class SelectionGroup(BaseModel):
+    """Un quinteto (`team_number`) o un equipo del All-Star (`all_star_team`): el otro campo es null."""
+    team_number: int | None  # 1, 2 o 3
+    all_star_team: str | None  # East, West o, algunos años, otros (Team LeBron en 2020, Team World en 2026)
+    players: list[SelectedPlayer]
+
+
+class SeasonSelections(BaseModel):
+    kind: SelectionKind
+    season: int
+    previous: int | None  # temporada anterior y siguiente con esa lista (en 1999 no hubo All-Star)
+    next: int | None
+    years: list[int]  # todas las que la tienen, de la más reciente a la primera
+    groups: list[SelectionGroup]
+
+
 # --- draft ----------------------------------------------------------------------------------------------------------
 class DraftPick(BaseModel):
     round: int | None  # null en las 17 elecciones de 1949 sin ronda en BBRef: van al final del draft

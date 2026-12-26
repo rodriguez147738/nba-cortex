@@ -334,10 +334,32 @@ export interface SeasonDetail {
   standings: Standing[];
 }
 
+export interface SeasonSelections {
+  kind: "all_nba" | "all_defense" | "all_rookie" | "all_star";
+  season: number;
+  previous: number | null;
+  next: number | null;
+  years: number[];
+  groups: SelectionGroup[];
+}
+
+export interface SelectedPlayer {
+  player_id: string;
+  player_name: string;
+  position: string | null;
+  teams: string[];
+}
+
 export interface Selection {
   season: number;
   selection_type: string;
   team_number: number | null;
+}
+
+export interface SelectionGroup {
+  team_number: number | null;
+  all_star_team: string | null;
+  players: SelectedPlayer[];
 }
 
 export interface Series {

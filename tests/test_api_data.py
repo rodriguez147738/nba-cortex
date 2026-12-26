@@ -164,6 +164,49 @@ def test_award_winners(client):
     assert [(w["player_id"], w["teams"]) for w in mutombo] == [("mutomdi01", ["ATL", "PHI"])]
 
 
+def test_selections(client):
+    """Quintetos y All-Star de cada temporada: nadie se pierde ni se repite, y todos con sus equipos."""
+    def chosen(kind, season=None):
+        return get(client, f"/selections/{kind}" + (f"?season={season}" if season else ""))
+
+    def names(body):
+        return {g["team_number"] or g["all_star_team"]: [p["player_name"] for p in g["players"]] for g in body["groups"]}
+    first = {"all_nba": 1947, "all_defense": 1969, "all_rookie": 1963, "all_star": 1951}
+    for kind, since in first.items():
+        latest = chosen(kind)
+        assert latest["season"] == latest["years"][0] == paths.LAST_COMPLETE_SEASON and latest["next"] is None
+        # todas las temporadas desde la primera; en 1999 no hubo All-Star
+        expected = [y for y in range(paths.LAST_COMPLETE_SEASON, since - 1, -1) if (kind, y) != ("all_star", 1999)]
+        assert latest["years"] == expected
+        for season in latest["years"][::6] + [since]:
+            body = chosen(kind, season)
+            players = [p for g in body["groups"] for p in g["players"]]
+            assert len({p["player_id"] for p in players}) == len(players)
+            assert all(p["player_name"] == p["player_name"].strip() for p in players)
+            assert not any(t == "TOT" or t.endswith("TM") for p in players for t in p["teams"])
+            if kind != "all_star":
+                assert all(5 <= len(g["players"]) <= 7 for g in body["groups"])
+    nba = chosen("all_nba", 2016)
+    assert names(nba)[1] == ["Russell Westbrook", "Stephen Curry", "Kawhi Leonard", "LeBron James", "DeAndre Jordan"]
+    assert [p["position"] for p in nba["groups"][0]["players"]] == ["G", "G", "F", "F", "C"]
+    assert list(names(nba)) == [1, 2, 3] and list(names(chosen("all_nba", 1988))) == [1, 2]
+    assert "George Mikan" in names(chosen("all_nba", 1949))[1]  # quinteto de la BAA
+    assert len(names(chosen("all_rookie", 2012))[1]) == 7  # empate en la votación
+    # en fact_all_star, con un espacio al final
+    assert "Detlef Schrempf" in names(chosen("all_star", 1997))["West"]
+    # el fichero de Kaggle no trae el segundo quinteto de rookies de 1989 (la web lo avisa)
+    assert list(names(chosen("all_rookie", 1989))) == [1]
+    assert list(names(chosen("all_star", 2016))) == ["East", "West"]
+    assert list(names(chosen("all_star", 2023))) == ["Team Giannis", "Team LeBron"]
+    # formato de tres equipos
+    assert list(names(chosen("all_star", 2025))) == ["Team Chuck", "Team Kenny", "Team Shaq"]
+    assert list(names(chosen("all_star", 2026))) == ["Team Stars", "Team Stripes", "Team World"]
+    assert (chosen("all_star", 2000)["previous"], chosen("all_star", 1998)["next"]) == (1998, 2000)
+    # Magic Johnson, elegido en 1992 ya retirado: sin equipo
+    magic = [p for g in chosen("all_star", 1992)["groups"] for p in g["players"] if p["player_id"] == "johnsma02"]
+    assert [p["teams"] for p in magic] == [[]]
+
+
 def test_award_runners_up(client):
     """El 2.º y el 3.º de cada votación, con sus equipos; los empatados comparten puesto como en BBRef."""
     winners = get(client, "/award-winners?limit=500")["items"]

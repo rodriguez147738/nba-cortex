@@ -4,7 +4,7 @@ import {
   awardWinners, durant, finals2016, g7, g7Detail, gsw2016, odds2016, oldGame, playoffs1954, playoffs2016, regularGame,
   season1955, season2016, undrafted,
 } from '../test/fixtures'
-import { AWARD_CODES, AWARD_SHORT, readAwardsView, winnersBySeason } from './awards'
+import { AWARD_CODES, AWARD_SHORT, readAwardsView, SELECTION_KINDS, winnersBySeason } from './awards'
 import { filledStats, gameTag, ratio, shots, shotsPerGame, winnerSide } from './games'
 import { awardLabel, isStat, selectionLabel } from './labels'
 import { leadersQueryString, leaderValue, readLeadersQuery } from './leaders'
@@ -293,6 +293,7 @@ describe('premios', () => {
     expect(readAwardsView('campeones')).toBe('campeones')
     expect(readAwardsView('clutch_poy')).toBe('clutch_poy')
     expect(readAwardsView('finals_mvp')).toBe('finals_mvp')
+    for (const kind of SELECTION_KINDS) expect(readAwardsView(kind)).toBe(kind)
     for (const other of [null, '', 'todos', 'finals', 'MVP', 'toString']) expect(readAwardsView(other)).toBe('todos')
   })
 

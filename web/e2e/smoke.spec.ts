@@ -105,12 +105,52 @@ test('temporada 1954-55: divisiones y Baltimore sin balance', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Cuadro de playoffs' })).toBeVisible()
 })
 
+test('quintetos y All-Star: desde el selector de premios, el último año y luego otro', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/premios')
+  await page.getByRole('combobox', { name: 'Ver' }).selectOption('all_nba')
+  await expect(page.getByRole('region', { name: 'Tercer quinteto' }).getByRole('listitem')).toHaveCount(5)
+  await page.getByRole('combobox', { name: 'Ir a otra temporada' }).selectOption('2016')
+  await page.getByRole('button', { name: 'Ir', exact: true }).click()
+  await expect(page).toHaveURL('/premios?ver=all_nba&temporada=2016')
+  await expect(page.getByRole('region', { name: 'Primer quinteto' }).getByRole('listitem'))
+    .toHaveText([/Russell Westbrook \(OKC\)/, /Stephen Curry/, /Kawhi Leonard/, /LeBron James/, /DeAndre Jordan/])
+  await page.getByRole('combobox', { name: 'Ver' }).selectOption('all_star')
+  await expect(page.getByRole('region', { name: 'Este', exact: true })).toContainText('LeBron James (CLE)')
+  await expect(page.getByRole('region', { name: 'Oeste' })).toContainText('Kobe Bryant (LAL)')
+  // «Atrás»: primero la lista de antes y luego la temporada de antes
+  await page.goBack()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('All-NBA')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2016')
+  await page.goBack()
+  await expect(page).toHaveURL('/premios?ver=all_nba')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).not.toHaveValue('2016')
+  expect(errors).toEqual([])
+})
+
+test('quintetos: al cambiar de lista, el selector enseña la temporada que se ve, aunque se eligiera otra sin ir', async ({ page }) => {
+  await page.goto('/premios?ver=all_nba&temporada=2016')
+  const view = page.getByRole('combobox', { name: 'Ver' })
+  const picker = page.getByRole('combobox', { name: 'Ir a otra temporada' })
+  const shows = (name: string) => expect(page.getByRole('region', { name, exact: true })).toBeVisible()
+  await shows('Primer quinteto')
+  // las dos listas, ya en la caché: al cambiar no se pasa por «Cargando…» y el selector no se vuelve a crear solo
+  await view.selectOption('all_star')
+  await shows('Este')
+  await view.selectOption('all_nba')
+  await shows('Primer quinteto')
+  await picker.selectOption('1948') // de la BAA: el All-Star no la tiene
+  await view.selectOption('all_star')
+  await shows('Este')
+  await expect(picker).toHaveValue('2016')
+})
+
 test('móvil estrecho: con las flechas y el selector, la página no se desborda a lo ancho', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 })
-  for (const path of ['/lideres/2016', '/temporada/2016', '/draft/2003']) {
+  for (const path of ['/lideres/2016', '/temporada/2016', '/draft/2003', '/premios?ver=all_star&temporada=2016']) {
     await page.goto(path)
     await expect(page.getByRole('button', { name: 'Ir', exact: true })).toBeVisible()
-    await expect(page.getByRole('table').first()).toBeVisible()
+    await expect(page.locator('table, .selection-card').first()).toBeVisible()
     expect(await page.evaluate<number>('document.documentElement.scrollWidth'), path).toBeLessThanOrEqual(360)
   }
 })

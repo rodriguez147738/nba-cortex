@@ -3,7 +3,7 @@ import type {
   AwardWinner, Draft, GameDays, GameDetail, GameSummary, LeadersPage, Page, PlayerBox, PlayerCareer, PlayerDetail,
   PlayerSearchItem,
   PlayerSeason, PlayoffBracket, PlayoffOdds, Season, SeasonDetail, Series, SeriesGame, SeriesOdds, SeriesPlayer,
-  SeriesPlayers, Standing, TeamBox, TeamSeasonDetail,
+  SeasonSelections, SeriesPlayers, Standing, TeamBox, TeamSeasonDetail,
 } from '../api/types.gen'
 
 export const seasons: Page<Season> = {
@@ -389,6 +389,28 @@ export const awardWinners: Page<AwardWinner> = {
         runnerUp(3, 'malonka01', 'Karl Malone', ['UTA'], 5)] }),
     winner({ season: 1955, award: 'roy', player_id: 'pettibo01', player_name: 'Bob Pettit', teams: ['MLH'] }),
     winner({ season: 1950, award: 'roy', player_id: 'grozaal01', player_name: 'Alex Groza', teams: ['INO'] }),
+  ],
+}
+
+const chosen = (player_id: string, player_name: string, teams: string[], position: string | null = null) =>
+  ({ player_id, player_name, position, teams })
+
+/** All-NBA de 2015-16 (la última en estos datos), con parte de los dos primeros quintetos. */
+export const allNba2016: SeasonSelections = {
+  kind: 'all_nba', season: 2016, previous: 2015, next: null, years: [2016, 2015, 1949],
+  groups: [
+    { team_number: 1, all_star_team: null, players: [
+      chosen('curryst01', 'Stephen Curry', ['GSW'], 'G'), chosen('jamesle01', 'LeBron James', ['CLE'], 'F')] },
+    { team_number: 2, all_star_team: null, players: [chosen('duranke01', 'Kevin Durant', ['OKC'], 'F')] },
+  ],
+}
+
+/** All-Star de 2015-16. */
+export const allStar2016: SeasonSelections = {
+  kind: 'all_star', season: 2016, previous: 2015, next: null, years: [2016, 2015],
+  groups: [
+    { team_number: null, all_star_team: 'East', players: [chosen('jamesle01', 'LeBron James', ['CLE'])] },
+    { team_number: null, all_star_team: 'West', players: [chosen('curryst01', 'Stephen Curry', ['GSW'])] },
   ],
 }
 

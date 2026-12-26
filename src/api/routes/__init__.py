@@ -37,5 +37,13 @@ def invalid(field: str, message: str, value: Any = None) -> RequestValidationErr
     return RequestValidationError([{"type": "value_error", "loc": ("query", field), "msg": message, "input": value}])
 
 
+# Equipos de cada jugador en cada temporada regular (`teams`): los de un traspasado, en orden (stint), o el único;
+# nunca TOT. Solo constantes en el SQL.
+SEASON_TEAMS = """
+    SELECT season, player_id,
+           COALESCE(list(team_abbr ORDER BY stint) FILTER (WHERE NOT is_season_total),
+                    list(team_abbr) FILTER (WHERE is_season_total)) AS teams
+    FROM fact_player_season WHERE season_type = 'regular' GROUP BY season, player_id"""
+
 Db = Annotated[duckdb.DuckDBPyConnection, Depends(get_db)]
 PageParams = Annotated[Pagination, Depends(pagination)]

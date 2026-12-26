@@ -32,6 +32,7 @@ por defecto `http://127.0.0.1:8000`).
 | `/lideres/:season` (`/lideres` = última temporada terminada) | Líderes por estadística, promedio o total y fase; flechas y selector para ir a otra temporada |
 | `/draft/:season` (`/draft` = el último) | Elecciones del draft de ese año, con el equipo de la temporada siguiente; paso al anterior y al siguiente y selector de año |
 | `/premios?ver=` | Campeones y premios: todo por temporada, solo los campeones con su MVP de las Finales (`campeones`) o un premio (`mvp`, `finals_mvp`, `dpoy`, `roy`, `smoy`, `mip`, `clutch_poy`), con el 2.º y el 3.º de cada votación y sus votos al 1.º |
+| `/premios?ver=&temporada=` | Quintetos (`all_nba`, `all_defense`, `all_rookie`) o All-Star (`all_star`) de una temporada; sin `temporada`, la última |
 | `/buscar?q=` | Búsqueda de jugadores |
 
 ## Comandos
