@@ -105,6 +105,32 @@ test('temporada 1954-55: divisiones y Baltimore sin balance', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Cuadro de playoffs' })).toBeVisible()
 })
 
+test('móvil estrecho: con las flechas y el selector, la página no se desborda a lo ancho', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  for (const path of ['/lideres/2016', '/temporada/2016', '/draft/2003']) {
+    await page.goto(path)
+    await expect(page.getByRole('button', { name: 'Ir', exact: true })).toBeVisible()
+    await expect(page.getByRole('table').first()).toBeVisible()
+    expect(await page.evaluate<number>('document.documentElement.scrollWidth'), path).toBeLessThanOrEqual(360)
+  }
+})
+
+test('líderes: de 2025-26 a 1985-86 con el selector, sin perder la estadística', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/lideres/2026?stat=fg3&per=total')
+  await page.getByRole('combobox', { name: 'Ir a otra temporada' }).selectOption('1986')
+  await page.getByRole('button', { name: 'Ir' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Líderes 1985-86')
+  await expect(page).toHaveURL('/lideres/1986?stat=fg3&per=total')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('1986')
+  // «Atrás» vuelve a la temporada de antes, con su selector y sus filtros
+  await page.goBack()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Líderes 2025-26')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2026')
+  await expect(page.getByRole('combobox', { name: 'Estadística' })).toHaveValue('fg3')
+  expect(errors).toEqual([])
+})
+
 test('draft de 2003: por orden, con su equipo de la temporada siguiente', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/draft/2003')
@@ -138,7 +164,7 @@ test('palmarés: los cuatro anillos de Robert Parish, tres con BOS y uno con CHI
   expect(errors).toEqual([])
 })
 
-test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', async ({ page }) => {
+test('premios: el MVP unánime de Curry con el 2.º y el 3.º, y el empate del mejor novato de 2000', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/premios')
   const all = page.getByRole('table', { name: 'Campeón y premios de cada temporada' })
@@ -153,7 +179,13 @@ test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', a
   const curry = page.getByRole('table', { name: 'Ganadores: MVP' }).getByRole('row')
     .filter({ has: page.getByRole('link', { name: '2015-16' }) })
   await expect(curry).toContainText('131')
-  await expect(curry).toContainText('100,0')
+  // el 2.º y el 3.º, con su equipo y, al lado, sus votos al 1.º
+  const cellsOf = async (row: typeof curry) => row.locator('td, th').allTextContents()
+  expect((await cellsOf(curry)).slice(3)).toEqual(['Kawhi Leonard (SAS)', '0', 'LeBron James (CLE)', '0'])
+  const magic = page.getByRole('table', { name: 'Ganadores: MVP' }).getByRole('row')
+    .filter({ has: page.getByRole('link', { name: '1988-89' }) })
+  expect((await cellsOf(magic)).slice(1)).toEqual(['Magic Johnson (LAL)', '42,5', 'Michael Jordan (CHI)', '27,5',
+    'Karl Malone (UTA)', '5'])
   expect(errors).toEqual([])
 })
 

@@ -164,6 +164,39 @@ def test_award_winners(client):
     assert [(w["player_id"], w["teams"]) for w in mutombo] == [("mutomdi01", ["ATL", "PHI"])]
 
 
+def test_award_runners_up(client):
+    """El 2.º y el 3.º de cada votación, con sus equipos; los empatados comparten puesto como en BBRef."""
+    winners = get(client, "/award-winners?limit=500")["items"]
+    won = {(w["season"], w["award"], w["player_id"]) for w in winners}
+    for w in winners:
+        ranks = [(r["rank"], r["player_name"]) for r in w["runners_up"]]
+        assert ranks == sorted(ranks) and {r for r, _ in ranks} <= {2, 3}
+        assert not any((w["season"], w["award"], r["player_id"]) in won for r in w["runners_up"])
+        assert not any(t == "TOT" or t.endswith("TM") for r in w["runners_up"] for t in r["teams"])
+    # sin votación en el MVP de las Finales; hasta 1963 solo consta el ganador del mejor novato
+    assert not any(w["runners_up"] for w in winners if w["award"] == "finals_mvp")
+    assert not any(w["runners_up"] for w in winners if w["award"] == "roy" and w["season"] <= 1963)
+    # con más de dos votados (MVP desde 1956, DPOY desde 1983...), siempre hay alguno detrás del ganador
+    assert all(w["runners_up"] for w in winners if w["award"] == "mvp")
+
+    def podium(award, season):
+        items = get(client, f"/award-winners?award={award}&season={season}")["items"]
+        return [[(r["rank"], r["player_id"], r["teams"]) for r in w["runners_up"]] for w in items]
+    assert podium("mvp", 2016) == [[(2, "leonaka01", ["SAS"]), (3, "jamesle01", ["CLE"])]]
+    # con sus votos al 1.º, también repartidos (Jordan, 2.º en 1989: 27,5)
+    magic = get(client, "/award-winners?award=mvp&season=1989")["items"][0]
+    assert [(r["player_id"], r["first_place_votes"]) for r in magic["runners_up"]] == [
+        ("jordami01", 27.5), ("malonka01", 5.0)]
+    # empate en el 1.º (Brand y Francis): Lamar Odom es 3.º en los dos
+    assert podium("roy", 2000) == [[(3, "odomla01", ["LAC"])]] * 2
+    # cuatro empatados en el 3.º, por nombre; tres en el 2.º y ningún 3.º
+    assert podium("dpoy", 1983) == [[(2, "rollitr01", ["ATL"]), (3, "jonesbo01", ["PHI"]), (3, "birdla01", ["BOS"]),
+                                     (3, "cheekma01", ["PHI"]), (3, "coopemi01", ["LAL"])]]
+    assert [r[0] for r in podium("mip", 2010)[0]] == [2, 2, 2]
+    # ganador unánime (Kareem, 1970): nadie más recibió votos
+    assert podium("roy", 1970) == [[]]
+
+
 def test_player_championships(client):
     """Anillos: las temporadas en la plantilla del campeón en los playoffs, con su equipo. También sin jugarlos,
     inactivo (Looney, 2017; Anunoby, 2019)."""

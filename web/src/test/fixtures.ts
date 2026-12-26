@@ -354,27 +354,39 @@ export const seasonsWith2000: Page<Season> = {
 }
 
 const winner = (w: Partial<AwardWinner> & Pick<AwardWinner, 'season' | 'award' | 'player_id' | 'player_name'>):
-  AwardWinner => ({ teams: [], award_share: null, first_place_votes: null, ...w })
+  AwardWinner => ({ teams: [], award_share: null, first_place_votes: null, runners_up: [], ...w })
+
+/** El 2.º o el 3.º de una votación. */
+const runnerUp = (rank: number, player_id: string, player_name: string, teams: string[], first_place_votes = 0) =>
+  ({ rank, player_id, player_name, teams, first_place_votes })
 
 // de la más reciente a la más antigua y, en cada temporada, en el orden de los premios (como la API); el MVP de las
 // Finales, sin votación y con el equipo de la final; mejor novato de 2000 empatado; Mutombo traspasado en 2001 y Magic
-// Johnson en 1989, con votos repartidos (42,5): no están en el listado de temporadas, así que no salen en «todos»
+// Johnson en 1989, con votos repartidos (42,5): no están en el listado de temporadas, así que no salen en «todos».
+// Los 2.º y 3.º, los reales; con el empate de 2000 en el 1.º, Lamar Odom es 3.º y no hay 2.º; hasta 1963 no constan
 export const awardWinners: Page<AwardWinner> = {
   total: 9,
   items: [
     winner({ season: 2016, award: 'mvp', player_id: 'curryst01', player_name: 'Stephen Curry', teams: ['GSW'],
-      award_share: 1, first_place_votes: 131 }),
+      award_share: 1, first_place_votes: 131,
+      runners_up: [runnerUp(2, 'leonaka01', 'Kawhi Leonard', ['SAS']),
+        runnerUp(3, 'jamesle01', 'LeBron James', ['CLE'])] }),
     winner({ season: 2016, award: 'finals_mvp', player_id: 'jamesle01', player_name: 'LeBron James', teams: ['CLE'] }),
     winner({ season: 2016, award: 'roy', player_id: 'townska01', player_name: 'Karl-Anthony Towns', teams: ['MIN'],
-      award_share: 1, first_place_votes: 130 }),
+      award_share: 1, first_place_votes: 130, runners_up: [runnerUp(2, 'porzikr01', 'Kristaps Porziņģis', ['NYK']),
+        runnerUp(3, 'jokicni01', 'Nikola Jokić', ['DEN'])] }),
     winner({ season: 2001, award: 'dpoy', player_id: 'mutomdi01', player_name: 'Dikembe Mutombo',
-      teams: ['ATL', 'PHI'], award_share: 0.39, first_place_votes: 48 }),
+      teams: ['ATL', 'PHI'], award_share: 0.39, first_place_votes: 48,
+      runners_up: [runnerUp(2, 'garneke01', 'Kevin Garnett', ['MIN'], 26),
+        runnerUp(3, 'duncati01', 'Tim Duncan', ['SAS'], 14)] }),
     winner({ season: 2000, award: 'roy', player_id: 'brandel01', player_name: 'Elton Brand', teams: ['CHI'],
-      award_share: 0.479, first_place_votes: 58 }),
+      award_share: 0.479, first_place_votes: 58, runners_up: [runnerUp(3, 'odomla01', 'Lamar Odom', ['LAC'], 3)] }),
     winner({ season: 2000, award: 'roy', player_id: 'francst01', player_name: 'Steve Francis', teams: ['HOU'],
-      award_share: 0.479, first_place_votes: 58 }),
+      award_share: 0.479, first_place_votes: 58, runners_up: [runnerUp(3, 'odomla01', 'Lamar Odom', ['LAC'], 3)] }),
     winner({ season: 1989, award: 'mvp', player_id: 'johnsma02', player_name: 'Magic Johnson', teams: ['LAL'],
-      award_share: 0.782, first_place_votes: 42.5 }),
+      award_share: 0.782, first_place_votes: 42.5,
+      runners_up: [runnerUp(2, 'jordami01', 'Michael Jordan', ['CHI'], 27.5),
+        runnerUp(3, 'malonka01', 'Karl Malone', ['UTA'], 5)] }),
     winner({ season: 1955, award: 'roy', player_id: 'pettibo01', player_name: 'Bob Pettit', teams: ['MLH'] }),
     winner({ season: 1950, award: 'roy', player_id: 'grozaal01', player_name: 'Alex Groza', teams: ['INO'] }),
   ],

@@ -33,6 +33,7 @@ export interface AwardWinner {
   teams: string[];
   award_share: number | null;
   first_place_votes: number | null;
+  runners_up: RunnerUp[];
 }
 
 export interface Championship {
@@ -298,6 +299,14 @@ export interface RosterPlayer {
   ast_per_g: number | null;
   per: number | null;
   ws: number | null;
+}
+
+export interface RunnerUp {
+  rank: number;
+  player_id: string;
+  player_name: string;
+  teams: string[];
+  first_place_votes: number | null;
 }
 
 export interface Season {
