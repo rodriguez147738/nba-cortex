@@ -190,10 +190,10 @@ function heading(view: AwardsView): string {
   return view === 'campeones' ? 'Campeones' : awardLabel(view)
 }
 
-/** Título de la pestaña. */
-function title(view: AwardsView): string {
+/** Título de la pestaña; el de los quintetos y el All-Star lo pone `Selections`, con su temporada. */
+function title(view: AwardsView): string | undefined {
   if (view === 'todos') return 'Campeones y premios'
-  if (isSelectionKind(view)) return `${SELECTION_NAMES[view]}: elegidos de cada temporada`
+  if (isSelectionKind(view)) return undefined
   return view === 'campeones' ? 'Campeones de la NBA' : `${awardLabel(view)}: ganadores`
 }
 

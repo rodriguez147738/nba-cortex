@@ -811,6 +811,11 @@ main.container {
   align-items: start;
 }
 
+/* un solo quinteto (All-Rookie hasta 1988-89): del ancho de una tarjeta, no de toda la página */
+.selection-card:only-child {
+  max-width: 372px;
+}
+
 .selection-card h3 {
   font-size: 1rem;
 }

@@ -1046,7 +1046,7 @@ describe('quintetos y All-Star', () => {
     await userEvent.setup().selectOptions(view, 'all_nba')
     expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2015-16' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All-NBA')
-    expect(document.title).toBe('All-NBA: elegidos de cada temporada · NBA Cortex')
+    expect(document.title).toBe('All-NBA 2015-16 · NBA Cortex')
     expect(cards()).toEqual([
       ['Primer quinteto', ['GStephen Curry (GSW)', 'FLeBron James (CLE)']], ['Segundo quinteto', ['FKevin Durant (OKC)']],
     ])
@@ -1097,13 +1097,18 @@ describe('quintetos y All-Star', () => {
     expect(note).toHaveTextContent('Falta el segundo quinteto de esta temporada')
   })
 
-  it('una temporada sin esa lista: lo dice y lleva a la última; con una dirección no válida, la última', async () => {
+  it('una temporada sin esa lista: lo dice, con las que hay antes y después; con una dirección no válida, la última', async () => {
+    const all = { ...allStar2016, years: [2016, 2000, 1998, 1997] }
     mockApi({ '/selections/all_star?season=1999': { status: 404, body: { detail: 'No hay All-Star de 1999' } },
-      '/selections/all_star': allStar2016 })
+      '/selections/all_star?season=2000': { ...all, season: 2000 }, '/selections/all_star': all })
     renderAt('/premios?ver=all_star&temporada=1999')
     expect(await screen.findByText('No hay All-Star de 1998-99')).toBeInTheDocument()
-    await userEvent.setup().click(screen.getByRole('link', { name: 'Ver los últimos' }))
-    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2015-16' })).toBeInTheDocument()
+    expect(document.title).toBe('All-Star 1998-99 · NBA Cortex')
+    expect(await screen.findByRole('link', { name: '← 1997-98' }))
+      .toHaveAttribute('href', '/premios?ver=all_star&temporada=1998')
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('link', { name: '1999-00 →' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 1999-00' })).toBeInTheDocument()
     renderAt('/premios?ver=all_star&temporada=abc')
     expect(await screen.findAllByRole('region', { name: 'Este' })).toHaveLength(2)
   })

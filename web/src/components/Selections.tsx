@@ -7,6 +7,7 @@ import { SELECTION_NAMES, type SelectionKind } from '../lib/awards'
 import { seasonLabel } from '../lib/format'
 import { allStarTeamLabel, lineupLabel } from '../lib/labels'
 import { to } from '../lib/routes'
+import { useTitle } from '../lib/useTitle'
 import { Async } from './Async'
 import { PlayerWithTeams } from './links'
 import { YearPicker } from './YearPicker'
@@ -47,16 +48,25 @@ function Note({ s }: { s: SeasonSelections }) {
   )
 }
 
+/** Flechas y selector para ir a otra temporada de la misma lista. */
+function SelectionPager({ kind, season, years, previous, next }:
+  Pick<SeasonSelections, 'kind' | 'season' | 'years' | 'previous' | 'next'>) {
+  const href = (year: number) => to.awards(kind, year)
+  return (
+    <nav className="pager" aria-label="Otras temporadas">
+      {previous !== null ? <Link to={href(previous)} rel="prev">← {seasonLabel(previous)}</Link> : <span />}
+      {/* key: cada lista tiene sus temporadas; sin él, al cambiar de lista podría quedarse en una que no se ve */}
+      <YearPicker key={kind} label="Ir a otra temporada" years={years} current={season} format={seasonLabel} href={href} />
+      {next !== null ? <Link to={href(next)} rel="next">{seasonLabel(next)} →</Link> : <span />}
+    </nav>
+  )
+}
+
 function SelectionsView({ s }: { s: SeasonSelections }) {
-  const href = (season: number) => to.awards(s.kind, season)
   return (
     <>
       <Note s={s} />
-      <nav className="pager" aria-label="Otras temporadas">
-        {s.previous !== null ? <Link to={href(s.previous)} rel="prev">← {seasonLabel(s.previous)}</Link> : <span />}
-        <YearPicker label="Ir a otra temporada" years={s.years} current={s.season} format={seasonLabel} href={href} />
-        {s.next !== null ? <Link to={href(s.next)} rel="next">{seasonLabel(s.next)} →</Link> : <span />}
-      </nav>
+      <SelectionPager {...s} />
       <h2><Link to={to.season(s.season)}>Temporada {seasonLabel(s.season)}</Link></h2>
       <div className="selection-cards">
         {s.groups.map((g) => <GroupCard key={g.team_number ?? g.all_star_team} group={g} season={s.season} />)}
@@ -65,16 +75,31 @@ function SelectionsView({ s }: { s: SeasonSelections }) {
   )
 }
 
+/** Una temporada sin esa lista (All-Star de 1998-99, All-Defensive de 1959-60): cómo ir a las que la tienen. */
+function Missing({ kind, season }: { kind: SelectionKind; season: number }) {
+  const state = useApi<SeasonSelections>(endpoints.selections(kind))
+  return (
+    <>
+      <div className="status" role="status">
+        <p className="status-title">No hay {SELECTION_NAMES[kind]} de {seasonLabel(season)}</p>
+      </div>
+      <Async state={state}>
+        {({ years }) => (
+          <SelectionPager kind={kind} season={season} years={years} previous={years.find((y) => y < season) ?? null}
+            next={years.findLast((y) => y > season) ?? null} />
+        )}
+      </Async>
+    </>
+  )
+}
+
 /** Quintetos o All-Star de una temporada; sin ella, la última con datos. */
 export function Selections({ kind, season }: { kind: SelectionKind; season: number | null }) {
   const state = useApi<SeasonSelections>(endpoints.selections(kind, season))
+  const shown = state.status === 'success' ? state.data.season : season
+  useTitle(shown !== null ? `${SELECTION_NAMES[kind]} ${seasonLabel(shown)}` : SELECTION_NAMES[kind])
   if (season !== null && state.status === 'error' && state.error.status === 404) {
-    return (
-      <div className="status" role="status">
-        <p className="status-title">No hay {SELECTION_NAMES[kind]} de {seasonLabel(season)}</p>
-        <p><Link to={to.awards(kind)}>Ver los últimos</Link></p>
-      </div>
-    )
+    return <Missing kind={kind} season={season} />
   }
   return <Async state={state}>{(s) => <SelectionsView s={s} />}</Async>
 }

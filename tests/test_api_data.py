@@ -182,6 +182,7 @@ def test_selections(client):
             body = chosen(kind, season)
             players = [p for g in body["groups"] for p in g["players"]]
             assert len({p["player_id"] for p in players}) == len(players)
+            assert all(p["player_name"] == p["player_name"].strip() for p in players)
             assert not any(t == "TOT" or t.endswith("TM") for p in players for t in p["teams"])
             if kind != "all_star":
                 assert all(5 <= len(g["players"]) <= 7 for g in body["groups"])
@@ -191,6 +192,8 @@ def test_selections(client):
     assert list(names(nba)) == [1, 2, 3] and list(names(chosen("all_nba", 1988))) == [1, 2]
     assert "George Mikan" in names(chosen("all_nba", 1949))[1]  # quinteto de la BAA
     assert len(names(chosen("all_rookie", 2012))[1]) == 7  # empate en la votación
+    # en fact_all_star, con un espacio al final
+    assert "Detlef Schrempf" in names(chosen("all_star", 1997))["West"]
     # el fichero de Kaggle no trae el segundo quinteto de rookies de 1989 (la web lo avisa)
     assert list(names(chosen("all_rookie", 1989))) == [1]
     assert list(names(chosen("all_star", 2016))) == ["East", "West"]

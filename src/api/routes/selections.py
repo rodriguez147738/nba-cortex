@@ -44,13 +44,14 @@ def selections(kind: SelectionKind, db: Db,
     if season not in years:
         raise HTTPException(404, f"No hay {NAMES[kind]}" + (f" de {season}" if season else ""))
     chosen = rows(db, f"""
+        -- el nombre, el de su ficha: el de la lista puede traer espacios de más (Detlef Schrempf, All-Star de 1997)
         WITH teams AS ({SEASON_TEAMS}), p AS ({players})
-        SELECT p.team_number, p.all_star_team, p.player_id, p.player_name, p.position,
-               COALESCE(t.teams, []) AS teams
-        FROM p LEFT JOIN teams t USING (season, player_id)
+        SELECT p.team_number, p.all_star_team, p.player_id, COALESCE(d.player_name, p.player_name) AS player_name,
+               p.position, COALESCE(t.teams, []) AS teams
+        FROM p LEFT JOIN dim_player d USING (player_id) LEFT JOIN teams t USING (season, player_id)
         WHERE p.season = ?
         ORDER BY p.team_number, p.all_star_team, list_position(['G', 'F', 'C'], p.position) NULLS LAST,
-                 p.player_name, p.player_id""", [*params, season])
+                 COALESCE(d.player_name, p.player_name), p.player_id""", [*params, season])
     groups = [{"team_number": number, "all_star_team": name, "players": list(group)}
               for (number, name), group in groupby(chosen, key=lambda r: (r["team_number"], r["all_star_team"]))]
     return {"kind": kind, "season": season,

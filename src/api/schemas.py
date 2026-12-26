@@ -279,7 +279,7 @@ SelectionKind = Literal["all_nba", "all_defense", "all_rookie", "all_star"]
 class SelectedPlayer(BaseModel):
     player_id: str
     player_name: str
-    position: str | None  # G, F o C con la que lo eligieron; null si no consta (casi solo consta en los All-NBA)
+    position: str | None  # G, F o C según la fuente (desde 2024 se vota sin posiciones); null si no consta
     teams: list[str]  # los de esa temporada regular, como en AwardWinner; vacía si no la jugó (Magic Johnson, 1992)
 
 

@@ -703,7 +703,8 @@ def test_selections_by_season_grouped_by_lineup_or_all_star_team(tmp_path):
                 for g in latest["groups"]] == [
             (1, None, ["curryst01", "zguard01", "aforward01", "center01"]), (2, None, ["duranke01"])]
         # con su posición y sus equipos de la temporada: los del traspasado, en orden y sin TOT
-        assert latest["groups"][1]["players"] == [{"player_id": "duranke01", "player_name": "Duranke01",
+        # y el nombre de su ficha, no el de la lista
+        assert latest["groups"][1]["players"] == [{"player_id": "duranke01", "player_name": "Kevin Durant",
                                                    "position": "F", "teams": ["PHO", "BRK"]}]
         middle = get(c, "/selections/all_nba", season=2010)
         assert (middle["previous"], middle["next"]) == (1948, 2016)
