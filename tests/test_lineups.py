@@ -1,9 +1,11 @@
 """Tests unitarios de la reconstrucción de quintetos (T-38) con partidos sintéticos: sin datos."""
 from __future__ import annotations
 
+import duckdb
 import pandas as pd
 import pytest
 
+from src.silver import lineups
 from src.silver.lineups import (
     COLUMNS,
     _causing_foul,
@@ -16,16 +18,17 @@ from src.silver.lineups import (
     merge_spells,
     official_credit,
     official_cuts,
+    official_games,
     play_points,
     possession_credit,
     possession_ends,
-    postseason_official,
     reconstruct,
     resolve_by_evidence,
     retained_free_throws,
     rotation_games,
     rotation_lineups,
     run_lineups,
+    score_by_value,
     segment_ids,
     to_table,
     validate_games,
@@ -37,11 +40,12 @@ OLD_CHARLOTTE = 1610612740
 GID = "0021400001"
 DEFAULTS = {"game_id": GID, "period": 1, "v3": True, "paired": True, "elapsed": 0.0, "kind": "other", "made": pd.NA,
             "team": pd.NA, "person": pd.NA, "sub_out": pd.NA, "sub_in": pd.NA, "sub_in_name": None, "ft_n": pd.NA,
-            "ft_of": pd.NA, "ft_type": None, "reb_type": None, "tech_foul": False, "foul_sub": None, "pts": 0}
+            "ft_of": pd.NA, "ft_type": None, "reb_type": None, "tech_foul": False, "foul_sub": None,
+            "inbound_tov": False, "pts": 0}
 
 
 def _events(rows: list[dict]) -> pd.DataFrame:
-    """Jugadas como las devuelve load_season: `pts` (puntos de la jugada) se convierte en el marcador acumulado."""
+    """Jugadas como las devuelve load_season: `pts` (puntos de la jugada) es su valor y, acumulado, el marcador."""
     df = pd.DataFrame([{**DEFAULTS, **r} for r in rows])
     df["seq"] = range(1, len(df) + 1)
     for c in ("team", "person", "sub_out", "sub_in", "ft_n", "ft_of"):
@@ -52,7 +56,7 @@ def _events(rows: list[dict]) -> pd.DataFrame:
     for side, team in (("home", HOME), ("away", AWAY)):
         own = df["team"].eq(team).fillna(False).astype(bool)
         df[f"{side}_score"] = df["pts"].where(own, 0).groupby(df["game_id"]).cumsum()
-    return df.drop(columns="pts")
+    return df.rename(columns={"pts": "value"})
 
 
 def _ev(kind, t, team, person=None, **kw) -> dict:
@@ -322,6 +326,72 @@ def test_free_throw_trip_closes_once(case):
     ev = _events(rows)
     ends = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
     assert [None if pd.isna(v) else int(v) for v in ends] == expected
+
+
+LOST_REBOUNDS = {
+    # canasta, adicional fallado y canasta del rival (0020900386)
+    "adicional fallado": (
+        [_ev("fg", 50, HOME, 12, made=True), _ev("foul", 50, AWAY, 21),
+         _ev("ft", 50, HOME, 12, made=False, ft_n=1, ft_of=1), _ev("fg", 63, AWAY, 21, made=True)],
+        [None, None, HOME, AWAY]),
+    # el rebote del rival va antes que el último tiro libre (0021501180)
+    "rebote antes del tiro libre": (
+        [_ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=False, ft_n=1, ft_of=2), _ev("reb", 50, HOME),
+         _ev("sub", 50, AWAY, 25, sub_out=25), _ev("reb", 50, AWAY),
+         _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2), _ev("fg", 72, AWAY, 21, made=True)],
+        [None, None, None, None, None, HOME, AWAY]),
+    # tiros de campo seguidos de los dos equipos, sin ningún rebote: cada fallo cierra la suya
+    "tiros de campo": (
+        [_ev("fg", 50, HOME, 11, made=True), _ev("fg", 60, AWAY, 21, made=False), _ev("fg", 70, HOME, 11, made=False),
+         _ev("tov", 80, AWAY, 21), _ev("fg", 90, HOME, 11, made=False),
+         _ev("ft", 95, AWAY, 21, made=True, ft_n=1, ft_of=1)],
+        [HOME, AWAY, HOME, AWAY, HOME, AWAY]),
+    # control: la última posesión cerrada ya era suya (canasta y fallo desordenados)
+    "ya cerrada": (
+        [_ev("fg", 50, HOME, 11, made=True), _ev("fg", 50, HOME, 12, made=False), _ev("fg", 60, AWAY, 21, made=True)],
+        [HOME, None, AWAY]),
+    # control: la tanda ya la cierra la violación de carril
+    "cerrada por la pérdida": (
+        [_ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2), _ev("tov", 50, HOME, 15),
+         _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2), _ev("fg", 60, AWAY, 21, made=True)],
+        [None, None, HOME, None, AWAY]),
+    # control: lo que sigue es un técnico del rival, y el ataque continúa
+    "técnico del rival": (
+        [_ev("fg", 50, HOME, 11, made=False), _ev("ft", 50, AWAY, 21, made=True, ft_type="technical", ft_n=1, ft_of=1),
+         _ev("reb", 51, HOME, 12, reb_type="offensive"), _ev("fg", 53, HOME, 12, made=True)],
+        [None, None, None, HOME]),
+}
+
+
+@pytest.mark.parametrize("case", list(LOST_REBOUNDS))
+def test_a_miss_without_its_rebound_closes_the_possession(case):
+    """Un fallo al que sigue una jugada del rival, sin rebote en medio, cierra la posesión (Codex, PR #20)."""
+    rows, expected = LOST_REBOUNDS[case]
+    ev = _events(rows)
+    ends = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
+    assert [None if pd.isna(v) else int(v) for v in ends] == expected
+
+
+@pytest.mark.parametrize("rebounder, tov_at, inbound, seg", [
+    (None, 50, False, 0),      # rebote de equipo: bola muerta (0020800157, 0021000857 y 0021100664)
+    (14, 50, False, 1),        # rebote de un jugador: balón vivo, con el quinteto nuevo
+    (None, 53, False, 1),      # la pérdida es de otro instante: el ataque siguió
+    (None, 50, True, 1),       # cinco segundos al sacar, con el reloj parado: otra jugada (0022000539; Codex, ronda 2)
+])
+def test_lane_violation_after_a_team_rebound_goes_with_its_free_throws(rebounder, tov_at, inbound, seg):
+    """Último tiro libre fallado tras un cambio, rebote de equipo y violación de carril en la misma parada: la posesión
+    va al tramo de la falta, como los puntos de la tanda (Codex, PR #20)."""
+    ev = _events([
+        _ev("foul", 50, AWAY, 21), _ev("ft", 50, HOME, 12, made=True, ft_n=1, ft_of=2),
+        _ev("sub", 50, HOME, 15, sub_out=15), _ev("sub", 50, HOME, 16, sub_in=16),
+        _ev("ft", 50, HOME, 12, made=False, ft_n=2, ft_of=2), _ev("reb", 50, HOME, rebounder, reb_type="offensive"),
+        _ev("tov", tov_at, HOME, 12, inbound_tov=inbound), _ev("fg", 60, AWAY, 21, made=True),
+    ])
+    ev["seg"] = segment_ids(ev)
+    ev["credit_seg"] = credit_segments(ev, pd.Series(HOME, index=ev.index))
+    ev["poss_end"] = possession_ends(ev, ev["team"].map({HOME: AWAY, AWAY: HOME}).astype("Int64"))
+    assert [None if pd.isna(v) else int(v) for v in ev["poss_end"]] == [None] * 6 + [HOME, AWAY]
+    assert ev["seg"].iloc[6] == 1 and possession_credit(ev).iloc[6] == seg
 
 
 def test_subs_at_different_times_are_different_batches():
@@ -716,6 +786,118 @@ def test_the_pbp_version_stays_when_the_rotation_is_broken_or_validates_worse(ro
     assert stints["game_validated"].all()
 
 
+def test_points_are_what_each_basket_is_worth_when_they_add_up_to_the_final_score():
+    """El marcador de origen trae un valor suelto equivocado (como `0021700026`: 85, 91 con un tiro libre, 87): los
+    puntos salen del valor de cada jugada. Si la suma no da el resultado final (falta una canasta), se queda el
+    marcador de origen."""
+    events, _, games, _, _ = _game(False)
+    good = events[["home_score", "away_score"]]
+    glitch = events.copy()
+    first_ft = glitch.index[glitch["kind"].eq("ft")][0]
+    glitch.loc[first_ft:, "home_score"] = 4                               # 2, 4 (y no 3), 4
+    glitch.loc[glitch.index < first_ft, "away_score"] = 3                 # y el triple visitante, apuntado antes
+    fixed, ids = score_by_value(glitch, games)
+    assert ids == {GID}
+    pd.testing.assert_frame_equal(fixed[["home_score", "away_score"]], good)
+    assert fixed.drop(columns=["home_score", "away_score"]).equals(glitch.drop(columns=["home_score", "away_score"]))
+    missing = glitch.assign(value=glitch["value"].where(glitch.index != first_ft, 0))
+    source, ids = score_by_value(missing, games)
+    assert source[["home_score", "away_score"]].equals(glitch[["home_score", "away_score"]]) and ids == set()
+
+
+def test_a_wrong_score_in_the_source_does_not_move_points_to_another_stint():
+    """El marcador de origen da al triple visitante de los 400 s (segundo tramo) sus puntos en la canasta local de los
+    100 s (primer tramo): sin sumar el valor de cada canasta, el +/- no cuadraría y el partido no validaría."""
+    events, people, games, roster, team_box = _game(False)
+    events.loc[events["elapsed"].ge(100), "away_score"] = 3
+    stints, status = reconstruct(events, people, games, roster, team_box)
+    assert status["status"].tolist() == ["ok"] and status["by_value"].tolist() == [True]
+    assert stints[["home_pts", "away_pts"]].values.tolist() == [[4, 0], [0, 3]]
+    assert stints["game_validated"].all()
+    # un marcador final equivocado en origen tampoco descarta el partido si las canastas suman el resultado
+    events.loc[events.index[-1], "away_score"] = 5
+    _, status = reconstruct(events, people, games, roster, team_box)
+    assert status["status"].tolist() == ["ok"]
+
+
+def test_the_rotation_only_replaces_regular_season_games_that_do_not_validate():
+    """Con `only_failing`, un partido que ya pasa las dos validaciones se queda con el jugada a jugada aunque la
+    rotación también valide (sin él, si empatan manda la rotación, que aquí mueve los tiros libres de tramo); uno que
+    no valida, o que no se puede reconstruir, sí la usa."""
+    events, people, games, roster, team_box = _game(False)
+    rot, points = _rot(2, -1), ["home_pts", "away_pts"]
+    tie, _ = reconstruct(events, people, games, roster, team_box, rot)
+    kept, _ = reconstruct(events, people, games, roster, team_box, rot, only_failing={GID})
+    assert tie[points].values.tolist() == [[2, 0], [2, 3]] and kept[points].values.tolist() == [[4, 0], [0, 3]]
+    assert (kept["game_validated"] & kept["possessions_validated"]).all()
+    other, _ = reconstruct(events, people, games, roster, team_box, rot, only_failing={"0021400002"})
+    assert other[points].values.tolist() == [[2, 0], [2, 3]]
+    wrong_box = roster.assign(plus_minus=roster["plus_minus"].where(roster["nba_person_id"].ne(16), 5))
+    fixed, _ = reconstruct(events, people, games, wrong_box, team_box, rot, only_failing={GID})
+    assert fixed[points].values.tolist() == [[2, 0], [2, 3]] and fixed["game_validated"].all()
+    # tampoco basta con los minutos y el +/-: si no pasa la validación de posesiones, también se prueba la rotación
+    far = pd.DataFrame({"game_id": GID, "team": [HOME, AWAY], "possessions": [20.0, 20.0]})
+    fixed, _ = reconstruct(events, people, games, roster, team_box, rot, far, only_failing={GID})
+    assert fixed[points].values.tolist() == [[2, 0], [2, 3]]
+    assert fixed["game_validated"].all() and not fixed["possessions_validated"].any()
+    events, people, games, roster, team_box = _game(True)
+    events["sub_in_name"] = events["sub_in_name"].replace("J. Smith", "Nadie Conocido")
+    _, status = reconstruct(events, people, games, roster, team_box, _rot(), only_failing={GID})
+    assert status["status"].tolist() == ["ok"]
+
+
+def _build(monkeypatch, ids: dict[str, str], without_plays: tuple = ()) -> pd.DataFrame:
+    """`build_lineup_stints` con el partido de `_game` repetido en cada ID de `ids` (ID → tipo de partido). Los de
+    `without_plays` no tienen jugada a jugada."""
+    events, people, games, roster, team_box = _game(False)
+
+    def both(df: pd.DataFrame) -> pd.DataFrame:
+        return pd.concat([df.assign(game_id=i) for i in ids], ignore_index=True)
+
+    def plays(df: pd.DataFrame) -> pd.DataFrame:
+        return pd.concat([df.assign(game_id=i) for i in ids if i not in without_plays], ignore_index=True)
+
+    con = duckdb.connect()
+    tables = {
+        "silver_games": both(games.rename(columns={"home_id": "home_franchise_id", "away_id": "away_franchise_id"})
+                             ).assign(season=2015, season_type=list(ids.values()), game_date=pd.Timestamp("2015-01-01"),
+                                      home_team_abbr="CHO", away_team_abbr="ATL"),
+        "silver_player_games": both(roster).assign(season=2015),
+        "silver_team_games": both(team_box).assign(season=2015),
+        "xref_players": pd.DataFrame({"nba_person_id": [11], "player_id": ["unojug01"]}),
+        "wyatt_pbp": pd.DataFrame({"x": [1]}),
+    }
+    for name, df in tables.items():
+        con.register("df", df)
+        con.execute(f"CREATE TABLE {name} AS SELECT * FROM df")
+    monkeypatch.setattr(lineups, "load_season", lambda con, season: (plays(events), plays(people)))
+    monkeypatch.setattr(lineups, "register_wyatt", lambda con: None)
+    poss = pd.DataFrame({"game_id": GID, "team": [HOME, AWAY], "possessions": [2.0, 1.0]})
+    monkeypatch.setattr(lineups, "load_official", lambda: (both(_rot(2, -1)), both(poss)))
+    return lineups.build_lineup_stints(con)
+
+
+def test_build_uses_the_rotation_by_season_type(monkeypatch, capsys):
+    """En la tabla Silver, un partido de temporada regular que valida se queda con el jugada a jugada, y el mismo
+    partido en playoffs usa la rotación."""
+    out = _build(monkeypatch, {GID: "regular", "0041400101": "playoffs"})
+    pts = {k: v[["home_pts", "away_pts"]].values.tolist() for k, v in out.groupby("season_type")}
+    assert pts == {"regular": [[4, 0], [0, 3]], "playoffs": [[2, 0], [2, 3]]}
+    assert (out["game_validated"] & out["possessions_validated"]).all()
+    assert "sin quintetos" not in capsys.readouterr().out
+
+
+def test_build_warns_of_postseason_games_without_lineups(monkeypatch, capsys):
+    """Un partido de playoffs o play-in sin quintetos se dice por su ID, con la descarga que lo arregla (T-47); uno de
+    temporada regular, no: solo cuenta en el resumen."""
+    ids = {GID: "regular", "0021400999": "regular", "0041400101": "playoffs", "0041400305": "playoffs"}
+    out = _build(monkeypatch, ids, without_plays=("0021400999", "0041400305"))
+    assert sorted(out["game_id"].unique()) == sorted([GID, "0041400101"])
+    warning = [line for line in capsys.readouterr().out.splitlines() if "sin quintetos" in line]
+    assert len(warning) == 1 and "AVISO: 1 partidos" in warning[0] and "(0041400305)" in warning[0]
+    assert "src.ingestion.download_nba_pbp" in warning[0]
+
+
 def _three_batch_times():
     return pd.DataFrame({"game_id": GID, "period": 1, "seg": [0, 1, 2], "start": [0.0, 200.0, 200.0],
                          "end": [200.0, 200.0, 720.0]})
@@ -956,24 +1138,30 @@ def test_zero_second_spells_count_in_the_official_plus_minus():
     assert stints["game_validated"].all()
 
 
-def test_postseason_official_only_for_playoffs_and_play_in(capsys):
+def test_official_games_are_required_in_the_postseason_and_optional_in_the_regular_season(capsys):
     games = pd.DataFrame({"game_id": ["0022500001", "0042500101", "0042500102", "0052500101"],
                           "season": 2026, "season_type": ["regular", "playoffs", "playoffs", "play_in"]})
     ids = ["0022500001", "0042500101", "0052500101"]
     rot = pd.DataFrame({"game_id": ids * 2, "team": [HOME] * 3 + [AWAY] * 3, "person": [11] * 3 + [21] * 3,
                         "in_s": 0.0, "out_s": 2880.0, "pt_diff": 0.0})
     poss = pd.DataFrame({"game_id": ids * 2, "team": [HOME] * 3 + [AWAY] * 3, "possessions": 98.0})
-    r, p = postseason_official(rot, poss, games)
-    assert sorted(set(r["game_id"])) == sorted(set(p["game_id"])) == ["0042500101", "0052500101"]   # sin la regular
-    assert "AVISO: 1 partidos de playoffs y play-in" in capsys.readouterr().out             # le falta 0042500102
+    other = rot.assign(game_id="0062400001")                                          # no está en `games`: fuera
+    r, p = official_games(pd.concat([rot, other]), poss, games)
+    assert sorted(set(r["game_id"])) == sorted(set(p["game_id"])) == ids               # también la regular (T-44)
+    out = capsys.readouterr().out
+    assert "AVISO: 1 partidos de playoffs y play-in" in out                                 # le falta 0042500102
+    assert "temporada regular: 1 de 1 partidos" in out
     # a las posesiones de 0052500101 les falta un equipo: también avisa
-    postseason_official(rot, poss[~(poss["game_id"].eq("0052500101") & poss["team"].eq(AWAY))], games)
+    official_games(rot, poss[~(poss["game_id"].eq("0052500101") & poss["team"].eq(AWAY))], games)
     assert "AVISO: 2 partidos" in capsys.readouterr().out
     regular = rot["game_id"].eq("0022500001")
+    # sin la temporada regular no falla: solo lo dice
+    r, _ = official_games(rot[~regular], poss[~regular], games)
+    assert sorted(set(r["game_id"])) == ids[1:] and "temporada regular: 0 de 1" in capsys.readouterr().out
     with pytest.raises(FileNotFoundError, match="download_nba_rotations"):
-        postseason_official(rot[regular], poss[regular], games)                          # solo hay de la regular
+        official_games(rot[regular], poss[regular], games)                               # solo hay de la regular
     with pytest.raises(FileNotFoundError, match="download_nba_rotations"):
-        postseason_official(rot, poss[regular], games)                                   # faltan las posesiones
+        official_games(rot, poss[regular], games)                                        # faltan las posesiones
 
 
 @pytest.mark.parametrize("team_id", [HOME, OLD_CHARLOTTE])
@@ -1002,6 +1190,56 @@ def _pbp_row(game, n, atype, clock, person=None, team=None, sub="", descriptor=N
                 "subsInPersonId")}}
 
 
+def test_cut_games_come_from_the_nba(tmp_path, monkeypatch):
+    """T-47: un partido cortado en Eoin, u otro que no tiene, sale entero del jugada a jugada de stats.nba.com
+    (`download_nba_pbp`), sin mezclar jugadas de los dos; los demás no cambian, y sin la descarga queda lo de Eoin."""
+    import duckdb
+
+    from src.silver import lineups
+    cut, missing, whole = "0041900305", "0051900111", "0041900304"
+    home, away = 1610612738, 1610612748
+    # en Eoin, el cortado viene en el formato moderno, y los IDs de partido, sin los ceros de delante
+    eoin = [_pbp_row(cut.lstrip("0"), 5, "2pt", "PT11M00.00S", "11", str(home), shot="Made", home=2, away=0),
+            _pbp_row(cut.lstrip("0"), 6, "substitution", "PT10M00.00S", "15", str(home), sub="out"),
+            _pbp_row(whole.lstrip("0"), 1, "2pt", "PT11M00.00S", "21", str(away), shot="Made", home=0, away=2)]
+    pd.DataFrame(eoin).astype({"orderNumber": "Int64", "scoreHome": "Int32", "scoreAway": "Int32"}
+                              ).to_parquet(tmp_path / "PlayByPlay.parquet", index=False)
+    nba = [{"gameId": g, "actionNumber": 10 * n, "actionId": n, "period": 1, "clock": clock, "teamId": team,
+            "personId": person, "description": desc, "actionType": atype, "subType": "", "shotResult": shot,
+            "scoreHome": h, "scoreAway": 0 if h else None}
+           for g in (cut, missing)
+           for n, (atype, clock, person, team, desc, shot, h) in enumerate([
+               ("Made Shot", "PT11M00.00S", 11, home, "Theis 2' Layup (2 PTS)", "Made", 2),
+               ("Substitution", "PT10M00.00S", 11, home, "SUB: Hayward FOR Theis", "", None),
+               ("Rebound", "PT09M00.00S", 0, away, "HEAT Rebound", "", None)], 1)]
+    wyatt = pd.DataFrame({"game_id": [cut], "eventnum": ["20"], "eventmsgtype": ["8"], "eventmsgactiontype": ["0"],
+                          "player1_id": ["11"], "player2_id": ["16"], "player3_id": ["0"]})
+    wyatt.to_csv(tmp_path / "play_by_play.csv", index=False)
+    monkeypatch.setattr(lineups, "EOIN_PBP", tmp_path / "PlayByPlay.parquet")
+    monkeypatch.setattr(lineups, "WYATT_PBP", tmp_path / "play_by_play.csv")
+    monkeypatch.setattr(lineups.paths, "NBA_API_GAMES", tmp_path / "nba_api_games")
+    con = duckdb.connect()
+    con.execute("CREATE TABLE silver_games AS SELECT UNNEST(?) AS game_id, 2020 AS season", [[cut, missing, whole]])
+    lineups.register_wyatt(con)
+
+    before, _ = lineups.load_season(con, 2020)                           # sin la descarga
+    assert before["game_id"].value_counts().to_dict() == {cut: 2, whole: 1}
+
+    (tmp_path / "nba_api_games").mkdir()
+    pd.DataFrame(nba).astype({"scoreHome": "Int64", "scoreAway": "Int64"}
+                             ).to_parquet(tmp_path / "nba_api_games" / "play_by_play.parquet", index=False)
+    ev, _ = lineups.load_season(con, 2020)
+    assert ev["game_id"].value_counts().to_dict() == {cut: 3, missing: 3, whole: 1}
+    same = [df[df["game_id"].eq(whole)].drop(columns="sub_in_name").reset_index(drop=True) for df in (ev, before)]
+    pd.testing.assert_frame_equal(*same, check_dtype=False)              # (`sub_in_name`, nula en los dos)
+    e = ev[ev["game_id"].eq(cut)].set_index("seq")
+    assert e["kind"].tolist() == ["fg", "sub", "reb"] and not e["v3"].any()
+    assert e.loc[1, "made"] and e["home_score"].tolist() == [2, 2, 2] and e["value"].tolist() == [2, 0, 0]
+    # quien entra, por el número de jugada de Wyatt y por la descripción, como en el resto del formato antiguo
+    assert (e.loc[2, "sub_out"], e.loc[2, "sub_in"], e.loc[2, "sub_in_name"]) == (11, 16, "Hayward")
+    assert pd.isna(e.loc[3, "person"]) and e.loc[3, "team"] == away
+
+
 def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     import duckdb
 
@@ -1024,6 +1262,12 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         _pbp_row(old, 9, "Turnover", "PT07M00.00S", "22", t_away, desc="Yue No Turnover (P1.T14)"),
         # expulsión: tipo propio, con el expulsado (Codex, ronda 9)
         _pbp_row(old, 10, "Ejection", "PT06M00.00S", "21", t_away, sub="Second Technical", desc="Doe Ejection"),
+        # tiro libre fallado sin "MISS" ni jugador (T-44: un centenar de partidos), y un triple
+        _pbp_row(old, 11, "Free Throw", "PT05M00.00S", None, t_home, sub="Free Throw 2 of 2",
+                 desc="Free Throw 2 of 2", home=0, away=0),
+        _pbp_row(old, 12, "Made Shot", "PT04M00.00S", "11", t_home, desc="Smith 26' 3PT Jump Shot (5 PTS)", home=7,
+                 away=0),
+        _pbp_row(old, 13, "Turnover", "PT03M00.00S", "22", t_away, sub="5 Second Inbound Turnover"),
         # formato moderno: una fila por jugador que entra o sale
         _pbp_row(new, 1, "jumpball", "PT12M00.00S", "11", t_home, home=0, away=0,
                  jumpBallWonPersonId="11", jumpBallLostPersonId="21"),
@@ -1051,6 +1295,10 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         _pbp_row(new, 13, "freethrow", "PT00M00.20S", "16", t_home, sub="shot", shot="Missed", home=3, away=0),
         # expulsión en el formato moderno (Codex, ronda 10)
         _pbp_row(new, 14, "ejection", "PT00M00.10S", "21", t_away, sub="other", desc="Doe Ejection", home=3, away=0),
+        # el valor de un triple sale del tipo de jugada, aunque el marcador de origen diga otra cosa (T-44)
+        _pbp_row(new, 15, "3pt", "PT00M00.05S", "16", t_home, shot="Made", home=9, away=0),
+        # cinco segundos al sacar (Codex, PR #20)
+        _pbp_row(new, 16, "turnover", "PT00M00.05S", "0", t_away, sub="5-second-violation"),
         # principios de 2019-20: formato moderno con una sola fila por cambio
         _pbp_row(hybrid, 1, "substitution", "PT11M00.00S", "15", t_home, sub="out",
                  desc="[ATL] substitution O'Neale replaced by Ingles", subsInPersonId="16"),
@@ -1067,6 +1315,7 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     wyatt.to_csv(wyatt_path, index=False)
     monkeypatch.setattr(lineups, "EOIN_PBP", pbp_path)
     monkeypatch.setattr(lineups, "WYATT_PBP", wyatt_path)
+    monkeypatch.setattr(lineups.paths, "NBA_API_GAMES", tmp_path)
 
     con = duckdb.connect()
     con.execute("CREATE TABLE silver_games AS SELECT * FROM (VALUES (?, 1998), (?, 2024), (?, 2020)) t(game_id, season)",
@@ -1078,14 +1327,17 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
         ev[season] = (events.set_index("seq"), people)
 
     o, o_people = ev[1998]
-    assert o["kind"].tolist() == ["fg", "foul", "sub", "ft", "ft", "foul", "ft", "foul", "tov", "ejection"]
+    assert o["kind"].tolist() == ["fg", "foul", "sub", "ft", "ft", "foul", "ft", "foul", "tov", "ejection",
+                                  "ft", "fg", "tov"]
     assert not o["paired"].any() and not o["v3"].any()
     assert (o.loc[3, "sub_out"], o.loc[3, "sub_in"], o.loc[3, "sub_in_name"]) == (15, 16, "Smith")
-    assert o.loc[[4, 5, 7], "made"].tolist() == [True, False, True]
+    assert o.loc[[4, 5, 7, 11, 12], "made"].tolist() == [True, False, True, False, True]
     assert o.loc[[4, 5, 7], "ft_type"].tolist() == ["normal", "normal", "technical"]
     assert o.loc[[2, 6, 8], "tech_foul"].tolist() == [False, True, True]
     assert o.loc[[2, 6, 8], "court"].tolist() == [True, False, True]     # la técnica no prueba estar en pista
-    assert o["home_score"].tolist() == [2, 2, 2, 3, 3, 3, 4, 4, 4, 4]    # las filas sin marcador lo arrastran
+    assert o["home_score"].tolist() == [2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 7, 7]    # las filas sin marcador lo arrastran
+    assert o["value"].tolist() == [2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 3, 0]
+    assert o.index[o["inbound_tov"]].tolist() == [13]                   # no la de la fila 9, sin tipo
     assert o.loc[10, "person"] == 21 and not o.loc[10, "court"]
     assert o.loc[1, "elapsed"] == 60 and o.loc[9, "elapsed"] == 300
     assert {13} <= set(o_people["person"])                                # asistente, de Wyatt
@@ -1095,7 +1347,10 @@ def test_load_season_reads_the_three_formats(tmp_path, monkeypatch):
     assert (n.loc[2, "sub_out"], n.loc[3, "sub_in"]) == (15, 16) and pd.isna(n.loc[2, "sub_in"])
     assert n.loc[5, "ft_type"] == "retain" and n.loc[6, "tech_foul"] and n.loc[6, "court"]
     assert {12, 21} <= set(n_people["person"])
-    assert n["home_score"].tolist() == [0, 0, 0, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+    assert n["home_score"].tolist() == [0, 0, 0, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 9, 9]
+    assert n.index[n["inbound_tov"]].tolist() == [16]                   # no la de posesión de la fila 8
+    # valor de cada jugada anotada: 2, un tiro libre y un triple; los fallos (también `heave`) no valen nada
+    assert n["value"].tolist() == [0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0]
     assert n.loc[14, "kind"] == "ejection" and n.loc[14, "person"] == 21 and not n.loc[14, "court"]
     assert n.loc[[10, 11, 12, 13], "ft_type"].tolist() == ["normal", "retain", "normal", "normal"]
     assert n.loc[[12, 13], "ft_n"].tolist() == [1, 2] and n.loc[[12, 13], "ft_of"].tolist() == [2, 2]

@@ -1,24 +1,35 @@
 """
-Capa Bronze - Rotación oficial y posesiones oficiales de cada partido de playoffs y play-in vía nba_api (stats.nba.com).
+Capa Bronze - Rotación oficial y posesiones oficiales de cada partido vía nba_api (stats.nba.com).
 
 Por partido, dos consultas:
   - GameRotation: cada entrada y salida de cada jugador (en décimas de segundo desde el inicio del partido), con sus
     puntos y su +/- en ese rato. Es la rotación de la NBA, independiente del jugada a jugada.
   - BoxScoreAdvancedV3: las posesiones oficiales de cada equipo (la V2 ya no devuelve datos).
 
-Los partidos salen de `Games.csv` de Eoin (Bronze). Cada respuesta completa (del partido pedido y con sus dos
-equipos) se guarda tal cual en `_cache/` (JSON por partido; la descarga se puede cortar y retomar; una respuesta vacía
-no se guarda, para volver a pedirla) y al final se combinan, con todo lo que hay en la caché (también lo de descargas
-anteriores de otras temporadas) y lo que ya tenían los parquet de los partidos que no están en ella, en dos parquet:
+Los partidos salen de `Games.csv` de Eoin (Bronze), y su tipo, de su ID (`GAME_PREFIXES`) y no de `gameType`, que
+etiqueta aparte los 66 partidos de la Copa NBA de 2023-24 que cuentan como temporada regular. Con `--games` se elige
+cuáles:
+  - postseason (por defecto): los de playoffs y play-in. Son obligatorios: sin ellos el pipeline falla. Unas 2 horas.
+  - failing: los de temporada regular que en el Silver actual no pasan las dos validaciones de los quintetos o no se
+    han podido reconstruir (`failing_games`): los únicos en los que la rotación cambia algo. Alrededor de una hora; se
+    ejecuta después del pipeline, y luego hay que volver a ejecutar el pipeline.
+  - regular o all: todos los de temporada regular (35.546, más de un día), o todos los partidos.
+
+Cada respuesta completa (del partido pedido y con sus dos equipos) se guarda tal cual en `_cache/` (JSON por partido;
+la descarga se puede cortar y retomar; una respuesta vacía no se guarda, para volver a pedirla) y al final se
+combinan, con todo lo que hay en la caché (también lo de descargas anteriores de otras temporadas) y lo que ya tenían
+los parquet de los partidos que no están en ella, en dos parquet:
   - game_rotation.parquet: una fila por entrada de un jugador (game_id, team_id, person_id, entrada y salida en
     décimas, puntos, pt_diff)
   - team_possessions.parquet: una fila por equipo y partido (game_id, team_id, possessions, pace, minutes)
 y un `download_status.parquet` con el estado de cada consulta (descargada, de la caché, vacía o error; si esta vez
 falla o sale vacía pero Bronze ya tenía sus datos, el estado que tenía). Una respuesta sin la estructura esperada (p.
-ej., un mensaje de error) no es vacía: es un error y se reintenta. Se para tras `MAX_FAILED_GAMES` partidos seguidos
+ej., un mensaje de error) no es vacía: es un error y se reintenta. Vacía es la de un partido sin esos datos: unos pocos
+de temporada regular no tienen posesiones oficiales (`0020300778`). Se para tras `MAX_FAILED_GAMES` partidos seguidos
 con error.
 
-Uso:  python -m src.ingestion.download_nba_rotations [--out DIR] [--cache-dir DIR] [--first 1997] [--last 2026]
+Uso:  python -m src.ingestion.download_nba_rotations [--games postseason|failing|regular|all] [--out DIR]
+                                                     [--cache-dir DIR] [--first 1997] [--last 2026]
 """
 from __future__ import annotations
 
@@ -36,7 +47,8 @@ from src.common import paths
 
 GAMES_CSV = paths.EOIN / "Games.csv"
 OUT_DIR = paths.NBA_API_GAMES
-GAME_TYPES = ("Playoffs", "Play-in Tournament")
+# tipo de partido según el principio de su ID. La final de la Copa NBA (006) no cuenta como temporada regular
+GAME_PREFIXES = {"postseason": ("004", "005"), "regular": ("002",), "all": ("002", "004", "005")}
 PAUSE = 1.0  # segundos entre consultas: stats.nba.com corta si se le pide demasiado rápido
 MAX_FAILED_GAMES = 10  # partidos seguidos con error tras los que se para la descarga
 # fallos que se reintentan: de red o HTTP (requests, que usa nba_api) y respuestas que no se pueden leer (JSON roto o
@@ -56,12 +68,28 @@ def season_of(game_id: str) -> int:
     return (1900 if start >= 46 else 2000) + start + 1
 
 
-def game_ids(games_csv: Path = GAMES_CSV, first: int = 1997, last: int = 2026) -> list[str]:
-    """IDs de los partidos de playoffs y play-in de las temporadas [first, last], de Games.csv de Eoin."""
+def game_ids(games_csv: Path = GAMES_CSV, first: int = 1997, last: int = 2026,
+             games: str = "postseason") -> list[str]:
+    """IDs de los partidos de las temporadas [first, last], de Games.csv de Eoin: los de playoffs y play-in
+    (`postseason`), los de temporada regular (`regular`) o todos (`all`)."""
     rows = duckdb.connect().execute("""SELECT DISTINCT lpad(CAST(gameId AS VARCHAR), 10, '0') AS game_id
-                                       FROM read_csv_auto(?) WHERE list_contains(?, gameType) ORDER BY 1""",
-                                    [games_csv.as_posix(), list(GAME_TYPES)]).fetchall()
-    return [g for (g,) in rows if first <= season_of(g) <= last]
+                                       FROM read_csv_auto(?) ORDER BY 1""", [games_csv.as_posix()]).fetchall()
+    return [g for (g,) in rows if g.startswith(GAME_PREFIXES[games]) and first <= season_of(g) <= last]
+
+
+def failing_games(silver: Path | None = None, first: int = 1997, last: int = 2026) -> list[str]:
+    """IDs de los partidos de temporada regular de las temporadas [first, last] de `silver.games` que en
+    `silver.lineup_stints` no pasan las dos validaciones o no están (no se han podido reconstruir)."""
+    silver = silver or paths.SILVER_DIR
+    games, stints = silver / "games.parquet", silver / "lineup_stints.parquet"
+    for path in (games, stints):
+        if not path.exists():
+            raise FileNotFoundError(f"Falta {path}: ejecuta antes `python -m src.pipeline --layer silver`")
+    rows = duckdb.connect().execute("""
+        SELECT game_id FROM read_parquet(?) WHERE season_type = 'regular' AND season BETWEEN ? AND ?
+        EXCEPT SELECT game_id FROM read_parquet(?) WHERE game_validated AND possessions_validated
+        ORDER BY 1""", [games.as_posix(), first, last, stints.as_posix()]).fetchall()
+    return [g for (g,) in rows]
 
 
 def _require(value, kind: type, what: str):
@@ -69,6 +97,12 @@ def _require(value, kind: type, what: str):
     if not isinstance(value, kind):
         raise TypeError(f"{what}: {type(value).__name__} en lugar de {kind.__name__}")
     return value
+
+
+def _object(parent: dict, key: str) -> dict:
+    """El objeto `parent[key]`; vacío si falta o es nulo. Cualquier otro tipo, aunque esté vacío, es un TypeError."""
+    value = parent.get(key)
+    return {} if value is None else _require(value, dict, key)
 
 
 def parse_rotation(data: dict) -> pd.DataFrame:
@@ -87,12 +121,15 @@ def parse_rotation(data: dict) -> pd.DataFrame:
 
 def parse_possessions(data: dict) -> pd.DataFrame:
     """Respuesta de BoxScoreAdvancedV3 → una fila por equipo con sus posesiones oficiales. Sin `boxScoreAdvanced`
-    (p. ej., un mensaje de error) no es una respuesta vacía sino una que no se puede leer: KeyError."""
-    box = _require(data["boxScoreAdvanced"] or {}, dict, "boxScoreAdvanced")
+    (p. ej., un mensaje de error) no es una respuesta vacía sino una que no se puede leer: KeyError. Con los
+    `statistics` nulos (partido sin estadísticas avanzadas) sí es vacía."""
+    if "boxScoreAdvanced" not in data:
+        raise KeyError("boxScoreAdvanced")
+    box = _object(data, "boxScoreAdvanced")
     rows = []
     for side in ("homeTeam", "awayTeam"):
-        team = _require(box.get(side) or {}, dict, side)
-        stats = _require(team.get("statistics") or {}, dict, f"{side}.statistics")
+        team = _object(box, side)
+        stats = _object(team, "statistics")
         if not team.get("teamId") or stats.get("possessions") is None:
             continue
         rows.append({"game_id": box.get("gameId"), "team_id": int(team["teamId"]),
@@ -102,11 +139,20 @@ def parse_possessions(data: dict) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=POSSESSION_COLS)
 
 
+def raw_response(endpoint) -> dict:
+    """El JSON de una consulta de nba_api (creada con `get_request=False`) tal cual. nba_api lo interpreta al recibirlo
+    (`load_response`) y falla con un AttributeError si el partido no tiene estadísticas avanzadas (`0020300778`:
+    `statistics` nulo): aquí no hace falta, porque lo leen `PARSERS`, así que se le quita ese paso."""
+    endpoint.load_response = lambda: None
+    endpoint.get_request()
+    return endpoint.get_dict()
+
+
 def _fetch(kind: str, game_id: str) -> dict:
     from nba_api.stats.endpoints import boxscoreadvancedv3, gamerotation  # import tardío: los tests no lo necesitan
     if kind == "rotation":
-        return gamerotation.GameRotation(game_id=game_id, league_id="00", timeout=60).get_dict()
-    return boxscoreadvancedv3.BoxScoreAdvancedV3(game_id=game_id, timeout=60).get_dict()
+        return raw_response(gamerotation.GameRotation(game_id=game_id, league_id="00", timeout=60, get_request=False))
+    return raw_response(boxscoreadvancedv3.BoxScoreAdvancedV3(game_id=game_id, timeout=60, get_request=False))
 
 
 PARSERS: dict[str, Callable[[dict], pd.DataFrame]] = {"rotation": parse_rotation, "advanced": parse_possessions}
@@ -129,9 +175,10 @@ def complete(kind: str, game_id: str, data: dict) -> pd.DataFrame:
 
 
 def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dict] = _fetch,
-           retries: int = 3, pause: float = PAUSE) -> tuple[dict | None, str]:
+           retries: int = 3, pause: float = PAUSE,
+           check: Callable[[str, str, dict], pd.DataFrame] = complete) -> tuple[dict | None, str]:
     """La respuesta de una consulta, de la caché o descargada (y guardada). Devuelve (respuesta, estado). Solo se
-    guarda una respuesta completa (`complete`), en un fichero temporal que luego se renombra, para que un corte no deje
+    guarda una respuesta completa (`check`), en un fichero temporal que luego se renombra, para que un corte no deje
     en la caché un JSON a medias; una de la caché que no se pueda leer o no esté completa se vuelve a descargar. Una
     vacía (el partido no tiene esos datos) no se guarda, para volver a pedirla la próxima vez. Solo se reintentan los
     fallos de red o HTTP (`RETRY_ERRORS`) y las respuestas incompletas o que no se pueden leer, con esperas
@@ -140,7 +187,7 @@ def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dic
     if path.exists():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if not complete(kind, game_id, data).empty:
+            if not check(kind, game_id, data).empty:
                 return data, "cache"
         except BAD_RESPONSE:
             pass
@@ -154,7 +201,7 @@ def cached(cache: Path, kind: str, game_id: str, fetch: Callable[[str, str], dic
             error = f"{type(exc).__name__}: {str(exc)[:200]}"
             continue
         try:
-            empty = complete(kind, game_id, data).empty
+            empty = check(kind, game_id, data).empty
         except BAD_RESPONSE as exc:
             error = f"respuesta incompleta ({type(exc).__name__}: {str(exc)[:200]})"
             continue
@@ -240,14 +287,18 @@ def download(ids: list[str], out: Path, cache: Path, fetch: Callable[[str, str],
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--games", choices=["postseason", "failing", "regular", "all"], default="postseason",
+                        help="postseason: playoffs y play-in (por defecto); failing: los de temporada regular que no "
+                             "validan en Silver; regular: temporada regular; all: todos")
     parser.add_argument("--out", type=Path, default=OUT_DIR, help="carpeta de los parquet (por defecto, Bronze)")
     parser.add_argument("--cache-dir", type=Path, default=None, help="caché de respuestas (por defecto, OUT/_cache)")
     parser.add_argument("--first", type=int, default=1997, help="primera temporada (año de cierre)")
     parser.add_argument("--last", type=int, default=2026, help="última temporada (año de cierre)")
     args = parser.parse_args(argv)
-    ids = game_ids(GAMES_CSV, args.first, args.last)
+    ids = (failing_games(None, args.first, args.last) if args.games == "failing"
+           else game_ids(GAMES_CSV, args.first, args.last, args.games))
     cache = args.cache_dir or args.out / "_cache"
-    print(f"{len(ids)} partidos de playoffs y play-in ({args.first}-{args.last}) -> {args.out}", flush=True)
+    print(f"{len(ids)} partidos ({args.games}, {args.first}-{args.last}) -> {args.out}", flush=True)
     result = download(ids, args.out, cache)
     print(result["download_status"].groupby(["kind", "status"]).size().to_string())
 

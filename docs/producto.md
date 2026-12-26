@@ -96,6 +96,9 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
   impacto por posesión con lo disponible en su época; +/- desde 1997), ajustada por minutos. Desde 1997 se puede
   añadir como señal el RAPM de la temporada (T-39): por serie no se calcula, porque 4 a 7 partidos dan muy pocas
   posesiones por quinteto.
+- **Partidos de cada serie**: se usan **todos**, también con los quintetos en pista (`fact_lineup_stint`, desde 1997):
+  los 8 partidos de playoffs que no pasan sus validaciones no se filtran, porque su error es mínimo y quitar un partido
+  cambia mucho más la serie (cuáles son y qué falla en cada uno, en `docs/arquitectura_datos.md`, «Comparar series»).
 - **Dificultad de la serie**: fuerza del rival (SRS y % de victorias en temporada regular), localía y ronda.
   Un 4-0 a un rival débil pesa menos que un 4-3 a un rival de 60 victorias.
 - **Datos**: `fact_player_game` + `fact_game.series_id` + `fact_playoff_series` + `obt_team_season`.
