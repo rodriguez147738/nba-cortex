@@ -38,7 +38,8 @@ function columns(q: Query, season: number): Column<Leader>[] {
 function minimums(page: LeadersResponse): string {
   if (page.min_games === null) return 'Entran todos los jugadores.'
   const minutes = page.min_minutes !== null ? ` y ${int(page.min_minutes)} minutos` : ''
-  return `Mínimo para entrar: ${page.min_games} partidos${minutes}.`
+  const without = page.min_off_minutes !== null ? ` (y otros ${int(page.min_off_minutes)} de su equipo sin él)` : ''
+  return `Mínimo para entrar: ${page.min_games} partidos${minutes}${without}.`
 }
 
 // las avanzadas son un promedio o un total, pero no las dos cosas: cada una en su grupo

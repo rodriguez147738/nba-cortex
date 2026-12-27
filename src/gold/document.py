@@ -85,6 +85,20 @@ TABLES = {
                            "Si volvió a un equipo, BBRef junta sus etapas en una fila (Pepe Sánchez 2001: PHI, ATL y PHI → ATL, PHI)."),
     "fact_player_season_shooting": ("1 fila por jugador, temporada y equipo (regular, 1997+)", "season, player_id, team_abbr", "Distribución de tiro por distancia y % asistido."),
     "fact_player_season_pbp": ("1 fila por jugador, temporada y equipo (regular, 1997+)", "season, player_id, team_abbr", "Minutos por posición, on/off y tipos de pérdida o falta."),
+    "fact_player_playoff_on_off": (
+        "1 fila por jugador y playoffs (1997+)", "season, player_id",
+        ("+/- en pista y On-Off por 100 posesiones en los playoffs, calculados con los quintetos (`fact_lineup_stint`, todos "
+         "los partidos), porque la fuente de `fact_player_season_pbp` solo trae la temporada regular. Los mismos nombres y "
+         "fórmulas que allí: `on_court_plus_minus_per_100_poss` = puntos por 100 posesiones de su equipo menos los del "
+         "rival con él en pista; `net_plus_minus_per_100_poss` = eso menos lo mismo sin él (`off_*`), contando todos los "
+         "partidos de su equipo en esos playoffs, también los que no jugó. En temporada regular el cálculo da lo mismo que "
+         "Basketball-Reference (0,2 de diferencia media desde 2001). `on_*` y `off_*`: minutos, puntos y "
+         "posesiones con él y sin él. Nulos si no hubo posesiones de los dos equipos con él en pista; el On-Off, también si "
+         "no las hubo sin él. **Muestras pequeñas**: una estrella descansa tan poco que su On-Off puede salir de 20-100 "
+         "posesiones sin él. Para juntar varios años, hacer la media de sus On-Off con el peso `on_poss * off_poss / "
+         "(on_poss + off_poss)`: sumar las posesiones de todos los años compara con él en un equipo y sin él en otro. "
+         "**Fuga temporal**: es de los playoffs completos; no vale para predecirlos ni para los premios de esa "
+         "temporada, que se votan antes. Solo valen los de años anteriores.")),
     "fact_team_season": ("1 fila por equipo, temporada y tipo", "season, season_type, team_abbr", "Balance, SRS, ratings, ritmo, cuatro factores y totales propios y del rival."),
     "fact_playoff_series": ("1 fila por serie", "series_id", "Ronda (por profundidad del cuadro), ganador, perdedor, resultado y fechas."),
     "fact_award_vote": ("1 fila por votado, premio y temporada", "season, award, player_id", "MVP, ROY, DPOY, SMOY, MIP y Clutch, con cuota de voto y ganador."),
@@ -103,7 +117,8 @@ TABLES = {
                           ("**Tabla para ML (arquetipos)**: totales y promedios por partido (`*_per_g`), avanzadas, por 100 posesiones, "
                            "tiro, posición, bio, premios, salario y playoffs (`po_*`: las mismas estadísticas de jugador que en "
                            "regular; la distribución de tiro por distancia, los tiros asistidos, los minutos por posición y el +/- "
-                           "en pista solo existen en temporada regular). "
+                           "en pista son solo de temporada regular; el +/- en pista de playoffs está en "
+                           "`fact_player_playoff_on_off`). "
                            "Para entrenar: `season_complete AND qualified_500_min` (en la temporada en curso los "
                            "premios son NULL).")),
     "obt_team_season": ("1 fila por equipo y temporada regular", "season, team_abbr",

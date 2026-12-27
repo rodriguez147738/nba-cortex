@@ -147,12 +147,25 @@ describe('jugador', () => {
     const totals = bodyRows(section.getByRole('table', { name: 'Temporada regular, totales (avanzadas)' }))
     expect(cells(totals[totals.length - 1])).toEqual(['Carrera', '18 temporadas', '1123', '41.562', '138,2', '72,6',
       '210,8', '89,4'])
-    // en playoffs no hay +/- en pista: sus columnas desaparecen. La tabla de arriba sigue como estaba
+    // en playoffs, también el +/- y el On-Off, y la nota dice de dónde salen. La tabla de arriba sigue como estaba
     await user.click(section.getByRole('radio', { name: 'Promedios' }))
     await user.click(section.getByRole('radio', { name: 'Playoffs' }))
-    expect(headers().slice(-2)).toEqual(['DBPM', 'BPM'])
-    expect(section.getByText(/ponderada por minutos/)).not.toHaveTextContent('On-Off')  // ni la nota las nombra
+    const playoffs = bodyRows(section.getByRole('table', { name: 'Playoffs (avanzadas)' }))
+    expect(headers().slice(-3)).toEqual(['BPM', '+/-', 'On-Off'])
+    expect(playoffs.map((r) => cells(r).slice(-2))).toEqual([['-1,8', '4,3'], ['-1,8', '4,3']])
+    expect(section.getByText(/calculados con los quintetos de cada partido.*ponderada por minutos \(el \+\/- y el On-Off, por posesiones\)/)).toBeInTheDocument()
     expect(screen.getByRole('table', { name: 'Temporada regular' })).toBeInTheDocument()
+  })
+
+  it('en unos playoffs de antes de 1996-97, ni las columnas del +/- y el On-Off ni la nota sobre ellos', async () => {
+    const none = { on_court_plus_minus_per_100_poss: null, net_plus_minus_per_100_poss: null }
+    mockApi({ '/players/duranke01': { ...durant, seasons: durant.seasons.map((s) => ({ ...s, ...none })),
+      career: durant.career.map((c) => ({ ...c, ...none })) } })
+    renderAt('/jugador/duranke01')
+    const section = within(await screen.findByRole('region', { name: 'Estadísticas avanzadas' }))
+    await userEvent.setup().click(section.getByRole('radio', { name: 'Playoffs' }))
+    expect(section.getAllByRole('columnheader').map((th) => th.textContent).slice(-2)).toEqual(['DBPM', 'BPM'])
+    expect(section.getByText(/ponderada por minutos/)).not.toHaveTextContent(/On-Off|quintetos/)
   })
 
   it('no drafteado y sin premios', async () => {
@@ -529,6 +542,13 @@ describe('líderes', () => {
     expect(fetchMock.mock.calls.map((c) => String(c[0])).at(-1))
       .toBe('/api/v1/leaders/2016?stat=usg_pct&season_type=regular&limit=50&offset=0')
     expect(document.title).toMatch(/^Líderes 2015-16: USG% \(uso\)/)
+  })
+
+  it('el On-Off de playoffs dice los minutos que pide con él y sin él', async () => {
+    mockApi({ '/leaders/2016': { ...ptsLeaders2016, stat: 'net_plus_minus_per_100_poss', season_type: 'playoffs', per: null,
+      min_games: 4, min_minutes: 60, min_off_minutes: 60 } })
+    renderAt('/lideres/2016?stat=net_plus_minus_per_100_poss&tipo=playoffs')
+    expect(await screen.findByText(/Mínimo para entrar: 4 partidos y 60 minutos \(y otros 60 de su equipo sin él\)\./)).toBeInTheDocument()
   })
 
   it('avisa de las que se ordenan de menor a mayor', async () => {

@@ -25,9 +25,10 @@ ADVANCED = [*FROM_TOTALS, *WEIGHTED, *SUMMED]
 # las temporadas en las que se registró: el promedio divide entre los partidos de esas temporadas (Kareem Abdul-Jabbar:
 # robos y tapones desde 1974) y lo que sale de los totales (los porcentajes de tiro, eFG%, TS%, 3PAr, FTr y TOV%), de
 # las temporadas que tienen todos los que usa. El resto de tasas (`WEIGHTED`): media de sus temporadas ponderada por
-# minutos (en las que son por 100 posesiones, una aproximación: Gold no tiene las posesiones de cada jugador). OWS, DWS,
-# WS y VORP: la suma, a una décima como cada temporada (suma valores ya redondeados: puede diferir
-# en una o dos décimas de BBRef; `+ 0` convierte en 0.0 el -0.0 de las décimas que se anulan, como -0.1 - 0.2 + 0.3).
+# minutos (en las que son por 100 posesiones, una aproximación: fact_player_season no tiene las de cada jugador), menos el
+# +/- en pista y el On-Off de playoffs, que pesan por posesiones (`WEIGHTS`). OWS, DWS, WS y VORP: la suma, a una décima
+# como cada temporada (suma valores ya redondeados: puede diferir en una o dos décimas de BBRef; `+ 0` convierte en 0.0
+# el -0.0 de las décimas que se anulan, como -0.1 - 0.2 + 0.3).
 # Solo NBA y BAA: de quien jugó en la ABA (Julius Erving), no es la carrera completa.
 
 
@@ -37,6 +38,22 @@ def _ratio(num: str, den: str, needs: tuple[str, ...]) -> str:
     return f"sum({num}) FILTER (WHERE {where}) / nullif(sum({den}) FILTER (WHERE {where}), 0)"
 
 
+# Peso de cada temporada en la media de una tasa: sus minutos. Las posesiones, donde las hay (el +/- en pista y el On-Off
+# de playoffs). El On-Off compara dos muestras y es tan fiable como la menor: pesa n·m / (n + m), con n posesiones con él
+# y m sin él. Por minutos, unos playoffs sin apenas descanso valdrían como los demás (Stephen Curry: +11,8 en vez de
+# +9,0); sumando las posesiones de todos los años se compararía con él en un equipo y sin él en otro (T.J. Warren, con
+# On-Off positivo en sus tres playoffs, saldría en -2,7).
+WEIGHTS = {
+    "on_court_plus_minus_per_100_poss": "coalesce(s.on_poss, s.mp)",
+    "net_plus_minus_per_100_poss": "coalesce(s.on_poss * s.off_poss / nullif(s.on_poss + s.off_poss, 0), s.mp)",
+}
+
+
+def _weighted(stat: str) -> str:
+    weight = WEIGHTS.get(stat, "s.mp")
+    return _ratio(f"s.{stat} * {weight}", weight, (stat, "mp"))
+
+
 # `s.`: la columna de cada temporada, no el alias de su suma. Va sobre `s`, filas de `PLAYER_SEASONS`.
 CAREER = ", ".join([
     "count(*) AS n_seasons",
@@ -44,7 +61,7 @@ CAREER = ", ".join([
     *(f"{_ratio(f's.{c}', 's.g', (c,))} AS {c}_per_g" for c in PER_GAME),
     *(f"{_ratio(f's.{m}', f's.{a}', (m, a))} AS {m}_pct" for m, a in SHOTS),
     *(f"{_ratio(*formula)} AS {c}" for c, formula in FROM_TOTALS.items()),
-    *(f"{_ratio(f's.{c} * s.mp', 's.mp', (c, 'mp'))} AS {c}" for c in WEIGHTED),
+    *(f"{_weighted(c)} AS {c}" for c in WEIGHTED),
     *(f"round(sum(s.{c}), 1) + 0 AS {c}" for c in SUMMED),
 ])
 # Sin ORDER BY: al ordenar sumas hechas sobre un cruce, DuckDB 2.0.1 falla con algún jugador (Kareem Abdul-Jabbar, Alaa

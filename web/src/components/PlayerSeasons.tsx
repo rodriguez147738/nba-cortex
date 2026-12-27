@@ -143,7 +143,7 @@ interface Table {
   stats: Record<View, Column<StatLine>[]>
   /** La vista con tantas columnas que hay que apretarlas */
   dense?: View
-  note: (view: View, type: SeasonType, hasCareer: boolean) => string
+  note: (view: View, type: SeasonType, hasCareer: boolean, rows: PlayerSeason[]) => string
 }
 
 const both = (intro: Column<PlayerSeason>[], stats: Record<View, Column<StatLine>[]>): Table['columns'] => ({
@@ -156,15 +156,19 @@ traspasados tienen una fila con el total de la temporada y otra por equipo.${has
 BAA), cada dato cuenta solo las temporadas en las que se registró (los robos y los tapones, desde 1973-74).' : ''}`,
 }
 
-function advancedNote(view: View, type: SeasonType, hasCareer: boolean): string {
+function advancedNote(view: View, type: SeasonType, hasCareer: boolean, rows: PlayerSeason[]): string {
   if (view === 'totals') {
     return 'Solo las que se pueden sumar; el resto, en Promedios.' + (hasCareer
       ? ' La carrera es la suma de sus temporadas (solo NBA y BAA; el VORP, desde 1973-74).' : '')
   }
-  const since = type === 'regular' ? ' (el +/- y el On-Off, desde 1996-97)' : ''  // en playoffs no existen
-  return 'Los Win Shares (OWS, DWS y WS) y el VORP se acumulan durante la temporada: están en Totales.' + (hasCareer
+  // en playoffs no los publica la fuente: se dice de dónde salen, a quien los tenga
+  const ours = type === 'playoffs' && rows.some((s) => s.on_court_plus_minus_per_100_poss !== null)
+  const since = type === 'regular' ? ' (el +/- y el On-Off, desde 1996-97)' : ''
+  return 'Los Win Shares (OWS, DWS y WS) y el VORP se acumulan durante la temporada: están en Totales.' + (ours
+    ? ' El +/- y el On-Off de los playoffs, desde 1996-97, están calculados con los quintetos de cada partido; el On-Off \
+compara con lo que hace su equipo mientras él no juega, a veces muy pocos minutos.' : '') + (hasCareer
     ? ` En la carrera, cada dato cuenta solo las temporadas en las que se registró${since}, y los que no salen de los \
-totales son la media de sus temporadas ponderada por minutos.` : '')
+totales son la media de sus temporadas ponderada por minutos${ours ? ' (el +/- y el On-Off, por posesiones)' : ''}.` : '')
 }
 
 const ADVANCED: Table = {
@@ -182,6 +186,7 @@ function SeasonStats({ p, table }: { p: PlayerDetail; table: Table }) {
   const [type, setType] = useState<SeasonType>(hasRegular ? 'regular' : 'playoffs')
   const [view, setView] = useState<View>('per_game')
   const career = p.career.find((c) => c.season_type === type)
+  const rows = p.seasons.filter((s) => s.season_type === type)
   return (
     <section aria-labelledby={id}>
       <div className="section-head">
@@ -197,10 +202,10 @@ function SeasonStats({ p, table }: { p: PlayerDetail; table: Table }) {
           )}
         </div>
       </div>
-      <p className="section-note">{note(view, type, career !== undefined)}</p>
+      <p className="section-note">{note(view, type, career !== undefined, rows)}</p>
       <StatTable
         caption={`${type === 'regular' ? 'Temporada regular' : 'Playoffs'}${view === 'totals' ? ', totales' : ''}${of}`}
-        hideCaption dense={dense === view} columns={columns[view]} rows={p.seasons.filter((s) => s.season_type === type)}
+        hideCaption dense={dense === view} columns={columns[view]} rows={rows}
         sortable={false} rowKey={(s) => `${s.season}-${s.season_type}-${s.stint}`}
         rowClassName={(s) => (isTradedTotal(s) ? 'total-row' : isTradedPart(s) ? 'sub-row' : undefined)}
         footer={career && careerRow(stats[view], career)} />

@@ -331,6 +331,43 @@ def test_player_career_survives_the_duckdb_sum_bug(client, player_id):
     assert [c["season_type"] for c in get(client, f"/players/{player_id}")["career"]] == ["regular", "playoffs"]
 
 
+def test_playoff_on_off(client):
+    """+/- en pista y On-Off de playoffs, desde 1997. En la carrera, cada año pesa por sus posesiones con él y sin él:
+    por minutos, Stephen Curry saldría en +11,8 y, sumándolas, T.J. Warren, positivo cada año, en -2,7."""
+    def lines(player_id):
+        body = get(client, f"/players/{player_id}")
+        seasons = {s["season"]: s for s in body["seasons"] if s["season_type"] == "playoffs"}
+        return seasons, next(c for c in body["career"] if c["season_type"] == "playoffs")
+
+    def values(line):
+        return tuple(None if line[c] is None else round(line[c], 1)
+                     for c in ("on_court_plus_minus_per_100_poss", "net_plus_minus_per_100_poss"))
+
+    lebron, _ = lines("jamesle01")
+    assert values(lebron[2016]) == (13.3, 19.0)
+    curry, career = lines("curryst01")
+    assert values(curry[2017]) == (18.5, 20.6) and values(career) == (7.4, 9.0)
+    warren, career = lines("warretj01")
+    years = [s["net_plus_minus_per_100_poss"] for s in warren.values()]
+    assert len(years) == 3 and 0 < min(years) <= career["net_plus_minus_per_100_poss"] <= max(years)
+    jordan, _ = lines("jordami01")
+    assert values(jordan[1998]) == (10.1, 15.6) and values(jordan[1996]) == (None, None)
+    assert values(lines("abdulka01")[1]) == (None, None)
+
+
+def test_playoff_on_off_leaders_need_minutes_without_the_player(client):
+    """2001: con 28 posesiones de Indiana sin Reggie Miller en toda la serie, su On-Off (+49,1) sería el mejor."""
+    url = "/leaders/2001?season_type=playoffs&limit=500&stat="
+    net = get(client, url + "net_plus_minus_per_100_poss")
+    assert (net["min_games"], net["min_minutes"], net["min_off_minutes"]) == (4, 60, 60)
+    assert net["items"][0]["player_id"] == "duncati01"
+    assert "millere01" not in {i["player_id"] for i in net["items"]}
+    on = get(client, url + "on_court_plus_minus_per_100_poss")
+    assert on["min_off_minutes"] is None and "millere01" in {i["player_id"] for i in on["items"]}
+    detail = get(client, "/leaders/1996?season_type=playoffs&stat=net_plus_minus_per_100_poss", 422)["detail"]
+    assert "no se registraba en esa época" in detail[0]["msg"]
+
+
 @pytest.mark.parametrize(("player_id", "draft"), [
     ("vildolu01", (None, None, None)), ("scolafr01", (None, None, None)),  # -1 en Gold
     ("mccontj01", (None, None, None)),  # 2015, 0, -1: no drafteado

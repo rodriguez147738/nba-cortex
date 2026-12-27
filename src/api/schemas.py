@@ -217,8 +217,9 @@ class StatLine(BaseModel):
     obpm: float | None
     dbpm: float | None
     bpm: float | None
-    # solo en temporada regular, desde 1997: diferencia de puntos de su equipo por 100 posesiones con él en pista, y esa
-    # diferencia menos la de su equipo sin él (positivo: el equipo va mejor con él)
+    # desde 1997: diferencia de puntos de su equipo por 100 posesiones con él en pista, y esa diferencia menos la de su
+    # equipo sin él (positivo: el equipo va mejor con él). En playoffs no son de Basketball-Reference: salen de los
+    # quintetos de cada partido
     on_court_plus_minus_per_100_poss: float | None
     net_plus_minus_per_100_poss: float | None
     # ... y acumuladas, que se suman de temporada en temporada
@@ -585,3 +586,5 @@ class LeadersPage(Page[Leader]):
     min_games: int | None = Field(description="Mínimo de partidos aplicado; null si no se aplica")
     min_minutes: int | None = Field(description="Mínimo de minutos de las tasas; null en el resto y hasta 1951, cuando "
                                                 "no se registraban")
+    min_off_minutes: int | None = Field(description="Mínimo de minutos de su equipo sin él, solo en el On-Off de "
+                                                    "playoffs (net_plus_minus_per_100_poss)")

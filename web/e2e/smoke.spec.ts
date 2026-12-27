@@ -82,6 +82,19 @@ test('jugador: las avanzadas de Kareem en su tabla, sin desplazarla, en promedio
   expect(errors).toEqual([])
 })
 
+test('el +/- y el On-Off de los playoffs, en la ficha y en los líderes', async ({ page }) => {
+  await page.goto('/jugador/jamesle01')
+  const advanced = page.getByRole('region', { name: 'Estadísticas avanzadas', exact: true })
+  await advanced.getByText('Playoffs', { exact: true }).click()
+  const row2016 = advanced.getByRole('row', { name: /^2015-16/ })
+  await expect(row2016.getByRole('cell').nth(-2)).toHaveText('13,3')
+  await expect(row2016.getByRole('cell').last()).toHaveText('19,0')
+  await expect(advanced.getByText(/calculados con los quintetos/)).toBeVisible()
+  await page.goto('/lideres/2016?stat=net_plus_minus_per_100_poss&tipo=playoffs')
+  await expect(page.getByText(/y otros 60 de su equipo sin él/)).toBeVisible()
+  await expect(page.getByRole('row').nth(1)).toContainText('Paul George')
+})
+
 test('líderes: una avanzada de promedio, otra de total y una que lidera el valor más bajo', async ({ page }) => {
   await page.goto('/lideres/2016')
   const stat = page.getByRole('combobox', { name: 'Estadística' })

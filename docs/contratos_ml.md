@@ -27,7 +27,8 @@ Una variable solo vale si se conocía **antes** de lo que se predice:
   Su validación depende del cierre de temporada. Los anotados recuperados (`fg`, `fg3`, `ft`) se validan
   en el propio partido y se conservan. Se filtra antes de calcular posesiones, medias y diferencias.
 - **Prohibido como variable**: `series_id` (contiene al ganador: `2018-R3-GSW-HOU`), `fact_playoff_series`
-  (resultado, `games`, fechas de fin) y cualquier columna del propio partido (marcador, `home_win`).
+  (resultado, `games`, fechas de fin), `fact_player_playoff_on_off` de la misma temporada (es de los playoffs completos:
+  ni para predecirlos ni para sus premios) y cualquier columna del propio partido (marcador, `home_win`).
 - **Ausencias**: Gold no guarda cuándo se comunicó cada baja, así que la ausencia de un partido **nunca** es
   variable de ese mismo partido. Solo valen las de partidos anteriores: "baja conocida" = el jugador faltó al partido
   anterior de su equipo por `category ∈ {injury_illness, suspension, personal, not_with_team}` (la categoría manda
