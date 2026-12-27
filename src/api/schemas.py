@@ -217,11 +217,16 @@ class StatLine(BaseModel):
     obpm: float | None
     dbpm: float | None
     bpm: float | None
-    # desde 1997: diferencia de puntos de su equipo por 100 posesiones con él en pista, y esa diferencia menos la de su
-    # equipo sin él (positivo: el equipo va mejor con él). En playoffs no son de Basketball-Reference: salen de los
-    # quintetos de cada partido
-    on_court_plus_minus_per_100_poss: float | None
-    net_plus_minus_per_100_poss: float | None
+    on_court_plus_minus_per_100_poss: float | None = Field(
+        description="+/- en pista: puntos por 100 posesiones de su equipo menos los del rival con él en pista. Desde 1997; "
+                    "en temporada regular, de Basketball-Reference, y en playoffs, calculado con los quintetos. En la "
+                    "carrera de playoffs, media de sus años ponderada por sus posesiones en pista (la de temporada "
+                    "regular, por minutos)")
+    net_plus_minus_per_100_poss: float | None = Field(
+        description="On-Off: el +/- en pista menos lo mismo con su equipo sin él (positivo: el equipo va mejor con él). "
+                    "Mismas fuentes que on_court_plus_minus_per_100_poss. En la carrera de playoffs, media de sus años "
+                    "con peso n * m / (n + m), con n posesiones con él y m sin él (la de temporada regular, por "
+                    "minutos). En playoffs sale a menudo de muy pocas posesiones")
     # ... y acumuladas, que se suman de temporada en temporada
     ows: float | None
     dws: float | None
@@ -244,7 +249,8 @@ class PlayerCareer(StatLine):
     """Carrera en un tipo de temporada: la suma de la fila total de cada temporada (de un traspasado, la TOT), también
     la de la temporada en curso tal y como esté. Cada dato cuenta solo las temporadas en las que se registró: el
     promedio divide entre sus partidos, y los porcentajes de tiro, eFG%, TS%, 3PAr, FTr y TOV% salen de los totales.
-    OWS, DWS, WS y VORP: la suma, a una décima. El resto de avanzadas: media de sus temporadas ponderada por minutos."""
+    OWS, DWS, WS y VORP: la suma, a una décima. El resto de avanzadas: media de sus temporadas ponderada por minutos,
+    salvo el +/- en pista y el On-Off de playoffs, ponderados por posesiones (ver cada campo)."""
     season_type: str
     n_seasons: int
 
@@ -587,4 +593,6 @@ class LeadersPage(Page[Leader]):
     min_minutes: int | None = Field(description="Mínimo de minutos de las tasas; null en el resto y hasta 1951, cuando "
                                                 "no se registraban")
     min_off_minutes: int | None = Field(description="Mínimo de minutos de su equipo sin él, solo en el On-Off de "
-                                                    "playoffs (net_plus_minus_per_100_poss)")
+                                                    "playoffs (net_plus_minus_per_100_poss). En esa y en el +/- en pista "
+                                                    "de playoffs, los minutos son los de los quintetos, no el mp de la "
+                                                    "fila")

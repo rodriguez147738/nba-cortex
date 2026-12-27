@@ -66,7 +66,7 @@ PLAYER_SEASONS = f"""(
            coalesce(b.on_court_plus_minus_per_100_poss, o.on_court_plus_minus_per_100_poss)
                AS on_court_plus_minus_per_100_poss,
            coalesce(b.net_plus_minus_per_100_poss, o.net_plus_minus_per_100_poss) AS net_plus_minus_per_100_poss,
-           o.off_minutes, o.on_poss, o.off_poss
+           o.on_minutes, o.off_minutes, o.on_poss, o.off_poss
     FROM fact_player_season s
     LEFT JOIN fact_player_season_pbp b
       ON s.season_type = 'regular' AND b.season = s.season AND b.player_id = s.player_id AND b.team_abbr = s.team_abbr

@@ -358,12 +358,14 @@ de tiro), se leen directamente de Bronze con DuckDB.
   - Cuenta: puntos por 100 posesiones de su equipo menos los del rival con él en pista, y eso menos lo mismo sin él. «Sin
     él» son todos los demás minutos de su equipo en esos playoffs, también los partidos que no jugó, como en BBRef: con
     solo los partidos que jugó, el On-Off se aleja de los suyos.
-  - Comprobado en temporada regular, donde están los dos (500 minutos o más): 0,2 puntos de diferencia media desde 2001.
+  - Comprobado en temporada regular, donde están los dos: desde 2001, 0,2 puntos de diferencia media con 500 minutos o
+    más y 0,6 con menos.
     En 1997-2000 la fuente es menos precisa: un tercio de los jugadores difiere en más de 1 punto y algunos, en más de 10
     (Chris Morris, UTA 1998: -14,7 en BBRef, con +8 puntos en todo el año en su box score, que es lo que nos sale).
   - En playoffs, todos los partidos, sin filtrar por las validaciones (ver «Comparar series de playoffs»): el +/- total
     coincide con el del box score en 6.078 de los 6.098 jugadores, y en los demás difiere en 1 o 2 puntos.
-  - Es ruidoso: las estrellas descansan muy poco y en una serie corta el «sin él» puede ser de 20-100 posesiones.
+  - Es ruidoso: las estrellas descansan muy poco y en una serie corta el «sin él» puede ser de 20-100 posesiones; y un
+    suplente puede jugar solo unas pocas (Austin Croshere, 1999: +400 con una).
   - Varios años (la carrera de la API): media de sus On-Off con el peso `on_poss * off_poss / (on_poss + off_poss)`. Por
     minutos, unos playoffs sin apenas descanso valdrían como los demás; sumando las posesiones de todos los años se
     compararía con él en un equipo y sin él en otro (T.J. Warren, positivo en sus tres playoffs, saldría negativo).

@@ -15,7 +15,9 @@ Las tasas son por minuto o por posesión: además exigen 15 minutos por cada par
 2016, 60 en playoffs). Sin ese mínimo, en playoffs lideraban jugadores de minutos de la basura (Aaron Holiday, BPM
 +49,1 en 20 minutos en 2022). Hasta 1951 no se registraban los minutos: esas temporadas solo tienen el de partidos.
 El On-Off compara con los minutos de su equipo sin él, así que en playoffs pide los mismos también sin él: si no, Reggie
-Miller lideraría 2001 con 28 posesiones de su equipo sin él. En temporada regular sobran siempre.
+Miller lideraría 2001 con 28 posesiones de su equipo sin él. En temporada regular sobran siempre. En playoffs, los
+minutos de estas dos se cuentan en los quintetos de los que salen, no en los de BBRef, redondeados: Ansu Sesay, con 60
+minutos en BBRef y 59,3 en pista, lideraría 2002.
 """
 from __future__ import annotations
 
@@ -33,12 +35,11 @@ from src.api.schemas import LeadersPage
 router = APIRouter(tags=["líderes"])
 
 COUNTING = {"pts", "trb", "orb", "drb", "ast", "stl", "blk", "tov", "fg", "fg3", "ft", "mp"}
-ON_OFF = "net_plus_minus_per_100_poss"
+ON_COURT, ON_OFF = "on_court_plus_minus_per_100_poss", "net_plus_minus_per_100_poss"
 LOWEST_FIRST = {"def_rtg", "tov_pct"}   # cuanto más bajo, mejor
 # tasas: necesitan el mínimo de partidos y de minutos
 RATE = {"per", "ts_pct", "efg_pct", "fg3a_rate", "fta_rate", "orb_pct", "drb_pct", "trb_pct", "ast_pct", "stl_pct",
-        "blk_pct", "usg_pct", "off_rtg", "ws_per_48", "obpm", "dbpm", "bpm", "on_court_plus_minus_per_100_poss", ON_OFF,
-        *LOWEST_FIRST}
+        "blk_pct", "usg_pct", "off_rtg", "ws_per_48", "obpm", "dbpm", "bpm", ON_COURT, ON_OFF, *LOWEST_FIRST}
 ACCUMULATED = {"ows", "dws", "ws", "vorp"}  # acumulados de la temporada: sin mínimo
 STATS = sorted(COUNTING | RATE | ACCUMULATED)
 # lista cerrada: aparece en /openapi.json (y en los argumentos tipados del MCP) y FastAPI rechaza el resto con 422
@@ -98,19 +99,21 @@ def leaders(season: Annotated[int, Path(ge=1947, le=2100)],
         value, used_per = stat, None
         minimum = games if stat in RATE else None
         minutes = RATE_MINUTES_PER_GAME * games if stat in RATE and recorded["minutes"] else None
-    off_minutes = minutes if stat == ON_OFF and season_type == "playoffs" else None
+    from_lineups = season_type == "playoffs" and stat in (ON_COURT, ON_OFF)
+    off_minutes = minutes if from_lineups and stat == ON_OFF else None
     ascending = stat in LOWEST_FIRST
 
     filters, params = "", [season, season_type, season, season_type]
     if minimum:
         filters, params = filters + " AND g >= ?", [*params, minimum]
     if minutes:
-        filters, params = filters + " AND mp >= ?", [*params, minutes]
+        filters, params = filters + f" AND {'on_minutes' if from_lineups else 'mp'} >= ?", [*params, minutes]
     if off_minutes:
         filters, params = filters + " AND off_minutes >= ?", [*params, off_minutes]
     base = f"""
         WITH tot AS (
-            SELECT player_id, player_name, team_abbr, g, mp, off_minutes, {value} AS value FROM {PLAYER_SEASONS}
+            SELECT player_id, player_name, team_abbr, g, mp, on_minutes, off_minutes, {value} AS value
+            FROM {PLAYER_SEASONS}
             WHERE season = ? AND season_type = ? AND is_season_total AND g > 0
         ), teams AS (  -- equipos de un traspasado en el orden de BBRef (stint 1, 2…)
             SELECT player_id, list(team_abbr ORDER BY stint) AS teams FROM fact_player_season

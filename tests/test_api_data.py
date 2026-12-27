@@ -364,6 +364,10 @@ def test_playoff_on_off_leaders_need_minutes_without_the_player(client):
     assert "millere01" not in {i["player_id"] for i in net["items"]}
     on = get(client, url + "on_court_plus_minus_per_100_poss")
     assert on["min_off_minutes"] is None and "millere01" in {i["player_id"] for i in on["items"]}
+    # 2002: Ansu Sesay tiene 60 minutos en Basketball-Reference, pero 59,3 en pista: no llega al mínimo
+    for stat in ("on_court_plus_minus_per_100_poss", "net_plus_minus_per_100_poss"):
+        first = get(client, f"/leaders/2002?season_type=playoffs&limit=1&stat={stat}")["items"][0]
+        assert first["player_id"] == "livinra01"
     detail = get(client, "/leaders/1996?season_type=playoffs&stat=net_plus_minus_per_100_poss", 422)["detail"]
     assert "no se registraba en esa época" in detail[0]["msg"]
 

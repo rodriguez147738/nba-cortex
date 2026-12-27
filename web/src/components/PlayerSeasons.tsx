@@ -165,8 +165,8 @@ function advancedNote(view: View, type: SeasonType, hasCareer: boolean, rows: Pl
   const ours = type === 'playoffs' && rows.some((s) => s.on_court_plus_minus_per_100_poss !== null)
   const since = type === 'regular' ? ' (el +/- y el On-Off, desde 1996-97)' : ''
   return 'Los Win Shares (OWS, DWS y WS) y el VORP se acumulan durante la temporada: están en Totales.' + (ours
-    ? ' El +/- y el On-Off de los playoffs, desde 1996-97, están calculados con los quintetos de cada partido; el On-Off \
-compara con lo que hace su equipo mientras él no juega, a veces muy pocos minutos.' : '') + (hasCareer
+    ? ' El +/- y el On-Off de los playoffs, desde 1996-97, están calculados con los quintetos de cada partido; con muy \
+pocos minutos en pista, o de descanso en el On-Off, salen valores muy extremos.' : '') + (hasCareer
     ? ` En la carrera, cada dato cuenta solo las temporadas en las que se registró${since}, y los que no salen de los \
 totales son la media de sus temporadas ponderada por minutos${ours ? ' (el +/- y el On-Off, por posesiones)' : ''}.` : '')
 }

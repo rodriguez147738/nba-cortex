@@ -57,6 +57,11 @@ def test_on_off_is_null_without_possessions_to_compare():
     assert pd.isna(seconds.on_court_plus_minus_per_100_poss) and pd.isna(seconds.net_plus_minus_per_100_poss)
 
 
+def test_on_off_only_accepts_known_season_types():
+    with pytest.raises(ValueError, match="season_type desconocido"):
+        on_off_sql("playoffs' OR '1'='1")
+
+
 def test_on_off_ignores_players_without_a_crossed_id_and_separates_teams():
     """Un jugador sin cruce (ID nulo) no crea una fila, pero su tramo cuenta para el equipo; y las filas van por equipo."""
     table = _on_off([_stint("1", ["a", "b", "c", "d", None], "vwxyz", 10, 8, 10, 10, 5),

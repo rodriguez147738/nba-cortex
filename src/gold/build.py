@@ -126,12 +126,19 @@ LEFT JOIN silver('playoff_series') s
 """
 
 
+SEASON_TYPES = ("regular", "playoffs", "play_in")
+
+
 def on_off_sql(season_type: str) -> str:
     """+/- en pista y On-Off por 100 posesiones de cada jugador y equipo en un tipo de temporada, con los quintetos
     (fact_lineup_stint) y las fórmulas de Basketball-Reference: el rating ofensivo de su equipo menos el del rival con él
     en pista, y esa diferencia menos la misma sin él. Sin él cuentan todos los partidos de su equipo, también los que no
-    jugó. En temporada regular da lo mismo que fact_player_season_pbp (0,2 de diferencia media desde 2001; en 1997-2000
-    esa fuente es menos precisa): así se comprueba en los tests. Gold solo guarda los playoffs, que esa fuente no trae."""
+    jugó. En temporada regular da casi lo mismo que fact_player_season_pbp (desde 2001, 0,2 puntos de diferencia media con
+    500 minutos o más y 0,6 con menos; en 1997-2000 esa fuente es menos precisa): así se comprueba en los tests. Gold
+    solo guarda los playoffs, que esa fuente no trae."""
+    if season_type not in SEASON_TYPES:  # va escrito en el SQL: solo los de esta lista
+        raise ValueError(f"season_type desconocido: {season_type!r}")
+
     def side(own: str, opp: str) -> str:
         five = ", ".join(f"{own}_player_{k}" for k in range(1, 6))
         return f"""SELECT season, {own}_team_abbr AS team_abbr, [{five}] AS five, duration_seconds AS seconds,
