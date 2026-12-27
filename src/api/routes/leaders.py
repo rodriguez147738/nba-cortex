@@ -63,7 +63,8 @@ def leaders(season: Annotated[int, Path(ge=1947, le=2100)],
                                    Query(description="El play-in no tiene estadísticas de temporada agregadas "
                                                      "(sí box scores de cada partido)")] = "regular"):
     """Clasificación de jugadores en una estadística. Traspasados: su temporada completa y sus equipos reales, en el
-    orden en que jugó con ellos."""
+    orden en que jugó con ellos. En `def_rtg` y `tov_pct` lidera el valor más bajo; en el resto, el más alto.
+    `on_court_plus_minus_per_100_poss` y `net_plus_minus_per_100_poss` solo existen en temporada regular, desde 1997."""
     stat = stat.value  # nombre de columna de la lista blanca: es lo único que entra en el SQL
     info = one(db, "SELECT season_complete FROM dim_season WHERE season = ?", [season],
                not_found=f"No existe la temporada {season}")

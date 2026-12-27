@@ -45,11 +45,23 @@ SEASON_TEAMS = """
                     list(team_abbr) FILTER (WHERE is_season_total)) AS teams
     FROM fact_player_season WHERE season_type = 'regular' GROUP BY season, player_id"""
 
+# Avanzadas que salen de los totales: numerador, denominador y los totales que necesitan. Gold las guarda redondeadas a
+# tres decimales, y ordenar por ellas empataba a jugadores que no lo están (eFG% de 2023: Gafford 73,16 % y Powell
+# 73,23 %). Con números enteros, para que dos cocientes iguales (3/6 y 4/8) sigan empatados.
+FROM_TOTALS = {
+    "efg_pct": ("2 * s.fg + coalesce(s.fg3, 0)", "2 * s.fga", ("fg", "fga")),
+    "ts_pct": ("100 * s.pts", "200 * s.fga + 88 * s.fta", ("pts", "fga", "fta")),
+    "fg3a_rate": ("s.fg3a", "s.fga", ("fg3a", "fga")),
+    "fta_rate": ("s.fta", "s.fga", ("fta", "fga")),
+    "tov_pct": ("100 * s.tov", "100 * s.fga + 44 * s.fta + 100 * s.tov", ("tov", "fga", "fta")),
+}
+_EXACT = ", ".join(f"({num}) / nullif({den}, 0) AS {stat}" for stat, (num, den, _) in FROM_TOTALS.items())
+# sin minutos no hay BPM, aunque la fuente dé uno (Nemanja Nedović, playoffs de 2014: -1000)
+_WITH_MINUTES = ", ".join(f"CASE WHEN s.mp = 0 THEN NULL ELSE s.{c} END AS {c}" for c in ("obpm", "dbpm", "bpm"))
 # Las temporadas de cada jugador con todas sus avanzadas. El +/- con él en pista y su diferencia con el equipo sin él
-# (desde 1997) solo existen en temporada regular. Antes del triple (1980) el eFG% es el porcentaje de tiros de campo: la
-# fuente lo trae así en los playoffs y vacío en la temporada regular.
-PLAYER_SEASONS = """(
-    SELECT s.* REPLACE (CASE WHEN s.season < 1980 THEN s.fg_pct ELSE s.efg_pct END AS efg_pct),
+# (desde 1997) solo existen en temporada regular.
+PLAYER_SEASONS = f"""(
+    SELECT s.* REPLACE ({_EXACT}, {_WITH_MINUTES}),
            b.on_court_plus_minus_per_100_poss, b.net_plus_minus_per_100_poss
     FROM fact_player_season s LEFT JOIN fact_player_season_pbp b
       ON s.season_type = 'regular' AND b.season = s.season AND b.player_id = s.player_id AND b.team_abbr = s.team_abbr)"""

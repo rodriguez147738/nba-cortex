@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Page[T](BaseModel):
@@ -196,7 +196,8 @@ class StatLine(BaseModel):
     fg_pct: float | None
     fg3_pct: float | None
     ft_pct: float | None
-    # avanzadas de Basketball-Reference: tasas (los porcentajes, de 0 a 1)...
+    # avanzadas de Basketball-Reference: tasas (los porcentajes, en escala decimal: 1 = 100 %, y algunos lo superan,
+    # como el eFG% de quien solo mete triples)...
     per: float | None
     ts_pct: float | None
     efg_pct: float | None
@@ -578,7 +579,9 @@ class LeadersPage(Page[Leader]):
     season: int
     season_type: str
     stat: str
-    per: str | None  # None en las avanzadas, que ya son una tasa o un acumulado de la temporada
-    ascending: bool  # true si lidera el valor más bajo (def_rtg, tov_pct)
-    min_games: int | None  # mínimo de partidos aplicado (None si no se aplica)
-    min_minutes: int | None  # mínimo de minutos de las tasas; None en el resto y hasta 1951 (no se registraban)
+    per: str | None = Field(description="game o total; null en las avanzadas, que ya son una tasa o un acumulado de la "
+                                        "temporada")
+    ascending: bool = Field(description="true si lidera el valor más bajo (def_rtg, tov_pct)")
+    min_games: int | None = Field(description="Mínimo de partidos aplicado; null si no se aplica")
+    min_minutes: int | None = Field(description="Mínimo de minutos de las tasas; null en el resto y hasta 1951, cuando "
+                                                "no se registraban")

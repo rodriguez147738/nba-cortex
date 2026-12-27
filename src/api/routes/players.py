@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query
 
 from src.api.db import one, rows, scalar
-from src.api.routes import NOT_FOUND, PLAYER_SEASONS, Db, PageParams, invalid
+from src.api.routes import FROM_TOTALS, NOT_FOUND, PLAYER_SEASONS, Db, PageParams, invalid
 from src.api.schemas import Page, PlayerDetail, PlayerSearchItem
 from src.common.text import SPECIAL_LETTERS
 
@@ -19,18 +19,19 @@ TOTALS = ["g", "gs", "mp", "fg", "fga", "fg3", "fg3a", "ft", "fta", "trb", "ast"
 SUMMED = ["ows", "dws", "ws", "vorp"]
 WEIGHTED = ["per", "orb_pct", "drb_pct", "trb_pct", "ast_pct", "stl_pct", "blk_pct", "usg_pct", "ws_per_48", "obpm",
             "dbpm", "bpm", "off_rtg", "def_rtg", "on_court_plus_minus_per_100_poss", "net_plus_minus_per_100_poss"]
-ADVANCED = ["efg_pct", "ts_pct", "fg3a_rate", "fta_rate", "tov_pct", *WEIGHTED, *SUMMED]
+ADVANCED = [*FROM_TOTALS, *WEIGHTED, *SUMMED]
 # Carrera en un tipo de temporada: la suma de la fila total de cada temporada (de un traspasado, la TOT, no sus
 # equipos), también la de la temporada en curso tal y como esté. Como en Basketball-Reference, cada dato cuenta solo
 # las temporadas en las que se registró: el promedio divide entre los partidos de esas temporadas (Kareem Abdul-Jabbar:
 # robos y tapones desde 1974) y lo que sale de los totales (los porcentajes de tiro, eFG%, TS%, 3PAr, FTr y TOV%), de
 # las temporadas que tienen todos los que usa. El resto de tasas (`WEIGHTED`): media de sus temporadas ponderada por
-# minutos. OWS, DWS, WS y VORP: la suma, a una décima como cada temporada (suma valores ya redondeados: puede diferir
+# minutos (en las que son por 100 posesiones, una aproximación: Gold no tiene las posesiones de cada jugador). OWS, DWS,
+# WS y VORP: la suma, a una décima como cada temporada (suma valores ya redondeados: puede diferir
 # en una o dos décimas de BBRef; `+ 0` convierte en 0.0 el -0.0 de las décimas que se anulan, como -0.1 - 0.2 + 0.3).
 # Solo NBA y BAA: de quien jugó en la ABA (Julius Erving), no es la carrera completa.
 
 
-def _ratio(num: str, den: str, *needs: str) -> str:
+def _ratio(num: str, den: str, needs: tuple[str, ...]) -> str:
     """Cociente de sumas en las temporadas que tienen todos los totales de `needs`; null sin denominador."""
     where = " AND ".join(f"s.{c} IS NOT NULL" for c in needs)
     return f"sum({num}) FILTER (WHERE {where}) / nullif(sum({den}) FILTER (WHERE {where}), 0)"
@@ -40,14 +41,10 @@ def _ratio(num: str, den: str, *needs: str) -> str:
 CAREER = ", ".join([
     "count(*) AS n_seasons",
     *(f"sum(s.{c}) AS {c}" for c in TOTALS),
-    *(f"{_ratio(f's.{c}', 's.g', c)} AS {c}_per_g" for c in PER_GAME),
-    *(f"{_ratio(f's.{m}', f's.{a}', m, a)} AS {m}_pct" for m, a in SHOTS),
-    f"{_ratio('s.fg + 0.5 * coalesce(s.fg3, 0)', 's.fga', 'fg', 'fga')} AS efg_pct",
-    f"{_ratio('s.pts', '2 * (s.fga + 0.44 * s.fta)', 'pts', 'fga', 'fta')} AS ts_pct",
-    f"{_ratio('s.fg3a', 's.fga', 'fg3a', 'fga')} AS fg3a_rate",
-    f"{_ratio('s.fta', 's.fga', 'fta', 'fga')} AS fta_rate",
-    f"{_ratio('s.tov', 's.fga + 0.44 * s.fta + s.tov', 'tov', 'fga', 'fta')} AS tov_pct",
-    *(f"{_ratio(f's.{c} * s.mp', 's.mp', c, 'mp')} AS {c}" for c in WEIGHTED),
+    *(f"{_ratio(f's.{c}', 's.g', (c,))} AS {c}_per_g" for c in PER_GAME),
+    *(f"{_ratio(f's.{m}', f's.{a}', (m, a))} AS {m}_pct" for m, a in SHOTS),
+    *(f"{_ratio(*formula)} AS {c}" for c, formula in FROM_TOTALS.items()),
+    *(f"{_ratio(f's.{c} * s.mp', 's.mp', (c, 'mp'))} AS {c}" for c in WEIGHTED),
     *(f"round(sum(s.{c}), 1) + 0 AS {c}" for c in SUMMED),
 ])
 # Sin ORDER BY: al ordenar sumas hechas sobre un cruce, DuckDB 2.0.1 falla con algún jugador (Kareem Abdul-Jabbar, Alaa

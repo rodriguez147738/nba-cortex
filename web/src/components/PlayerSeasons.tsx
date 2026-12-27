@@ -12,6 +12,7 @@ import { Segmented } from './Tabs'
 type StatLine = Omit<PlayerCareer, 'season_type' | 'n_seasons'>
 type Stat = keyof StatLine
 type View = 'per_game' | 'totals'
+type SeasonType = 'regular' | 'playoffs'
 
 const stat = (key: string, field: Stat, label: string, title: string, format: (x: number | null) => string = num):
   Column<StatLine> => ({ key, label, title, numeric: true, value: (s) => s[field], render: (s) => format(s[field]) })
@@ -142,7 +143,7 @@ interface Table {
   stats: Record<View, Column<StatLine>[]>
   /** La vista con tantas columnas que hay que apretarlas */
   dense?: View
-  note: (view: View, hasCareer: boolean) => string
+  note: (view: View, type: SeasonType, hasCareer: boolean) => string
 }
 
 const both = (intro: Column<PlayerSeason>[], stats: Record<View, Column<StatLine>[]>): Table['columns'] => ({
@@ -150,18 +151,26 @@ const both = (intro: Column<PlayerSeason>[], stats: Record<View, Column<StatLine
 
 const BASIC: Table = {
   id: 'temporadas', title: 'Temporadas', of: '', stats: basic, columns: both([...season, ...ageAndPosition], basic),
-  note: (view, hasCareer) => `${view === 'per_game' ? 'Promedios por partido.' : 'Totales de cada temporada.'} Los \
+  note: (view, _, hasCareer) => `${view === 'per_game' ? 'Promedios por partido.' : 'Totales de cada temporada.'} Los \
 traspasados tienen una fila con el total de la temporada y otra por equipo.${hasCareer ? ' En la carrera (solo NBA y \
 BAA), cada dato cuenta solo las temporadas en las que se registró (los robos y los tapones, desde 1973-74).' : ''}`,
 }
+
+function advancedNote(view: View, type: SeasonType, hasCareer: boolean): string {
+  if (view === 'totals') {
+    return 'Solo las que se pueden sumar; el resto, en Promedios.' + (hasCareer
+      ? ' La carrera es la suma de sus temporadas (solo NBA y BAA; el VORP, desde 1973-74).' : '')
+  }
+  const since = type === 'regular' ? ' (el +/- y el On-Off, desde 1996-97)' : ''  // en playoffs no existen
+  return 'Los Win Shares (OWS, DWS y WS) y el VORP se acumulan durante la temporada: están en Totales.' + (hasCareer
+    ? ` En la carrera, cada dato cuenta solo las temporadas en las que se registró${since}, y los que no salen de los \
+totales son la media de sus temporadas ponderada por minutos.` : '')
+}
+
 const ADVANCED: Table = {
   id: 'avanzadas', title: 'Estadísticas avanzadas', of: ' (avanzadas)', stats: advanced,
   columns: both(season, advanced), dense: 'per_game',
-  note: (view, hasCareer) => (view === 'per_game'
-    ? `Los Win Shares (OWS, DWS y WS) y el VORP se acumulan durante la temporada: están en Totales.${hasCareer ? ' En la \
-carrera, cada dato cuenta solo las temporadas en las que se registró (el +/- y el On-Off, desde 1996-97), y los que no \
-salen de los totales son la media ponderada por minutos.' : ''}`
-    : `Solo las que se pueden sumar; el resto, en Promedios.${hasCareer ? ' La carrera es la suma de sus temporadas.' : ''}`),
+  note: advancedNote,
 }
 
 /** Una tabla de temporadas con la carrera al pie y sus dos selectores: temporada regular o playoffs, y qué vista. */
@@ -170,7 +179,7 @@ function SeasonStats({ p, table }: { p: PlayerDetail; table: Table }) {
   const hasRegular = p.seasons.some((s) => s.season_type === 'regular')
   const hasPlayoffs = p.seasons.some((s) => s.season_type === 'playoffs')
   // hay quien solo jugó playoffs (Luca Vildoza): se empieza por lo que tenga
-  const [type, setType] = useState<'regular' | 'playoffs'>(hasRegular ? 'regular' : 'playoffs')
+  const [type, setType] = useState<SeasonType>(hasRegular ? 'regular' : 'playoffs')
   const [view, setView] = useState<View>('per_game')
   const career = p.career.find((c) => c.season_type === type)
   return (
@@ -188,7 +197,7 @@ function SeasonStats({ p, table }: { p: PlayerDetail; table: Table }) {
           )}
         </div>
       </div>
-      <p className="section-note">{note(view, career !== undefined)}</p>
+      <p className="section-note">{note(view, type, career !== undefined)}</p>
       <StatTable
         caption={`${type === 'regular' ? 'Temporada regular' : 'Playoffs'}${view === 'totals' ? ', totales' : ''}${of}`}
         hideCaption dense={dense === view} columns={columns[view]} rows={p.seasons.filter((s) => s.season_type === type)}

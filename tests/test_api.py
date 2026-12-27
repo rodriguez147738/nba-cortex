@@ -592,7 +592,7 @@ def test_player_career_sums_full_seasons_and_only_what_was_recorded(tmp_path):
     # cada temporada: el +/- en pista de su fila (nunca en playoffs) y, antes del triple, el eFG% es el % de campo
     assert [(s["season_type"], s["team_abbr"], s["on_court_plus_minus_per_100_poss"], s["efg_pct"])
             for s in body["seasons"]] == [("regular", "BOS", 9.0, 0.5), ("playoffs", "BOS", None, None),
-                                          ("regular", "TOT", 5.0, None), ("regular", "BOS", 50.0, None),
+                                          ("regular", "TOT", 5.0, 0.45), ("regular", "BOS", 50.0, None),
                                           ("regular", "NYK", -50.0, None)]
 
 
@@ -1084,6 +1084,36 @@ def test_leaders_on_off_only_in_the_regular_season(client):
             client, "/leaders/2016", stat=stat, season_type="playoffs")[0]["msg"]
 
 
+def test_leaders_from_totals_rank_by_the_exact_value(tmp_path):
+    """Gold redondea las tasas a tres decimales: 0,7317 y 0,7323 empatarían en 0,732 y mandaría el alfabeto. Un empate
+    de verdad (300 de 600 y 400 de 800, también con tiros libres) sí comparte puesto."""
+    def row(player_id, **kw):
+        return _season_row(player_id, player_id, "GSW", 70, kw.pop("pts", 700), **kw)
+
+    data = {**DATA, "fact_player_season": [
+        row("gaffoda01", fg=7317, fga=10000, efg_pct=0.732), row("poweldw01", fg=7323, fga=10000, efg_pct=0.732),
+        row("tieaaaa01", fg=300, fga=600, fta=70, pts=600, efg_pct=0.5),
+        row("tiebbbb01", fg=600, fga=1200, fta=140, pts=1200, efg_pct=0.5)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        efg = get(c, "/leaders/2016?stat=efg_pct")["items"]
+        ts = get(c, "/leaders/2016?stat=ts_pct")["items"]
+    assert [(i["rank"], i["player_id"]) for i in efg] == [
+        (1, "poweldw01"), (2, "gaffoda01"), (3, "tieaaaa01"), (3, "tiebbbb01")]
+    assert [i["rank"] for i in ts] == [1, 1]
+
+
+def test_no_bpm_without_minutes(tmp_path):
+    """La fuente da un BPM de -1000 a quien jugó un partido sin sumar minutos. El TS% sale de sus tiros y sí vale."""
+    data = {**DATA,
+            "dim_player": [*DATA["dim_player"], {"player_id": "nedovne01", "player_name": "Nemanja Nedović"}],
+            "fact_player_season": [_season_row("nedovne01", "Nemanja Nedović", "GSW", 1, 0, season_type="playoffs", mp=0.0,
+                                               fga=0, fta=2, obpm=-1000.0, dbpm=0.0, bpm=-1000.0, vorp=0.0)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        body = get(c, "/players/nedovne01")
+    for line in (*body["seasons"], *body["career"]):
+        assert (line["obpm"], line["dbpm"], line["bpm"], line["vorp"], line["ts_pct"]) == (None, None, None, 0.0, 0.0)
+
+
 def test_leaders_need_the_stat_of_most_players(tmp_path):
     """Con datos de un solo equipo, su mejor jugador saldría como líder de la liga."""
     names = ["dukeswa01", "russebi01", "pettibo01"]
@@ -1097,8 +1127,8 @@ def test_leaders_need_the_stat_of_most_players(tmp_path):
 
 def test_rate_leaders_without_minutes_only_need_games(tmp_path):
     """Hasta 1951 no se registraban los minutos: exigirlos dejaría vacías las tasas de esas temporadas."""
-    rows = [_season_row("mikange01", "George Mikan", "MNL", 60, 1698, season=1960, mp=None, ts_pct=0.498),
-            _season_row("fewgame01", "Few Games", "MNL", 10, 100, season=1960, mp=None, ts_pct=0.6)]
+    rows = [_season_row("mikange01", "George Mikan", "MNL", 60, 1698, season=1960, mp=None, fga=1403, fta=689),
+            _season_row("fewgame01", "Few Games", "MNL", 10, 100, season=1960, mp=None, fga=70, fta=30)]
     data = {**DATA, "fact_player_season": rows, "fact_team_season": [
         {"season": 1960, "season_type": "regular", "team_abbr": "MNL", "g": 60, "w": 44, "l": 16}]}
     with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:

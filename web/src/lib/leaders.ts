@@ -25,7 +25,7 @@ export function readLeadersQuery(params: URLSearchParams): LeadersQuery {
 
 export function leadersQueryString(q: LeadersQuery): string {
   const params = new URLSearchParams({ stat: q.stat })
-  if (q.per === 'total') params.set('per', 'total')
+  if (STATS[q.stat].kind === 'count' && q.per === 'total') params.set('per', 'total')
   if (q.type === 'playoffs') params.set('tipo', 'playoffs')
   if (q.offset > 0) params.set('desde', String(q.offset))
   return `?${params}`

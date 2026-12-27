@@ -242,6 +242,8 @@ describe('líderes', () => {
   it('la dirección se puede volver a leer', () => {
     const q = { stat: 'blk' as const, per: 'total' as const, type: 'playoffs' as const, offset: 50 }
     expect(readLeadersQuery(new URLSearchParams(leadersQueryString(q)))).toEqual(q)
+    // al pasar de un total a una avanzada, la dirección no arrastra un «total» que no se aplica
+    expect(leadersQueryString({ stat: 'usg_pct', per: 'total', type: 'regular', offset: 0 })).toBe('?stat=usg_pct')
   })
 
   it('decimales según la estadística', () => {

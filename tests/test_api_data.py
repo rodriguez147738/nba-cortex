@@ -548,7 +548,26 @@ def test_leaders_minimum_follows_the_season_length(client, season, minimum):
 ])
 def test_advanced_leaders_2016(client, stat, leader, value):
     first = get(client, f"/leaders/2016?stat={stat}&limit=1")["items"][0]
-    assert (first["player_id"], first["value"]) == (leader, pytest.approx(value))
+    assert (first["player_id"], first["value"]) == (leader, pytest.approx(value, abs=0.0005))
+
+
+@pytest.mark.parametrize(("url", "order"), [
+    ("/leaders/2023?stat=efg_pct&limit=2", ["poweldw01", "gaffoda01"]),                       # 73,23 % y 73,16 %
+    ("/leaders/2004?stat=tov_pct&season_type=playoffs&limit=2", ["hartja01", "nowitdi01"]),   # 4,76 % y 4,82 %
+])
+def test_rounded_ties_do_not_change_the_leader(client, url, order):
+    assert [(i["rank"], i["player_id"]) for i in get(client, url)["items"]] == list(enumerate(order, 1))
+
+
+def test_no_bpm_without_minutes(client):
+    """Nemanja Nedović, un partido y 0 minutos en los playoffs de 2014 (BPM de -1000 en la fuente); de Tyson Chandler en
+    2020 sí vale el TS% de sus dos tiros libres."""
+    def playoffs(player_id, season):
+        return next(s for s in get(client, f"/players/{player_id}")["seasons"]
+                    if (s["season"], s["season_type"]) == (season, "playoffs"))
+
+    assert [playoffs("nedovne01", 2014)[c] for c in ("mp", "obpm", "dbpm", "bpm")] == [0, None, None, None]
+    assert [playoffs("chandty01", 2020)[c] for c in ("mp", "bpm", "ts_pct")] == [0, None, 0]
 
 
 @pytest.mark.parametrize("season", [1956, 1957])

@@ -161,7 +161,7 @@ export const STATS: Record<Stat, StatInfo> = {
   ws_per_48: { label: 'WS/48 (Win Shares por 48 minutos)', kind: 'rate', digits: 3 },
   obpm: { label: 'OBPM (BPM ofensivo)', kind: 'rate', digits: 1 },
   dbpm: { label: 'DBPM (BPM defensivo)', kind: 'rate', digits: 1 },
-  bpm: { label: 'BPM (+/- por 100 posesiones)', kind: 'rate', digits: 1 },
+  bpm: { label: 'BPM (estimado por 100 posesiones)', kind: 'rate', digits: 1 },
   on_court_plus_minus_per_100_poss: { label: '+/- (su equipo con él en pista)', kind: 'rate', digits: 1 },
   net_plus_minus_per_100_poss: { label: 'On-Off (su equipo con él menos sin él)', kind: 'rate', digits: 1 },
   ows: { label: 'OWS (Win Shares ofensivos)', kind: 'cumulative', digits: 1 },

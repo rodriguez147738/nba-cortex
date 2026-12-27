@@ -139,11 +139,11 @@ describe('jugador', () => {
     expect(cells(rates[0])).toEqual(['2022-23', 'Total (2 eq.)', '47', '35,6', '25,9', '67,7', '0,267', '0,387', '1,2',
       '19,5', '10,5', '24,5', '1,0', '3,4', '13,4', '30,7', '123', '113', '0,194', '6,0', '1,2', '7,1', '7,8', '9,1'])
     expect(rates[1]).toHaveClass('sub-row')
-    expect(section.getByText(/En la carrera, cada dato cuenta solo las temporadas en las que se registró \(el \+\/- y el On-Off, desde 1996-97\).*media ponderada por minutos/)).toBeInTheDocument()
+    expect(section.getByText(/En la carrera, cada dato cuenta solo las temporadas en las que se registró \(el \+\/- y el On-Off, desde 1996-97\).*media de sus temporadas ponderada por minutos/)).toBeInTheDocument()
     expect(cells(rates[rates.length - 1]).slice(0, 6)).toEqual(['Carrera', '18 temporadas', '1123', '37,0', '24,6', '61,8'])
     await user.click(section.getByRole('radio', { name: 'Totales' }))
     expect(headers()).toEqual(['Temporada', 'Equipo', 'PJ', 'MIN', 'OWS', 'DWS', 'WS', 'VORP'])
-    expect(section.getByText(/La carrera es la suma de sus temporadas/)).toBeInTheDocument()
+    expect(section.getByText(/La carrera es la suma de sus temporadas \(solo NBA y BAA; el VORP, desde 1973-74\)/)).toBeInTheDocument()
     const totals = bodyRows(section.getByRole('table', { name: 'Temporada regular, totales (avanzadas)' }))
     expect(cells(totals[totals.length - 1])).toEqual(['Carrera', '18 temporadas', '1123', '41.562', '138,2', '72,6',
       '210,8', '89,4'])
@@ -151,6 +151,7 @@ describe('jugador', () => {
     await user.click(section.getByRole('radio', { name: 'Promedios' }))
     await user.click(section.getByRole('radio', { name: 'Playoffs' }))
     expect(headers().slice(-2)).toEqual(['DBPM', 'BPM'])
+    expect(section.getByText(/ponderada por minutos/)).not.toHaveTextContent('On-Off')  // ni la nota las nombra
     expect(screen.getByRole('table', { name: 'Temporada regular' })).toBeInTheDocument()
   })
 
