@@ -5,38 +5,55 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query
 
 from src.api.db import one, rows, scalar
-from src.api.routes import NOT_FOUND, Db, PageParams, invalid
+from src.api.routes import NOT_FOUND, PLAYER_SEASONS, Db, PageParams, invalid
 from src.api.schemas import Page, PlayerDetail, PlayerSearchItem
 from src.common.text import SPECIAL_LETTERS
 
 router = APIRouter(tags=["jugadores"])
 
 PLAYER_ID = Path(pattern=r"^[a-z.'-]{1,12}\d{2}$", description="ID de Basketball-Reference (jamesle01)")
-PER_GAME = ["mp", "pts", "trb", "ast", "stl", "blk"]
+PER_GAME = ["mp", "pts", "trb", "ast", "stl", "blk", "fg", "fga", "fg3", "fg3a", "ft", "fta"]
 SHOTS = [("fg", "fga"), ("fg3", "fg3a"), ("ft", "fta")]
 TOTALS = ["g", "gs", "mp", "fg", "fga", "fg3", "fg3a", "ft", "fta", "trb", "ast", "stl", "blk", "tov", "pf", "pts"]
+# avanzadas que se suman de temporada en temporada, y las que son una tasa sin totales de los que recalcularla
+SUMMED = ["ows", "dws", "ws", "vorp"]
+WEIGHTED = ["per", "orb_pct", "drb_pct", "trb_pct", "ast_pct", "stl_pct", "blk_pct", "usg_pct", "ws_per_48", "obpm",
+            "dbpm", "bpm", "off_rtg", "def_rtg", "on_court_plus_minus_per_100_poss", "net_plus_minus_per_100_poss"]
+ADVANCED = ["efg_pct", "ts_pct", "fg3a_rate", "fta_rate", "tov_pct", *WEIGHTED, *SUMMED]
 # Carrera en un tipo de temporada: la suma de la fila total de cada temporada (de un traspasado, la TOT, no sus
 # equipos), también la de la temporada en curso tal y como esté. Como en Basketball-Reference, cada dato cuenta solo
 # las temporadas en las que se registró: el promedio divide entre los partidos de esas temporadas (Kareem Abdul-Jabbar:
-# robos y tapones desde 1974) y cada porcentaje sale de las temporadas con anotados e intentados. PER y BPM: media de
-# sus temporadas ponderada por minutos. WS y VORP: la suma, a una décima como cada temporada (suma valores ya
-# redondeados: puede diferir en una o dos décimas de BBRef; `+ 0` convierte en 0.0 el -0.0 de las décimas que se
-# anulan, como -0.1 - 0.2 + 0.3). Solo NBA y BAA: de quien jugó en la ABA (Julius Erving), no es la carrera completa.
-# Va sobre `fact_player_season s`.
-_TS = "pts IS NOT NULL AND fga IS NOT NULL AND fta IS NOT NULL"
+# robos y tapones desde 1974) y lo que sale de los totales (los porcentajes de tiro, eFG%, TS%, 3PAr, FTr y TOV%), de
+# las temporadas que tienen todos los que usa. El resto de tasas (`WEIGHTED`): media de sus temporadas ponderada por
+# minutos. OWS, DWS, WS y VORP: la suma, a una décima como cada temporada (suma valores ya redondeados: puede diferir
+# en una o dos décimas de BBRef; `+ 0` convierte en 0.0 el -0.0 de las décimas que se anulan, como -0.1 - 0.2 + 0.3).
+# Solo NBA y BAA: de quien jugó en la ABA (Julius Erving), no es la carrera completa.
+
+
+def _ratio(num: str, den: str, *needs: str) -> str:
+    """Cociente de sumas en las temporadas que tienen todos los totales de `needs`; null sin denominador."""
+    where = " AND ".join(f"s.{c} IS NOT NULL" for c in needs)
+    return f"sum({num}) FILTER (WHERE {where}) / nullif(sum({den}) FILTER (WHERE {where}), 0)"
+
+
+# `s.`: la columna de cada temporada, no el alias de su suma. Va sobre `s`, filas de `PLAYER_SEASONS`.
 CAREER = ", ".join([
     "count(*) AS n_seasons",
-    *(f"sum({c}) AS {c}" for c in TOTALS),
-    *(f"sum({c}) / nullif(sum(g) FILTER (WHERE {c} IS NOT NULL), 0) AS {c}_per_g" for c in PER_GAME),
-    *(f"sum({m}) FILTER (WHERE {a} IS NOT NULL) / nullif(sum({a}) FILTER (WHERE {m} IS NOT NULL), 0) AS {m}_pct"
-      for m, a in SHOTS),
-    (f"sum(pts) FILTER (WHERE {_TS}) "
-     f"/ nullif(2 * (sum(fga) FILTER (WHERE {_TS}) + 0.44 * sum(fta) FILTER (WHERE {_TS})), 0) AS ts_pct"),
-    # `s.mp`: los minutos de cada temporada, no el alias `mp` de su suma
-    *(f"sum(s.{c} * s.mp) / nullif(sum(s.mp) FILTER (WHERE s.{c} IS NOT NULL AND s.mp IS NOT NULL), 0) AS {c}"
-      for c in ("per", "bpm")),
-    *(f"round(sum({c}), 1) + 0 AS {c}" for c in ("ws", "vorp")),
+    *(f"sum(s.{c}) AS {c}" for c in TOTALS),
+    *(f"{_ratio(f's.{c}', 's.g', c)} AS {c}_per_g" for c in PER_GAME),
+    *(f"{_ratio(f's.{m}', f's.{a}', m, a)} AS {m}_pct" for m, a in SHOTS),
+    f"{_ratio('s.fg + 0.5 * coalesce(s.fg3, 0)', 's.fga', 'fg', 'fga')} AS efg_pct",
+    f"{_ratio('s.pts', '2 * (s.fga + 0.44 * s.fta)', 'pts', 'fga', 'fta')} AS ts_pct",
+    f"{_ratio('s.fg3a', 's.fga', 'fg3a', 'fga')} AS fg3a_rate",
+    f"{_ratio('s.fta', 's.fga', 'fta', 'fga')} AS fta_rate",
+    f"{_ratio('s.tov', 's.fga + 0.44 * s.fta + s.tov', 'tov', 'fga', 'fta')} AS tov_pct",
+    *(f"{_ratio(f's.{c} * s.mp', 's.mp', c, 'mp')} AS {c}" for c in WEIGHTED),
+    *(f"round(sum(s.{c}), 1) + 0 AS {c}" for c in SUMMED),
 ])
+# Sin ORDER BY: al ordenar sumas hechas sobre un cruce, DuckDB 2.0.1 falla con algún jugador (Kareem Abdul-Jabbar, Alaa
+# Abdelnaby: «Type INT128 with value 227 can't be cast because the value is out of range»). Se ordena en Python.
+CAREER_QUERY = f"""SELECT season_type, {CAREER} FROM {PLAYER_SEASONS} s
+                   WHERE player_id = ? AND is_season_total GROUP BY season_type"""
 # letras que strip_accents (NFKD) no descompone: las mismas que el cruce de jugadores (T-05), en minúscula
 _FOLD = {letter.lower(): plain.lower() for letter, plain in SPECIAL_LETTERS.items()}
 # Anillos: quién estuvo en la plantilla del campeón en los playoffs (en playoffs, un solo equipo por temporada). Porque
@@ -121,13 +138,11 @@ def player_detail(player_id: Annotated[str, PLAYER_ID], db: Db):
     # stint: 0 la fila TOT y 1, 2… sus equipos en el orden de BBRef; es único por temporada y tipo
     seasons = rows(db, f"""
         SELECT season, season_type, team_abbr, is_season_total, n_teams, stint, age, pos, {", ".join(TOTALS)},
-               {per_game}, fg_pct, fg3_pct, ft_pct, efg_pct, ts_pct, per, ws, bpm, vorp
-        FROM fact_player_season WHERE player_id = ?
+               {per_game}, fg_pct, fg3_pct, ft_pct, {", ".join(ADVANCED)}
+        FROM {PLAYER_SEASONS} WHERE player_id = ?
         ORDER BY season, season_type DESC, stint""", [player_id])
     # la temporada regular y luego los playoffs, como en `seasons`
-    career = rows(db, f"""SELECT season_type, {CAREER} FROM fact_player_season s
-                          WHERE player_id = ? AND is_season_total GROUP BY season_type
-                          ORDER BY season_type DESC""", [player_id])
+    career = sorted(rows(db, CAREER_QUERY, [player_id]), key=lambda c: c["season_type"], reverse=True)
     awards = rows(db, """SELECT season, award, award_share, first_place_votes, COALESCE(winner, FALSE) AS winner
                          FROM fact_award_vote WHERE player_id = ? ORDER BY season, award""", [player_id])
     all_league = rows(db, """SELECT season, selection_type, team_number FROM fact_all_league WHERE player_id = ?

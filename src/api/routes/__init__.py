@@ -45,5 +45,14 @@ SEASON_TEAMS = """
                     list(team_abbr) FILTER (WHERE is_season_total)) AS teams
     FROM fact_player_season WHERE season_type = 'regular' GROUP BY season, player_id"""
 
+# Las temporadas de cada jugador con todas sus avanzadas. El +/- con él en pista y su diferencia con el equipo sin él
+# (desde 1997) solo existen en temporada regular. Antes del triple (1980) el eFG% es el porcentaje de tiros de campo: la
+# fuente lo trae así en los playoffs y vacío en la temporada regular.
+PLAYER_SEASONS = """(
+    SELECT s.* REPLACE (CASE WHEN s.season < 1980 THEN s.fg_pct ELSE s.efg_pct END AS efg_pct),
+           b.on_court_plus_minus_per_100_poss, b.net_plus_minus_per_100_poss
+    FROM fact_player_season s LEFT JOIN fact_player_season_pbp b
+      ON s.season_type = 'regular' AND b.season = s.season AND b.player_id = s.player_id AND b.team_abbr = s.team_abbr)"""
+
 Db = Annotated[duckdb.DuckDBPyConnection, Depends(get_db)]
 PageParams = Annotated[Pagination, Depends(pagination)]

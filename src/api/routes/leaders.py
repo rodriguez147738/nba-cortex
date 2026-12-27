@@ -2,7 +2,8 @@
 
 Lista cerrada de estadísticas (la columna SQL sale de este diccionario, nunca del cliente):
 - de conteo (`pts`, `trb`, `ast`…): `per=game` (promedio, por defecto) o `per=total`;
-- avanzadas que ya son una tasa (`per`, `bpm`, `ws_per_48`) o un acumulado (`ws`, `vorp`): `per` no se aplica.
+- avanzadas que ya son una tasa (`per`, `ts_pct`, `usg_pct`, `bpm`…) o un acumulado (`ows`, `dws`, `ws`, `vorp`): `per`
+  no se aplica. En `def_rtg` y `tov_pct` lidera el valor más bajo, como en Basketball-Reference.
 
 Mínimo de partidos (promedios y tasas): en temporada regular, el 70 % de los partidos del equipo que más ha jugado
 esa temporada, redondeado hacia arriba (58 de 82, el criterio actual de la NBA; las reglas oficiales antiguas varían
@@ -12,7 +13,7 @@ contra los 75 de DAL. En la temporada en curso se calcula con los partidos jugad
 
 Las tasas son por minuto o por posesión: además exigen 15 minutos por cada partido del mínimo (870 en la regular de
 2016, 60 en playoffs). Sin ese mínimo, en playoffs lideraban jugadores de minutos de la basura (Aaron Holiday, BPM
-+49,1 en 20 minutos en 2022).
++49,1 en 20 minutos en 2022). Hasta 1951 no se registraban los minutos: esas temporadas solo tienen el de partidos.
 """
 from __future__ import annotations
 
@@ -24,14 +25,19 @@ import duckdb
 from fastapi import APIRouter, Path, Query
 
 from src.api.db import one, rows, scalar
-from src.api.routes import NOT_FOUND, Db, PageParams, invalid
+from src.api.routes import NOT_FOUND, PLAYER_SEASONS, Db, PageParams, invalid
 from src.api.schemas import LeadersPage
 
 router = APIRouter(tags=["líderes"])
 
 COUNTING = {"pts", "trb", "orb", "drb", "ast", "stl", "blk", "tov", "fg", "fg3", "ft", "mp"}
-RATE = {"per", "bpm", "ws_per_48"}      # tasas: necesitan el mínimo de partidos y de minutos
-ACCUMULATED = {"ws", "vorp"}            # acumulados de la temporada: sin mínimo
+# el +/- en pista y su diferencia con el equipo sin él: solo de temporada regular
+REGULAR_ONLY = {"on_court_plus_minus_per_100_poss", "net_plus_minus_per_100_poss"}
+LOWEST_FIRST = {"def_rtg", "tov_pct"}   # cuanto más bajo, mejor
+# tasas: necesitan el mínimo de partidos y de minutos
+RATE = {"per", "ts_pct", "efg_pct", "fg3a_rate", "fta_rate", "orb_pct", "drb_pct", "trb_pct", "ast_pct", "stl_pct",
+        "blk_pct", "usg_pct", "off_rtg", "ws_per_48", "obpm", "dbpm", "bpm", *LOWEST_FIRST, *REGULAR_ONLY}
+ACCUMULATED = {"ows", "dws", "ws", "vorp"}  # acumulados de la temporada: sin mínimo
 STATS = sorted(COUNTING | RATE | ACCUMULATED)
 # lista cerrada: aparece en /openapi.json (y en los argumentos tipados del MCP) y FastAPI rechaza el resto con 422
 Stat = StrEnum("Stat", {s: s for s in STATS})
@@ -61,8 +67,11 @@ def leaders(season: Annotated[int, Path(ge=1947, le=2100)],
     stat = stat.value  # nombre de columna de la lista blanca: es lo único que entra en el SQL
     info = one(db, "SELECT season_complete FROM dim_season WHERE season = ?", [season],
                not_found=f"No existe la temporada {season}")
-    if not scalar(db, f"""SELECT COUNT({stat}) FROM fact_player_season
-                          WHERE season = ? AND season_type = ? AND is_season_total""", [season, season_type]):
+    if season_type == "playoffs" and stat in REGULAR_ONLY:
+        raise invalid("stat", "El +/- con el jugador en pista y el On-Off solo existen en temporada regular", stat)
+    recorded = rows(db, f"""SELECT COUNT({stat}) AS stat, COUNT(mp) AS minutes FROM {PLAYER_SEASONS}
+                            WHERE season = ? AND season_type = ? AND is_season_total""", [season, season_type])[0]
+    if not recorded["stat"]:
         if info["season_complete"]:
             reason = f"No hay datos de {stat} en {season} ({season_type}): no se registraba en esa época"
         elif season_type == "playoffs":
@@ -77,7 +86,9 @@ def leaders(season: Annotated[int, Path(ge=1947, le=2100)],
         used_per, minimum, minutes = per, (games if per == "game" else None), None
     else:
         value, used_per = stat, None
-        minimum, minutes = (games, RATE_MINUTES_PER_GAME * games) if stat in RATE else (None, None)
+        minimum = games if stat in RATE else None
+        minutes = RATE_MINUTES_PER_GAME * games if stat in RATE and recorded["minutes"] else None
+    ascending = stat in LOWEST_FIRST
 
     filters, params = "", [season, season_type, season, season_type]
     if minimum:
@@ -86,13 +97,13 @@ def leaders(season: Annotated[int, Path(ge=1947, le=2100)],
         filters, params = filters + " AND mp >= ?", [*params, minutes]
     base = f"""
         WITH tot AS (
-            SELECT player_id, player_name, team_abbr, g, mp, {value} AS value FROM fact_player_season
+            SELECT player_id, player_name, team_abbr, g, mp, {value} AS value FROM {PLAYER_SEASONS}
             WHERE season = ? AND season_type = ? AND is_season_total AND g > 0
         ), teams AS (  -- equipos de un traspasado en el orden de BBRef (stint 1, 2…)
             SELECT player_id, list(team_abbr ORDER BY stint) AS teams FROM fact_player_season
             WHERE season = ? AND season_type = ? AND NOT is_season_total GROUP BY player_id
         ), ranked AS (
-            SELECT RANK() OVER (ORDER BY value DESC) AS rank, tot.player_id, player_name,
+            SELECT RANK() OVER (ORDER BY value {"ASC" if ascending else "DESC"}) AS rank, tot.player_id, player_name,
                    COALESCE(teams.teams, [tot.team_abbr]) AS teams, g, mp, value
             FROM tot LEFT JOIN teams USING (player_id)
             WHERE value IS NOT NULL{filters}
@@ -101,4 +112,4 @@ def leaders(season: Annotated[int, Path(ge=1947, le=2100)],
                  [*params, page.limit, page.offset])
     total = scalar(db, base + " SELECT COUNT(*) FROM ranked", params)
     return {"items": items, "total": total, "season": season, "season_type": season_type, "stat": stat,
-            "per": used_per, "min_games": minimum, "min_minutes": minutes}
+            "per": used_per, "ascending": ascending, "min_games": minimum, "min_minutes": minutes}

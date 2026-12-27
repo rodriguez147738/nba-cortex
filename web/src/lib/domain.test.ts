@@ -248,6 +248,10 @@ describe('líderes', () => {
     expect(leaderValue(30.06, 'pts', 'game')).toBe('30,1')
     expect(leaderValue(2375, 'pts', 'total')).toBe('2375')
     expect(leaderValue(0.3176, 'ws_per_48', 'game')).toBe('0,318')
+    expect(leaderValue(0.669, 'ts_pct', 'game')).toBe('66,9\u00a0%')  // de 0 a 1 en la API
+    expect(leaderValue(0.819, 'fg3a_rate', 'game')).toBe('0,819')  // una proporción, como en Basketball-Reference
+    expect(leaderValue(95, 'def_rtg', 'game')).toBe('95')
+    expect(leaderValue(13.8, 'ows', 'game')).toBe('13,8')
   })
 
   it('solo estadísticas de la lista cerrada', () => {

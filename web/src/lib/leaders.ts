@@ -31,9 +31,9 @@ export function leadersQueryString(q: LeadersQuery): string {
   return `?${params}`
 }
 
-/** Valor de un líder: promedios con 1 decimal, totales enteros, avanzadas con sus decimales (WS/48: 3). */
+/** Valor de un líder: promedios con 1 decimal, totales enteros, avanzadas con sus decimales (WS/48: 3) o en % (TS%). */
 export function leaderValue(value: number, stat: Stat, per: LeadersQuery['per']): string {
   const info = STATS[stat]
   if (info.kind === 'count') return per === 'total' ? int(value) : num(value, 1)
-  return num(value, info.digits)
+  return info.percent ? `${num(value * 100, info.digits)}\u00a0%` : num(value, info.digits)
 }

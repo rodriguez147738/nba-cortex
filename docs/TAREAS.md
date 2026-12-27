@@ -37,7 +37,8 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-43 | Totales y carrera en la ficha de cada jugador: API (totales de cada temporada y `career` en `/players/{player_id}`) y web (promedios o totales, con la carrera al pie, en temporada regular y playoffs) | F4 | Claude | Codex | hecha (PR #19) |
 | T-45 | Web: selector para saltar a cualquier temporada en Líderes y en la página de cada temporada, como el del draft (componente común `YearPicker`) | F4 | Claude | Codex | hecha (PR #22) |
 | T-46 | API y web: el 2.º y el 3.º de cada votación en la lista de cada premio (nombre, equipo y votos al 1.º), con el equipo al lado de cada jugador para que quepa todo (`runners_up` en `/award-winners`) | F4 | Claude | Codex | hecha (PR #22) |
-| T-48 | API y web: quintetos All-NBA, All-Defensive y All-Rookie y All-Star de cada temporada, en el selector de premios (`/selections/{kind}`), con una tarjeta por quinteto o equipo y selector de temporada | F4 | Claude | Codex | en revisión (PR #23) |
+| T-48 | API y web: quintetos All-NBA, All-Defensive y All-Rookie y All-Star de cada temporada, en el selector de premios (`/selections/{kind}`), con una tarjeta por quinteto o equipo y selector de temporada | F4 | Claude | Codex | hecha (PR #23) |
+| T-49 | API y web: todas las avanzadas de cada jugador en su propia tabla de la ficha (OWS, DWS, OBPM, DBPM, USG%, ORtg, DRtg, +/- en pista...), en temporada regular o playoffs y en promedios o totales, con la carrera al pie; en la básica, los tiros anotados e intentados por partido y el eFG%. Las mismas avanzadas, en los líderes de cada temporada | F4 | Claude | Codex | en revisión (PR #XX) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |

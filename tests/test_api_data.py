@@ -309,6 +309,28 @@ def test_player_career(client):
     assert mutombo["regular"]["n_seasons"] == len(full) == len({s["season"] for s in full})
 
 
+def test_player_advanced_career(client):
+    """Las avanzadas de una carrera, como en Basketball-Reference (Jordan y Kareem, en temporada regular)."""
+    def career(player_id):
+        return next(c for c in get(client, f"/players/{player_id}")["career"] if c["season_type"] == "regular")
+
+    jordan = career("jordami01")
+    percents = ["ts_pct", "efg_pct", "orb_pct", "drb_pct", "trb_pct", "ast_pct", "stl_pct", "blk_pct", "tov_pct",
+                "usg_pct"]
+    assert [round(100 * jordan[c], 1) for c in percents] == [56.9, 50.9, 4.7, 14.1, 9.4, 24.9, 3.1, 1.4, 9.3, 33.3]
+    assert [round(jordan[c], 3) for c in ("fg3a_rate", "fta_rate", "ws_per_48")] == [0.072, 0.358, 0.25]
+    assert [round(jordan[c]) for c in ("off_rtg", "def_rtg")] == [118, 103]
+    assert (round(jordan["obpm"], 1), round(jordan["bpm"], 1), jordan["ows"], jordan["dws"]) == (7.2, 9.2, 149.9, 64.2)
+    kareem = career("abdulka01")
+    assert (round(kareem["efg_pct"], 3), round(kareem["ws_per_48"], 3)) == (0.559, 0.228)  # eFG% también antes de 1980
+
+
+@pytest.mark.parametrize("player_id", ["abdelal01", "abdulka01", "abdulma01"])
+def test_player_career_survives_the_duckdb_sum_bug(client, player_id):
+    """Con ORDER BY en la consulta de la carrera, DuckDB 2.0.1 fallaba con estos jugadores (500)."""
+    assert [c["season_type"] for c in get(client, f"/players/{player_id}")["career"]] == ["regular", "playoffs"]
+
+
 @pytest.mark.parametrize(("player_id", "draft"), [
     ("vildolu01", (None, None, None)), ("scolafr01", (None, None, None)),  # -1 en Gold
     ("mccontj01", (None, None, None)),  # 2015, 0, -1: no drafteado
@@ -517,6 +539,21 @@ def test_rate_leaders_need_minutes(client):
 def test_leaders_minimum_follows_the_season_length(client, season, minimum):
     """70 % de 82, de 50 (cierre patronal de 1999) y de 66 (2012), redondeado hacia arriba."""
     assert get(client, f"/leaders/{season}?stat=pts&limit=1")["min_games"] == minimum
+
+
+@pytest.mark.parametrize(("stat", "leader", "value"), [
+    ("usg_pct", "couside01", 0.354), ("ows", "curryst01", 13.8), ("dws", "millspa01", 6.0),
+    ("on_court_plus_minus_per_100_poss", "greendr01", 18.5), ("efg_pct", "jordade01", 0.703),
+    ("def_rtg", "whiteha01", 95.0), ("tov_pct", "morroan01", 0.046),  # aquí lidera el más bajo
+])
+def test_advanced_leaders_2016(client, stat, leader, value):
+    first = get(client, f"/leaders/2016?stat={stat}&limit=1")["items"][0]
+    assert (first["player_id"], first["value"]) == (leader, pytest.approx(value))
+
+
+def test_rate_leaders_before_minutes_were_recorded(client):
+    body = get(client, "/leaders/1950?stat=ts_pct&limit=1")
+    assert body["total"] > 0 and body["min_minutes"] is None and body["min_games"] > 0
 
 
 def test_health(client):

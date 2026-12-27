@@ -33,12 +33,14 @@ interface Props<R> {
   footer?: Partial<Record<string, ReactNode>>
   /** La leyenda existe para los lectores de pantalla pero no se ve (cuando ya hay un título encima) */
   hideCaption?: boolean
+  /** Columnas más juntas, para las tablas con muchas */
+  dense?: boolean
 }
 
 type Sort = { key: string; dir: 'asc' | 'desc' }
 
 export function StatTable<R>({ caption, columns, rows, rowKey, rowClassName, sortable = true,
-  hideEmptyColumns = true, footer, hideCaption = false }: Props<R>) {
+  hideEmptyColumns = true, footer, hideCaption = false, dense = false }: Props<R>) {
   const [sort, setSort] = useState<Sort | null>(null)
   const captionId = useId()
 
@@ -66,7 +68,7 @@ export function StatTable<R>({ caption, columns, rows, rowKey, rowClassName, sor
   // el contenedor se desplaza en horizontal: se puede enfocar con el teclado para moverlo con las flechas
   return (
     <div className="table-scroll" tabIndex={0} role="region" aria-labelledby={captionId}>
-      <table className="stat-table">
+      <table className={dense ? 'stat-table dense' : 'stat-table'}>
         <caption id={captionId} className={hideCaption ? 'visually-hidden' : undefined}>{caption}</caption>
         <thead>
           <tr>
