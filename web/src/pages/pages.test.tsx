@@ -89,8 +89,9 @@ describe('jugador', () => {
   it('cambia a playoffs', async () => {
     mockApi({ '/players/duranke01': durant })
     renderAt('/jugador/duranke01')
-    await userEvent.setup().click(await screen.findByRole('radio', { name: 'Playoffs' }))
-    const rows = bodyRows(screen.getByRole('table', { name: 'Playoffs' }))
+    const basic = within(await screen.findByRole('region', { name: 'Temporadas' }))
+    await userEvent.setup().click(basic.getByRole('radio', { name: 'Playoffs' }))
+    const rows = bodyRows(await screen.findByRole('table', { name: 'Playoffs' }))
     expect(rows.map((r) => r.children[1].textContent)).toEqual(['PHO', '1 temporada'])  // y su carrera en playoffs
   })
 
@@ -100,9 +101,13 @@ describe('jugador', () => {
     const user = userEvent.setup()
     const perGame = bodyRows(await screen.findByRole('table', { name: 'Temporada regular' }))
     expect(cells(perGame[perGame.length - 1])).toEqual(['Carrera', '18 temporadas', '', '', '1123', '1121', '37,0',
-      '27,2', '7,0', '4,3', '1,1', '1,1', '50,0', '39,6', '87,6', '61,8', '24,6', '210,8', '6,1', '89,4'])
-    expect(screen.getByText(/En la carrera \(solo NBA y BAA\).*el PER y el BPM son la media de sus temporadas ponderada por minutos/)).toBeInTheDocument()
-    await user.click(screen.getByRole('radio', { name: 'Totales' }))
+      '27,2', '7,0', '4,3', '1,1', '1,1', '9,4-18,8', '50,0', '1,9-4,8', '39,6', '55,1', '6,2-7,0', '87,6'])
+    expect(screen.getByText(/En la carrera \(solo NBA y BAA\), cada dato cuenta solo las temporadas/)).toBeInTheDocument()
+    // las avanzadas van en su tabla: aquí, los tiros y el eFG% antes de los libres
+    const basic = within(screen.getByRole('region', { name: 'Temporadas' }))
+    expect(basic.getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Temporada', 'Equipo', 'Edad', 'Pos',
+      'PJ', 'TIT', 'MIN', 'PTS', 'REB', 'AST', 'ROB', 'TAP', 'TC', 'TC%', 'T3', 'T3%', 'eFG%', 'TL', 'TL%'])
+    await user.click(basic.getByRole('radio', { name: 'Totales' }))
     const totals = bodyRows(screen.getByRole('table', { name: 'Temporada regular, totales' }))
     expect(totals.map(cells)).toEqual([
       ['2022-23', 'Total (2 eq.)', '34', 'PF', '47', '47', '1672', '483-862', '56,0', '93-230', '40,4', '307-334', '91,9',
@@ -115,10 +120,39 @@ describe('jugador', () => {
         '6929-7909', '87,6', '7863', '4797', '1229', '1255', '3568', '2186', '30.223'],
     ])
     expect(screen.getByText(/Totales de cada temporada/)).toBeInTheDocument()
-    // sigue en totales al pasar a los playoffs
-    await user.click(screen.getByRole('radio', { name: 'Playoffs' }))
+    // sigue en totales al pasar a los playoffs, y la tabla de avanzadas no cambia: cada una tiene sus selectores
+    await user.click(basic.getByRole('radio', { name: 'Playoffs' }))
+    expect(screen.getByRole('table', { name: 'Temporada regular (avanzadas)' })).toBeInTheDocument()
     const playoffs = bodyRows(screen.getByRole('table', { name: 'Playoffs, totales' }))
     expect(cells(playoffs[1]).slice(0, 5)).toEqual(['Carrera', '1 temporada', '', '', '11'])
+  })
+
+  it('las avanzadas, en su tabla: las tasas en promedios y solo las que se suman en totales', async () => {
+    mockApi({ '/players/duranke01': durant })
+    renderAt('/jugador/duranke01')
+    const user = userEvent.setup()
+    const section = within(await screen.findByRole('region', { name: 'Estadísticas avanzadas' }))
+    const headers = () => section.getAllByRole('columnheader').map((th) => th.textContent)
+    expect(headers()).toEqual(['Temporada', 'Equipo', 'PJ', 'MIN', 'PER', 'TS%', '3PAr', 'FTr', 'ORB%', 'DRB%', 'TRB%',
+      'AST%', 'STL%', 'BLK%', 'TOV%', 'USG%', 'ORtg', 'DRtg', 'WS/48', 'OBPM', 'DBPM', 'BPM', '+/-', 'On-Off'])
+    const rates = bodyRows(section.getByRole('table', { name: 'Temporada regular (avanzadas)' }))
+    expect(cells(rates[0])).toEqual(['2022-23', 'Total (2 eq.)', '47', '35,6', '25,9', '67,7', '0,267', '0,387', '1,2',
+      '19,5', '10,5', '24,5', '1,0', '3,4', '13,4', '30,7', '123', '113', '0,194', '6,0', '1,2', '7,1', '7,8', '9,1'])
+    expect(rates[1]).toHaveClass('sub-row')
+    expect(section.getByText(/En la carrera, cada dato cuenta solo las temporadas en las que se registró \(el \+\/- y el On-Off, desde 1996-97\).*media de sus temporadas ponderada por minutos/)).toBeInTheDocument()
+    expect(cells(rates[rates.length - 1]).slice(0, 6)).toEqual(['Carrera', '18 temporadas', '1123', '37,0', '24,6', '61,8'])
+    await user.click(section.getByRole('radio', { name: 'Totales' }))
+    expect(headers()).toEqual(['Temporada', 'Equipo', 'PJ', 'MIN', 'OWS', 'DWS', 'WS', 'VORP'])
+    expect(section.getByText(/La carrera es la suma de sus temporadas \(solo NBA y BAA; el VORP, desde 1973-74\)/)).toBeInTheDocument()
+    const totals = bodyRows(section.getByRole('table', { name: 'Temporada regular, totales (avanzadas)' }))
+    expect(cells(totals[totals.length - 1])).toEqual(['Carrera', '18 temporadas', '1123', '41.562', '138,2', '72,6',
+      '210,8', '89,4'])
+    // en playoffs no hay +/- en pista: sus columnas desaparecen. La tabla de arriba sigue como estaba
+    await user.click(section.getByRole('radio', { name: 'Promedios' }))
+    await user.click(section.getByRole('radio', { name: 'Playoffs' }))
+    expect(headers().slice(-2)).toEqual(['DBPM', 'BPM'])
+    expect(section.getByText(/ponderada por minutos/)).not.toHaveTextContent('On-Off')  // ni la nota las nombra
+    expect(screen.getByRole('table', { name: 'Temporada regular' })).toBeInTheDocument()
   })
 
   it('no drafteado y sin premios', async () => {
@@ -128,7 +162,8 @@ describe('jugador', () => {
     expect(screen.queryByRole('region', { name: 'Palmarés' })).toBeNull()
     expect(screen.queryByRole('radio', { name: 'Playoffs' })).toBeNull()
     // sin temporadas no hay carrera: ni promedios o totales que elegir ni nota sobre ella
-    expect(screen.queryByRole('radiogroup', { name: 'Estadísticas' })).toBeNull()
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Estadísticas avanzadas' })).toBeNull()
     expect(screen.queryByText(/En la carrera/)).toBeNull()
   })
 })
@@ -477,6 +512,35 @@ describe('líderes', () => {
     renderAt('/lideres/2016?stat=per&per=total')
     await screen.findByRole('link', { name: 'Stephen Curry' })
     expect(screen.queryByRole('radiogroup', { name: 'Promedio o total' })).toBeNull()
+  })
+
+  it('todas las avanzadas, en grupos: las que son un promedio y las que son un total', async () => {
+    const usage = { ...ptsLeaders2016, stat: 'usg_pct', per: null, min_minutes: 870,
+      items: [{ ...ptsLeaders2016.items[0], value: 0.326 }] }
+    const fetchMock = mockApi({ '/leaders/2016': usage, '/seasons?limit=500': seasons })
+    renderAt('/lideres/2016')
+    const select = await screen.findByRole('combobox', { name: 'Estadística' })
+    const groups = within(select).getAllByRole('group').map((g) => [g.getAttribute('label'), g.children.length])
+    expect(groups).toEqual([['Por partido o totales', 12], ['Avanzadas (promedio)', 21], ['Avanzadas (total)', 4]])
+    await userEvent.setup().selectOptions(select, 'usg_pct')
+    expect(await screen.findByText('32,6 %')).toBeInTheDocument()
+    // ya es un promedio: no hay promedio o total que elegir
+    expect(screen.queryByRole('radiogroup', { name: 'Promedio o total' })).toBeNull()
+    expect(fetchMock.mock.calls.map((c) => String(c[0])).at(-1))
+      .toBe('/api/v1/leaders/2016?stat=usg_pct&season_type=regular&limit=50&offset=0')
+    expect(document.title).toMatch(/^Líderes 2015-16: USG% \(uso\)/)
+  })
+
+  it('avisa de las que se ordenan de menor a mayor', async () => {
+    mockApi({ '/leaders/2016': { ...ptsLeaders2016, stat: 'def_rtg', per: null, ascending: true } })
+    renderAt('/lideres/2016?stat=def_rtg')
+    expect(await screen.findByText(/De menor a mayor: en esta, cuanto más bajo, mejor/)).toBeInTheDocument()
+  })
+
+  it('el aviso de que no hay datos, con las siglas y no con el código de la estadística', async () => {
+    mockApi({ '/leaders/1960': validationError('No hay datos de orb_pct en 1960 (regular): no se registraba en esa época') })
+    renderAt('/lideres/1960?stat=orb_pct')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No hay datos de ORB% en 1960')
   })
 
   it('una estadística que no se registraba esa temporada', async () => {

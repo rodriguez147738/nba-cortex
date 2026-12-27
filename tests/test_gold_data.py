@@ -41,6 +41,7 @@ def game_sums(gold):
         ("fact_lineup_stint", "game_id, stint_number"),
         ("fact_player_season", "season, season_type, player_id, team_abbr"),
         ("fact_player_season", "season, season_type, player_id, stint"),
+        ("fact_player_season_pbp", "season, player_id, team_abbr"),  # si se repitiera, la API sumaría dos veces la fila
         ("fact_team_season", "season, season_type, team_abbr"),
         ("fact_playoff_series", "series_id"),
         ("dim_player", "player_id"),

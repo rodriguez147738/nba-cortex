@@ -44,7 +44,7 @@ test('partido: séptimo de la final de 2016', async ({ page }) => {
 test('jugador traspasado: Durant 2023 con su total y sus dos equipos', async ({ page }) => {
   await page.goto('/jugador/duranke01')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Kevin Durant')
-  const table = page.getByRole('table', { name: 'Temporada regular' })
+  const table = page.getByRole('table', { name: 'Temporada regular', exact: true })
   const season = table.getByRole('row').filter({ has: page.getByRole('link', { name: '2022-23' }) })
   await expect(season).toContainText('Total (2 eq.)')
   await expect(table.locator('a[href="/equipo/BRK/2023"]')).toHaveText('BRK')
@@ -54,17 +54,46 @@ test('jugador traspasado: Durant 2023 con su total y sus dos equipos', async ({ 
 test('jugador: la carrera de Jordan al pie, en promedios y en totales', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/jugador/jordami01')
-  const perGame = page.getByRole('table', { name: 'Temporada regular' }).locator('tfoot tr')
+  const basic = page.getByRole('region', { name: 'Temporadas', exact: true })
+  const perGame = basic.locator('tfoot tr')
   await expect(perGame).toContainText('Carrera15 temporadas')
   await expect(perGame).toContainText('30,1')  // puntos por partido
   // se pulsa la etiqueta, como una persona: el círculo de la opción está oculto
-  await page.getByRole('radiogroup', { name: 'Estadísticas' }).getByText('Totales').click()
-  await expect(page.getByRole('table', { name: 'Temporada regular, totales' }).locator('tfoot tr')).toContainText('32.292')
-  await page.getByRole('radiogroup', { name: 'Tipo de temporada' }).getByText('Playoffs').click()
-  const playoffs = page.getByRole('table', { name: 'Playoffs, totales' }).locator('tfoot tr')
+  await basic.getByText('Totales', { exact: true }).click()
+  await expect(basic.getByRole('table', { name: 'Temporada regular, totales' }).locator('tfoot tr')).toContainText('32.292')
+  await basic.getByText('Playoffs', { exact: true }).click()
+  const playoffs = basic.getByRole('table', { name: 'Playoffs, totales' }).locator('tfoot tr')
   await expect(playoffs).toContainText('13 temporadas')
   await expect(playoffs).toContainText('5987')
   expect(errors).toEqual([])
+})
+
+test('jugador: las avanzadas de Kareem en su tabla, sin desplazarla, en promedios y en totales', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/jugador/abdulka01')
+  const advanced = page.getByRole('region', { name: 'Estadísticas avanzadas', exact: true })
+  const career = advanced.locator('tfoot tr')
+  await expect(career).toContainText('Carrera20 temporadas')
+  await expect(career).toContainText('24,6')  // PER
+  await expect(career).toContainText('0,228')  // WS/48
+  expect(await advanced.locator('.table-scroll').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0)
+  await advanced.getByText('Totales', { exact: true }).click()
+  await expect(advanced.getByRole('columnheader')).toHaveText(['Temporada', 'Equipo', 'PJ', 'MIN', 'OWS', 'DWS', 'WS', 'VORP'])
+  expect(errors).toEqual([])
+})
+
+test('líderes: una avanzada de promedio, otra de total y una que lidera el valor más bajo', async ({ page }) => {
+  await page.goto('/lideres/2016')
+  const stat = page.getByRole('combobox', { name: 'Estadística' })
+  const first = page.getByRole('table').locator('tbody tr').first()
+  await stat.selectOption('usg_pct')
+  await expect(first).toContainText('DeMarcus Cousins')
+  await expect(first).toContainText('35,4')
+  await stat.selectOption('ows')
+  await expect(first).toContainText('Stephen Curry')
+  await stat.selectOption('def_rtg')
+  await expect(first).toContainText('Hassan Whiteside')
+  await expect(page.getByText(/De menor a mayor/)).toBeVisible()
 })
 
 test('equipo: los Warriors del 73-9', async ({ page }) => {

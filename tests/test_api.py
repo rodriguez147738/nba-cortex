@@ -46,8 +46,13 @@ SCHEMA = {
                           "mp DOUBLE, fg BIGINT, fga BIGINT, fg3 BIGINT, fg3a BIGINT, ft BIGINT, fta BIGINT, "
                           "orb BIGINT, drb BIGINT, trb BIGINT, ast BIGINT, stl BIGINT, blk BIGINT, tov BIGINT, "
                           "pf BIGINT, pts BIGINT, fg_pct DOUBLE, fg3_pct DOUBLE, "
-                          "ft_pct DOUBLE, efg_pct DOUBLE, ts_pct DOUBLE, per DOUBLE, ws DOUBLE, ws_per_48 DOUBLE, "
-                          "bpm DOUBLE, vorp DOUBLE",
+                          "ft_pct DOUBLE, efg_pct DOUBLE, ts_pct DOUBLE, fg3a_rate DOUBLE, fta_rate DOUBLE, "
+                          "orb_pct DOUBLE, drb_pct DOUBLE, trb_pct DOUBLE, ast_pct DOUBLE, stl_pct DOUBLE, "
+                          "blk_pct DOUBLE, tov_pct DOUBLE, usg_pct DOUBLE, off_rtg DOUBLE, def_rtg DOUBLE, per DOUBLE, "
+                          "ows DOUBLE, dws DOUBLE, ws DOUBLE, ws_per_48 DOUBLE, obpm DOUBLE, dbpm DOUBLE, bpm DOUBLE, "
+                          "vorp DOUBLE",
+    "fact_player_season_pbp": "season BIGINT, player_id VARCHAR, team_abbr VARCHAR, "
+                              "on_court_plus_minus_per_100_poss DOUBLE, net_plus_minus_per_100_poss DOUBLE",
     "fact_team_season": "season BIGINT, season_type VARCHAR, team_abbr VARCHAR, g BIGINT, w BIGINT, l BIGINT, "
                         "win_pct DOUBLE, mov DOUBLE, srs DOUBLE, off_rtg DOUBLE, def_rtg DOUBLE, net_rtg DOUBLE, "
                         "pace DOUBLE",
@@ -161,8 +166,8 @@ DATA = {
          "reason": "Knee"},
     ],
     "fact_player_season": [
-        _season_row("curryst01", "Stephen Curry", "GSW", 79, 2375, per=31.5, ws=17.9, stl=169),
-        _season_row("hardeja01", "James Harden", "HOU", 82, 2376, per=25.3, ws=13.3, stl=138),
+        _season_row("curryst01", "Stephen Curry", "GSW", 79, 2375, per=31.5, ws=17.9, stl=169, def_rtg=103.0),
+        _season_row("hardeja01", "James Harden", "HOU", 82, 2376, per=25.3, ws=13.3, stl=138, def_rtg=107.0),
         # traspasado: la fila TOT es la temporada completa; PHO y BRK, sus equipos reales en el orden de BBRef
         # (empezó en PHO aunque jugó más en BRK)
         _season_row("duranke01", "Kevin Durant", "TOT", 60, 1500, ws=8.0, stl=40, n_teams=2),
@@ -177,6 +182,11 @@ DATA = {
         # temporada en curso: 20 partidos jugados, todavía sin playoffs
         _season_row("curryst01", "Stephen Curry", "GSW", 20, 600, season=2027),
     ],
+    "fact_player_season_pbp": [
+        {"season": 2016, "player_id": "curryst01", "team_abbr": "GSW", "on_court_plus_minus_per_100_poss": 18.0,
+         "net_plus_minus_per_100_poss": 22.6},
+        {"season": 2016, "player_id": "hardeja01", "team_abbr": "HOU", "on_court_plus_minus_per_100_poss": 1.0,
+         "net_plus_minus_per_100_poss": 4.0}],
     "fact_team_season": [
         {"season": 2016, "season_type": "regular", "team_abbr": "GSW", "g": 82, "w": 73, "l": 9, "win_pct": 0.89},
         {"season": 2016, "season_type": "playoffs", "team_abbr": "GSW", "g": 24, "w": 15, "l": 9},
@@ -533,14 +543,20 @@ def test_player_detail_with_traded_seasons_and_awards(client):
 def test_player_career_sums_full_seasons_and_only_what_was_recorded(tmp_path):
     """Carrera por tipo de temporada: la suma de sus temporadas completas (de un traspasado, la fila TOT y no sus
     equipos). Cada promedio divide entre los partidos de las temporadas que registraron el dato (sin robos en 1973:
-    2 por partido en 1975, no 1 entre las dos), los porcentajes salen de los totales, PER y BPM se ponderan por los
-    minutos, y WS y VORP se suman a una décima, sin -0.0 cuando sus décimas se anulan (Randolph Morris: -0.1 - 0.2 +
-    0.0 + 0.3 da -2.8e-17 en coma flotante)."""
+    2 por partido en 1975, no 1 entre las dos), lo que sale de los totales se recalcula con ellos (los porcentajes de
+    tiro, eFG%, 3PAr solo de las temporadas con triples...), las demás tasas se ponderan por los minutos, y las WS y el
+    VORP se suman a una décima, sin -0.0 cuando sus décimas se anulan (Randolph Morris: -0.1 - 0.2 + 0.0 + 0.3 da
+    -2.8e-17 en coma flotante)."""
     old = {"fg": 300, "fga": 600, "ft": 100, "fta": 200, "trb": 500, "ast": 100, "pf": 150, "per": 10.0, "ws": 2.0,
-           "mp": 1000.0}
+           "ows": 1.5, "dws": 0.5, "ast_pct": 0.1, "ws_per_48": 0.1, "fg_pct": 0.5, "mp": 1000.0}
     new = {"fg": 200, "fga": 500, "fg3": 50, "fg3a": 100, "ft": 80, "fta": 100, "trb": 300, "ast": 200, "stl": 100,
-           "blk": 20, "pf": 100, "per": 20.0, "ws": 5.0, "bpm": 3.0, "vorp": 1.5, "mp": 3000.0}
+           "blk": 20, "pf": 100, "per": 20.0, "ws": 5.0, "bpm": 3.0, "vorp": 1.5, "mp": 3000.0,
+           "ows": 3.0, "dws": 2.0, "ast_pct": 0.2, "ws_per_48": 0.08, "obpm": 2.0, "dbpm": 1.0, "tov": 50}
+    on_off = [(1973, "BOS", 9.0, -1.0), (1975, "TOT", 5.0, 3.0), (1975, "BOS", 50.0, 50.0), (1975, "NYK", -50.0, -50.0)]
     data = {**DATA,
+            "fact_player_season_pbp": [
+                {"season": season, "player_id": "careeca01", "team_abbr": team, "on_court_plus_minus_per_100_poss": on,
+                 "net_plus_minus_per_100_poss": net} for season, team, on, net in on_off],
             "dim_player": [*DATA["dim_player"],
                            {"player_id": "careeca01", "player_name": "Career Case", "from_season": 1973,
                             "to_season": 1975},
@@ -556,17 +572,28 @@ def test_player_career_sums_full_seasons_and_only_what_was_recorded(tmp_path):
                 *(_season_row("morrira01", "Randolph Morris", "NYK", 10, 20, season=season, ws=ws, vorp=ws)
                   for season, ws in [(2006, -0.1), (2007, -0.2), (2008, 0.0), (2009, 0.3)])]}
     with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
-        regular, playoffs = get(c, "/players/careeca01")["career"]
+        body = get(c, "/players/careeca01")
+        regular, playoffs = body["career"]
         assert get(c, "/players/doncilu01")["career"] == []  # sin temporadas, sin carrera
         (morris,) = get(c, "/players/morrira01")["career"]
     assert [(morris[c], math.copysign(1, morris[c])) for c in ("ws", "vorp")] == [(0.0, 1), (0.0, 1)]
     assert regular == pytest.approx({
         "season_type": "regular", "n_seasons": 2, "g": 100, "gs": 50, "mp": 4000.0, "fg": 500, "fga": 1100,
-        "fg3": 50, "fg3a": 100, "ft": 180, "fta": 300, "trb": 800, "ast": 300, "stl": 100, "blk": 20, "tov": None,
+        "fg3": 50, "fg3a": 100, "ft": 180, "fta": 300, "trb": 800, "ast": 300, "stl": 100, "blk": 20, "tov": 50,
         "pf": 250, "pts": 1180, "mp_per_g": 40.0, "pts_per_g": 11.8, "trb_per_g": 8.0, "ast_per_g": 3.0,
-        "stl_per_g": 2.0, "blk_per_g": 0.4, "fg_pct": 500 / 1100, "fg3_pct": 0.5, "ft_pct": 0.6,
-        "ts_pct": 1180 / (2 * (1100 + 0.44 * 300)), "per": 17.5, "ws": 7.0, "bpm": 3.0, "vorp": 1.5})
+        "stl_per_g": 2.0, "blk_per_g": 0.4, "fg_per_g": 5.0, "fga_per_g": 11.0, "fg3_per_g": 1.0, "fg3a_per_g": 2.0,
+        "ft_per_g": 1.8, "fta_per_g": 3.0, "fg_pct": 500 / 1100, "fg3_pct": 0.5, "ft_pct": 0.6,
+        "ts_pct": 1180 / (2 * (1100 + 0.44 * 300)), "efg_pct": 525 / 1100, "fg3a_rate": 100 / 500,
+        "fta_rate": 300 / 1100, "tov_pct": 50 / (500 + 0.44 * 100 + 50), "per": 17.5, "ast_pct": 0.175,
+        "ws_per_48": 0.085, "obpm": 2.0, "dbpm": 1.0, "bpm": 3.0, "on_court_plus_minus_per_100_poss": 6.0,
+        "net_plus_minus_per_100_poss": 2.0, "ows": 4.5, "dws": 2.5, "ws": 7.0, "vorp": 1.5,
+        **dict.fromkeys(["orb_pct", "drb_pct", "trb_pct", "stl_pct", "blk_pct", "usg_pct", "off_rtg", "def_rtg"])})
     assert (playoffs["season_type"], playoffs["n_seasons"], playoffs["g"], playoffs["pts"]) == ("playoffs", 1, 4, 40)
+    # cada temporada: el +/- en pista de su fila (nunca en playoffs) y, antes del triple, el eFG% es el % de campo
+    assert [(s["season_type"], s["team_abbr"], s["on_court_plus_minus_per_100_poss"], s["efg_pct"])
+            for s in body["seasons"]] == [("regular", "BOS", 9.0, 0.5), ("playoffs", "BOS", None, None),
+                                          ("regular", "TOT", 5.0, 0.45), ("regular", "BOS", 50.0, None),
+                                          ("regular", "NYK", -50.0, None)]
 
 
 def test_draft_by_round_with_links_only_where_they_exist(client):
@@ -1041,6 +1068,75 @@ def test_leaders_advanced_stats(client):
     per = get(client, "/leaders/2016?stat=per")            # tasa: con mínimo (Low Games queda fuera)
     assert (per["min_games"], per["min_minutes"]) == (58, 870)  # 15 minutos por cada partido del mínimo
     assert [i["player_id"] for i in per["items"]] == ["curryst01", "hardeja01"]
+
+
+def test_leaders_where_the_lowest_value_leads(client):
+    body = get(client, "/leaders/2016?stat=def_rtg")
+    assert body["ascending"] and [i["player_id"] for i in body["items"]] == ["curryst01", "hardeja01"]
+    assert not get(client, "/leaders/2016?stat=per")["ascending"]
+
+
+def test_leaders_on_off_only_in_the_regular_season(client):
+    body = get(client, "/leaders/2016?stat=net_plus_minus_per_100_poss")
+    assert [(i["player_id"], i["value"]) for i in body["items"]] == [("curryst01", 22.6), ("hardeja01", 4.0)]
+    for stat in ("net_plus_minus_per_100_poss", "on_court_plus_minus_per_100_poss"):
+        assert "solo existen en temporada regular" in errors(
+            client, "/leaders/2016", stat=stat, season_type="playoffs")[0]["msg"]
+
+
+def test_leaders_from_totals_rank_by_the_exact_value(tmp_path):
+    """Gold redondea las tasas a tres decimales: 0,7317 y 0,7323 empatarían en 0,732 y mandaría el alfabeto. Un empate
+    de verdad sí comparte puesto: 300 de 600 y 600 de 1200, y un TS% de 250 puntos con 250 tiros y 11 libres frente al
+    triple de todo, que con 0,44 en coma flotante daría dos valores distintos."""
+    def row(player_id, **kw):
+        return _season_row(player_id, player_id, "GSW", 70, kw.pop("pts", 700), **kw)
+
+    data = {**DATA, "fact_player_season": [
+        row("gaffoda01", fg=7317, fga=10000, efg_pct=0.732), row("poweldw01", fg=7323, fga=10000, efg_pct=0.732),
+        row("tieaaaa01", fg=300, fga=600, efg_pct=0.5), row("tiebbbb01", fg=600, fga=1200, efg_pct=0.5)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        efg = get(c, "/leaders/2016?stat=efg_pct")["items"]
+    data["fact_player_season"] = [row("tieaaaa01", pts=250, fga=250, fta=11), row("tiebbbb01", pts=750, fga=750, fta=33)]
+    with TestClient(create_app(make_gold(tmp_path / "ties.duckdb", data))) as c:
+        ts = get(c, "/leaders/2016?stat=ts_pct")["items"]
+    assert [(i["rank"], i["player_id"]) for i in efg] == [
+        (1, "poweldw01"), (2, "gaffoda01"), (3, "tieaaaa01"), (3, "tiebbbb01")]
+    assert [i["rank"] for i in ts] == [1, 1]
+
+
+def test_no_bpm_without_minutes(tmp_path):
+    """La fuente da un BPM de -1000 a quien jugó un partido sin sumar minutos. El TS% sale de sus tiros y sí vale."""
+    data = {**DATA,
+            "dim_player": [*DATA["dim_player"], {"player_id": "nedovne01", "player_name": "Nemanja Nedović"}],
+            "fact_player_season": [_season_row("nedovne01", "Nemanja Nedović", "GSW", 1, 0, season_type="playoffs", mp=0.0,
+                                               fga=0, fta=2, obpm=-1000.0, dbpm=0.0, bpm=-1000.0, vorp=0.0)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        body = get(c, "/players/nedovne01")
+    for line in (*body["seasons"], *body["career"]):
+        assert (line["obpm"], line["dbpm"], line["bpm"], line["vorp"], line["ts_pct"]) == (None, None, None, 0.0, 0.0)
+
+
+def test_leaders_need_the_stat_of_most_players(tmp_path):
+    """Con datos de un solo equipo, su mejor jugador saldría como líder de la liga."""
+    names = ["dukeswa01", "russebi01", "pettibo01"]
+    data = {**DATA, "fact_player_season": [
+        _season_row(p, p, "MNL" if p == "dukeswa01" else "BOS", 70, 700, trb_pct=0.16 if p == "dukeswa01" else None)
+        for p in names]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        assert "solo de 1 de 3" in errors(c, "/leaders/2016", stat="trb_pct")[0]["msg"]
+        assert get(c, "/leaders/2016?stat=pts")["total"] == 3
+
+
+def test_rate_leaders_without_minutes_only_need_games(tmp_path):
+    """Hasta 1951 no se registraban los minutos: exigirlos dejaría vacías las tasas de esas temporadas."""
+    rows = [_season_row("mikange01", "George Mikan", "MNL", 60, 1698, season=1960, mp=None, fga=1403, fta=689),
+            _season_row("fewgame01", "Few Games", "MNL", 10, 100, season=1960, mp=None, fga=70, fta=30)]
+    data = {**DATA, "fact_player_season": rows, "fact_team_season": [
+        {"season": 1960, "season_type": "regular", "team_abbr": "MNL", "g": 60, "w": 44, "l": 16}]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        body = get(c, "/leaders/1960?stat=ts_pct")
+    assert (body["min_games"], body["min_minutes"]) == (42, None)
+    assert [i["player_id"] for i in body["items"]] == ["mikange01"]
 
 
 def test_rate_leaders_need_minutes_in_playoffs(client):

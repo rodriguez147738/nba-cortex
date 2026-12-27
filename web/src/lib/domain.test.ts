@@ -242,12 +242,18 @@ describe('líderes', () => {
   it('la dirección se puede volver a leer', () => {
     const q = { stat: 'blk' as const, per: 'total' as const, type: 'playoffs' as const, offset: 50 }
     expect(readLeadersQuery(new URLSearchParams(leadersQueryString(q)))).toEqual(q)
+    // al pasar de un total a una avanzada, la dirección no arrastra un «total» que no se aplica
+    expect(leadersQueryString({ stat: 'usg_pct', per: 'total', type: 'regular', offset: 0 })).toBe('?stat=usg_pct')
   })
 
   it('decimales según la estadística', () => {
     expect(leaderValue(30.06, 'pts', 'game')).toBe('30,1')
     expect(leaderValue(2375, 'pts', 'total')).toBe('2375')
     expect(leaderValue(0.3176, 'ws_per_48', 'game')).toBe('0,318')
+    expect(leaderValue(0.669, 'ts_pct', 'game')).toBe('66,9\u00a0%')  // de 0 a 1 en la API
+    expect(leaderValue(0.819, 'fg3a_rate', 'game')).toBe('0,819')  // una proporción, como en Basketball-Reference
+    expect(leaderValue(95, 'def_rtg', 'game')).toBe('95')
+    expect(leaderValue(13.8, 'ows', 'game')).toBe('13,8')
   })
 
   it('solo estadísticas de la lista cerrada', () => {

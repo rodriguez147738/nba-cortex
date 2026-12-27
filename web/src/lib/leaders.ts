@@ -1,5 +1,5 @@
 import type { Stat } from '../api/types.gen'
-import { int, num } from './format'
+import { int, num, toPercent } from './format'
 import { isStat, STATS } from './labels'
 import { parseOffset } from './routes'
 
@@ -25,15 +25,15 @@ export function readLeadersQuery(params: URLSearchParams): LeadersQuery {
 
 export function leadersQueryString(q: LeadersQuery): string {
   const params = new URLSearchParams({ stat: q.stat })
-  if (q.per === 'total') params.set('per', 'total')
+  if (STATS[q.stat].kind === 'count' && q.per === 'total') params.set('per', 'total')
   if (q.type === 'playoffs') params.set('tipo', 'playoffs')
   if (q.offset > 0) params.set('desde', String(q.offset))
   return `?${params}`
 }
 
-/** Valor de un líder: promedios con 1 decimal, totales enteros, avanzadas con sus decimales (WS/48: 3). */
+/** Valor de un líder: promedios con 1 decimal, totales enteros, avanzadas con sus decimales (WS/48: 3) o en % (TS%). */
 export function leaderValue(value: number, stat: Stat, per: LeadersQuery['per']): string {
   const info = STATS[stat]
   if (info.kind === 'count') return per === 'total' ? int(value) : num(value, 1)
-  return num(value, info.digits)
+  return info.percent ? `${num(toPercent(value), info.digits)}\u00a0%` : num(value, info.digits)
 }

@@ -2,7 +2,7 @@ import { Link, useParams, useSearchParams } from 'react-router'
 
 import { ApiError, endpoints } from '../api/client'
 import type { Leader, LeadersPage as LeadersResponse, Stat } from '../api/types.gen'
-import { useApi } from '../api/useApi'
+import { useApi, type ApiState } from '../api/useApi'
 import { Async, ErrorView } from '../components/Async'
 import { PlayerLink, TeamLink } from '../components/links'
 import { Pager } from '../components/Pager'
@@ -10,7 +10,7 @@ import { SeasonPager } from '../components/SeasonPager'
 import { StatTable, type Column } from '../components/StatTable'
 import { Segmented } from '../components/Tabs'
 import { int, seasonLabel } from '../lib/format'
-import { STAT_CODES, STATS } from '../lib/labels'
+import { STAT_CODES, STATS, type StatKind } from '../lib/labels'
 import { leadersQueryString as queryString, leaderValue, readLeadersQuery, type LeadersQuery as Query }
   from '../lib/leaders'
 import { parseSeason, to } from '../lib/routes'
@@ -19,7 +19,8 @@ import { useTitle } from '../lib/useTitle'
 const PAGE_SIZE = 50
 
 function columns(q: Query, season: number): Column<Leader>[] {
-  const valueLabel = STATS[q.stat].kind === 'count' ? (q.per === 'game' ? 'Por partido' : 'Total') : 'Valor'
+  const { kind } = STATS[q.stat]
+  const valueLabel = kind === 'rate' ? 'Valor' : kind === 'count' && q.per === 'game' ? 'Por partido' : 'Total'
   // el puesto va con el nombre (la primera columna queda fija al desplazar) y el valor justo después: en el móvil se
   // ven los dos sin desplazar la tabla
   return [
@@ -40,6 +41,18 @@ function minimums(page: LeadersResponse): string {
   return `Mínimo para entrar: ${page.min_games} partidos${minutes}.`
 }
 
+// las avanzadas son un promedio o un total, pero no las dos cosas: cada una en su grupo
+const GROUPS: [StatKind, string][] = [
+  ['count', 'Por partido o totales'], ['rate', 'Avanzadas (promedio)'], ['cumulative', 'Avanzadas (total)'],
+]
+
+/** El error de la API nombra la estadística por su código (orb_pct): aquí, con sus siglas (ORB%). */
+function named(state: ApiState<LeadersResponse>, stat: Stat): ApiState<LeadersResponse> {
+  if (state.status !== 'error') return state
+  const name = STATS[stat].label.replace(/ \(.*/, '')
+  return { ...state, error: new ApiError(state.error.status, state.error.message.replace(`de ${stat} en`, `de ${name} en`)) }
+}
+
 export function LeadersPage() {
   const season = parseSeason(useParams().season)
   const [params, setParams] = useSearchParams()
@@ -48,8 +61,8 @@ export function LeadersPage() {
   const path = season ? endpoints.leaders(season, {
     stat: q.stat, per: info.kind === 'count' ? q.per : undefined, season_type: q.type, limit: PAGE_SIZE, offset: q.offset,
   }) : null
-  const state = useApi<LeadersResponse>(path)
-  useTitle(season ? `Líderes ${seasonLabel(season)}: ${info.label.toLowerCase()}` : null)
+  const state = named(useApi<LeadersResponse>(path), q.stat)
+  useTitle(season ? `Líderes ${seasonLabel(season)}: ${info.kind === 'count' ? info.label.toLowerCase() : info.label}` : null)
   if (!season) return <ErrorView error={new ApiError(404, 'La temporada tiene que ser un año entre 1947 y 2100.')} />
 
   const update = (changes: Partial<Query>) => setParams(queryString({ ...q, offset: 0, ...changes }))
@@ -65,12 +78,13 @@ export function LeadersPage() {
         <label className="field">
           <span>Estadística</span>
           <select value={q.stat} onChange={(e) => update({ stat: e.target.value as Stat })}>
-            <optgroup label="Por partido o totales">
-              {STAT_CODES.filter((c) => STATS[c].kind === 'count').map((c) => <option key={c} value={c}>{STATS[c].label}</option>)}
-            </optgroup>
-            <optgroup label="Avanzadas">
-              {STAT_CODES.filter((c) => STATS[c].kind !== 'count').map((c) => <option key={c} value={c}>{STATS[c].label}</option>)}
-            </optgroup>
+            {GROUPS.map(([kind, label]) => (
+              <optgroup key={kind} label={label}>
+                {STAT_CODES.filter((c) => STATS[c].kind === kind).map((c) => (
+                  <option key={c} value={c}>{STATS[c].label}</option>
+                ))}
+              </optgroup>
+            ))}
           </select>
         </label>
         {info.kind === 'count' && (
@@ -83,7 +97,10 @@ export function LeadersPage() {
       <Async state={state}>
         {(page) => (
           <>
-            <p className="section-note">{minimums(page)} Los traspasados cuentan con toda su temporada.</p>
+            <p className="section-note">
+              {page.ascending && 'De menor a mayor: en esta, cuanto más bajo, mejor. '}
+              {minimums(page)} Los traspasados cuentan con toda su temporada.
+            </p>
             {page.total > 0 && page.items.length === 0 && q.offset > 0 ? (
               <p className="status empty">
                 La lista tiene {page.total} jugadores: no llega hasta el puesto {q.offset + 1}.{' '}

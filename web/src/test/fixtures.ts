@@ -126,23 +126,35 @@ type Totals = Record<
 /** Los totales de una temporada, con sus promedios por partido y porcentajes: que cada fila cuadre consigo misma. */
 const seasonTotals = (b: Totals) => ({
   ...b, gs: b.g, mp_per_g: b.mp / b.g, pts_per_g: b.pts / b.g, trb_per_g: b.trb / b.g, ast_per_g: b.ast / b.g,
-  stl_per_g: b.stl / b.g, blk_per_g: b.blk / b.g, fg_pct: b.fg / b.fga, fg3_pct: b.fg3 / b.fg3a, ft_pct: b.ft / b.fta,
+  stl_per_g: b.stl / b.g, blk_per_g: b.blk / b.g, fg_per_g: b.fg / b.g, fga_per_g: b.fga / b.g, fg3_per_g: b.fg3 / b.g,
+  fg3a_per_g: b.fg3a / b.g, ft_per_g: b.ft / b.g, fta_per_g: b.fta / b.g, fg_pct: b.fg / b.fga, fg3_pct: b.fg3 / b.fg3a, ft_pct: b.ft / b.fta,
 })
+
+// las de Durant en 2023, en la fila TOT
+const advanced = {
+  per: 25.9, ts_pct: 0.677, efg_pct: 0.614, fg3a_rate: 0.267, fta_rate: 0.387, orb_pct: 0.012, drb_pct: 0.195,
+  trb_pct: 0.105, ast_pct: 0.245, stl_pct: 0.01, blk_pct: 0.034, tov_pct: 0.134, usg_pct: 0.307, off_rtg: 123,
+  def_rtg: 113, ws_per_48: 0.194, obpm: 6, dbpm: 1.2, bpm: 7.1, on_court_plus_minus_per_100_poss: 7.8,
+  net_plus_minus_per_100_poss: 9.1, ows: 4.7, dws: 2.1, ws: 6.8, vorp: 3.9,
+}
 
 const seasonRow = (s: Partial<PlayerSeason> & Pick<PlayerSeason, 'season' | 'team_abbr'>): PlayerSeason => ({
   season_type: 'regular', is_season_total: true, n_teams: 1, stint: 1, age: 34, pos: 'PF',
   ...seasonTotals({ g: 47, mp: 1672, fg: 483, fga: 862, fg3: 93, fg3a: 230, ft: 307, fta: 334, trb: 313, ast: 235,
     stl: 34, blk: 67, tov: 156, pf: 99, pts: 1366 }),
-  efg_pct: 0.614, ts_pct: 0.677, per: 25.9, ws: 8.6, bpm: 6.5, vorp: 3.9, ...s,
+  ...advanced, ...s,
 })
 
 const careerRow = (c: Partial<PlayerCareer> & Pick<PlayerCareer, 'season_type' | 'n_seasons'>): PlayerCareer => ({
   g: 1123, gs: 1121, mp: 41562, fg: 10569, fga: 21128, fg3: 2156, fg3a: 5440, ft: 6929, fta: 7909, trb: 7863,
   ast: 4797, stl: 1229, blk: 1255, tov: 3568, pf: 2186, pts: 30223, mp_per_g: 37, pts_per_g: 27.2, trb_per_g: 7,
-  ast_per_g: 4.3, stl_per_g: 1.1, blk_per_g: 1.1, fg_pct: 0.5, fg3_pct: 0.396, ft_pct: 0.876, ts_pct: 0.618,
-  per: 24.6, ws: 210.8, bpm: 6.1, vorp: 89.4, ...c,
+  ast_per_g: 4.3, stl_per_g: 1.1, blk_per_g: 1.1, fg_per_g: 9.41, fga_per_g: 18.81, fg3_per_g: 1.92, fg3a_per_g: 4.84,
+  ft_per_g: 6.17, fta_per_g: 7.04, fg_pct: 0.5, fg3_pct: 0.396, ft_pct: 0.876, ...advanced, ts_pct: 0.618,
+  efg_pct: 0.551, per: 24.6, usg_pct: 0.298, bpm: 6.1, ows: 138.2, dws: 72.6, ws: 210.8, vorp: 89.4, ...c,
 })
 
+// el +/- en pista y el On-Off solo existen en temporada regular
+const noOnOff = { on_court_plus_minus_per_100_poss: null, net_plus_minus_per_100_poss: null }
 const playoffs2023 = seasonTotals({ g: 11, mp: 466, fg: 107, fga: 224, fg3: 17, fg3a: 51, ft: 88, fta: 96, trb: 96,
   ast: 61, stl: 9, blk: 15, tov: 39, pf: 29, pts: 319 })
 
@@ -160,11 +172,11 @@ export const durant: PlayerDetail = {
     seasonRow({ season: 2023, team_abbr: 'PHO', is_season_total: false, n_teams: 2, stint: 2,
       ...seasonTotals({ g: 8, mp: 269, fg: 73, fga: 128, fg3: 22, fg3a: 41, ft: 40, fta: 48, trb: 51, ast: 28, stl: 2,
         blk: 10, tov: 20, pf: 7, pts: 208 }) }),
-    seasonRow({ season: 2023, team_abbr: 'PHO', season_type: 'playoffs', ...playoffs2023 }),
+    seasonRow({ season: 2023, team_abbr: 'PHO', season_type: 'playoffs', ...playoffs2023, ...noOnOff }),
   ],
   career: [
     careerRow({ season_type: 'regular', n_seasons: 18 }),
-    careerRow({ season_type: 'playoffs', n_seasons: 1, ...playoffs2023 }),  // una sola temporada: la misma línea
+    careerRow({ season_type: 'playoffs', n_seasons: 1, ...playoffs2023, ...noOnOff }),  // una sola temporada: la misma línea
   ],
   awards: [
     { season: 2014, award: 'mvp', award_share: 0.986, first_place_votes: 119, winner: true },
@@ -307,7 +319,8 @@ export const gsw2016: TeamSeasonDetail = {
 }
 
 export const ptsLeaders2016: LeadersPage = {
-  season: 2016, season_type: 'regular', stat: 'pts', per: 'game', min_games: 58, min_minutes: null, total: 2,
+  season: 2016, season_type: 'regular', stat: 'pts', per: 'game', ascending: false, min_games: 58, min_minutes: null,
+  total: 2,
   items: [
     { rank: 1, player_id: 'curryst01', player_name: 'Stephen Curry', teams: ['GSW'], g: 79, mp: 2700, value: 30.06 },
     { rank: 2, player_id: 'hardeja01', player_name: 'James Harden', teams: ['HOU'], g: 82, mp: 3125, value: 29.02 },

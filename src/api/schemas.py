@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Page[T](BaseModel):
@@ -187,13 +187,44 @@ class StatLine(BaseModel):
     ast_per_g: float | None
     stl_per_g: float | None
     blk_per_g: float | None
+    fg_per_g: float | None
+    fga_per_g: float | None
+    fg3_per_g: float | None
+    fg3a_per_g: float | None
+    ft_per_g: float | None
+    fta_per_g: float | None
     fg_pct: float | None
     fg3_pct: float | None
     ft_pct: float | None
-    ts_pct: float | None
+    # avanzadas de Basketball-Reference: tasas (los porcentajes, en escala decimal: 1 = 100 %, y algunos lo superan,
+    # como el eFG% de quien solo mete triples)...
     per: float | None
-    ws: float | None
+    ts_pct: float | None
+    efg_pct: float | None
+    fg3a_rate: float | None  # 3PAr: triples intentados por tiro de campo intentado
+    fta_rate: float | None  # FTr: tiros libres intentados por tiro de campo intentado
+    orb_pct: float | None
+    drb_pct: float | None
+    trb_pct: float | None
+    ast_pct: float | None
+    stl_pct: float | None
+    blk_pct: float | None
+    tov_pct: float | None
+    usg_pct: float | None
+    off_rtg: float | None
+    def_rtg: float | None
+    ws_per_48: float | None
+    obpm: float | None
+    dbpm: float | None
     bpm: float | None
+    # solo en temporada regular, desde 1997: diferencia de puntos de su equipo por 100 posesiones con él en pista, y esa
+    # diferencia menos la de su equipo sin él (positivo: el equipo va mejor con él)
+    on_court_plus_minus_per_100_poss: float | None
+    net_plus_minus_per_100_poss: float | None
+    # ... y acumuladas, que se suman de temporada en temporada
+    ows: float | None
+    dws: float | None
+    ws: float | None
     vorp: float | None
 
 
@@ -206,14 +237,13 @@ class PlayerSeason(StatLine):
     stint: int  # orden de las filas de BBRef, cronológico: 0 en la fila "TOT", 1, 2… sus equipos (una fila por equipo)
     age: int | None
     pos: str | None
-    efg_pct: float | None
 
 
 class PlayerCareer(StatLine):
     """Carrera en un tipo de temporada: la suma de la fila total de cada temporada (de un traspasado, la TOT), también
     la de la temporada en curso tal y como esté. Cada dato cuenta solo las temporadas en las que se registró: el
-    promedio divide entre sus partidos y el porcentaje sale de sus tiros. PER y BPM: media de sus temporadas ponderada
-    por minutos; WS y VORP: la suma, a una décima."""
+    promedio divide entre sus partidos, y los porcentajes de tiro, eFG%, TS%, 3PAr, FTr y TOV% salen de los totales.
+    OWS, DWS, WS y VORP: la suma, a una décima. El resto de avanzadas: media de sus temporadas ponderada por minutos."""
     season_type: str
     n_seasons: int
 
@@ -549,6 +579,9 @@ class LeadersPage(Page[Leader]):
     season: int
     season_type: str
     stat: str
-    per: str | None  # None en las avanzadas, que ya son una tasa o un acumulado de la temporada
-    min_games: int | None  # mínimo de partidos aplicado (None si no se aplica)
-    min_minutes: int | None  # mínimo de minutos de las tasas (per, bpm, ws_per_48); None en el resto
+    per: str | None = Field(description="game o total; null en las avanzadas, que ya son una tasa o un acumulado de la "
+                                        "temporada")
+    ascending: bool = Field(description="true si lidera el valor más bajo (def_rtg, tov_pct)")
+    min_games: int | None = Field(description="Mínimo de partidos aplicado; null si no se aplica")
+    min_minutes: int | None = Field(description="Mínimo de minutos de las tasas; null en el resto y hasta 1951, cuando "
+                                                "no se registraban")

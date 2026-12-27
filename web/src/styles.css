@@ -640,6 +640,31 @@ main.container {
   background: var(--accent-soft);
 }
 
+/* tablas con muchas columnas (las avanzadas de un jugador): más juntas y con la letra algo menor, para que quepan */
+.stat-table.dense {
+  font-size: 0.8rem;
+}
+
+.stat-table.dense thead th {
+  font-size: 0.66rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.stat-table.dense th,
+.stat-table.dense td {
+  padding-left: 5px;
+  padding-right: 5px;
+}
+
+.stat-table.dense tr > :first-child {
+  padding-left: 10px;
+}
+
+.stat-table.dense tr > :last-child {
+  padding-right: 10px;
+}
+
 /* la primera columna (jugador, equipo, temporada) se queda fija al desplazar la tabla en horizontal */
 .stat-table tr > :first-child {
   position: sticky;
@@ -682,6 +707,10 @@ main.container {
 .stat-table .sub-row {
   color: var(--muted);
   font-size: 0.82rem;
+}
+
+.stat-table.dense .sub-row {
+  font-size: 0.76rem;
 }
 
 .stat-table .sub-row > :nth-child(2) {
