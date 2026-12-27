@@ -69,7 +69,7 @@ def leaders(season: Annotated[int, Path(ge=1947, le=2100)],
                not_found=f"No existe la temporada {season}")
     if season_type == "playoffs" and stat in REGULAR_ONLY:
         raise invalid("stat", "El +/- con el jugador en pista y el On-Off solo existen en temporada regular", stat)
-    recorded = rows(db, f"""SELECT COUNT({stat}) AS stat, COUNT(mp) AS minutes FROM {PLAYER_SEASONS}
+    recorded = rows(db, f"""SELECT COUNT(*) AS players, COUNT({stat}) AS stat, COUNT(mp) AS minutes FROM {PLAYER_SEASONS}
                             WHERE season = ? AND season_type = ? AND is_season_total""", [season, season_type])[0]
     if not recorded["stat"]:
         if info["season_complete"]:
@@ -79,6 +79,12 @@ def leaders(season: Annotated[int, Path(ge=1947, le=2100)],
         else:
             reason = f"Aún no hay datos de {stat} en la temporada en curso ({season})"
         raise invalid("stat", reason, stat)
+
+    # registrada solo en unos pocos equipos, sus líderes serían falsos: del TRB% de los playoffs de 1956 y 1957 solo hay
+    # datos de Minneapolis (el único caso; cualquier otra está completa o casi)
+    if 2 * recorded["stat"] < recorded["players"]:
+        raise invalid("stat", f"No hay datos de {stat} en {season} ({season_type}) de todos los jugadores, solo de "
+                              f"{recorded['stat']} de {recorded['players']}", stat)
 
     games = min_games(db, season, season_type)
     if stat in COUNTING:

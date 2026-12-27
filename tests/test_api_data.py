@@ -551,6 +551,13 @@ def test_advanced_leaders_2016(client, stat, leader, value):
     assert (first["player_id"], first["value"]) == (leader, pytest.approx(value))
 
 
+@pytest.mark.parametrize("season", [1956, 1957])
+def test_no_leaders_from_a_single_team(client, season):
+    """Del TRB% de esos playoffs, la fuente solo trae a Minneapolis: Walter Dukes habría liderado a Bill Russell."""
+    detail = get(client, f"/leaders/{season}?stat=trb_pct&season_type=playoffs", 422)["detail"]
+    assert "de todos los jugadores" in detail[0]["msg"]
+
+
 def test_rate_leaders_before_minutes_were_recorded(client):
     body = get(client, "/leaders/1950?stat=ts_pct&limit=1")
     assert body["total"] > 0 and body["min_minutes"] is None and body["min_games"] > 0

@@ -95,14 +95,14 @@ const advanced: Record<View, Column<StatLine>[]> = {
     stat('ts_pct', 'ts_pct', 'TS%', 'Porcentaje de tiro verdadero (true shooting)', pct),
     stat('fg3a_rate', 'fg3a_rate', '3PAr', 'Triples intentados por cada tiro de campo intentado', thousandths),
     stat('fta_rate', 'fta_rate', 'FTr', 'Tiros libres intentados por cada tiro de campo intentado', thousandths),
-    stat('orb_pct', 'orb_pct', 'ORB%', 'Porcentaje de los rebotes ofensivos posibles que captura', pct),
-    stat('drb_pct', 'drb_pct', 'DRB%', 'Porcentaje de los rebotes defensivos posibles que captura', pct),
-    stat('trb_pct', 'trb_pct', 'TRB%', 'Porcentaje de los rebotes posibles que captura', pct),
-    stat('ast_pct', 'ast_pct', 'AST%', 'Porcentaje de las canastas de sus compañeros que asiste', pct),
-    stat('stl_pct', 'stl_pct', 'STL%', 'Porcentaje de las posesiones rivales que acaban en un robo suyo', pct),
-    stat('blk_pct', 'blk_pct', 'BLK%', 'Porcentaje de los tiros de dos del rival que tapona', pct),
+    stat('orb_pct', 'orb_pct', 'ORB%', 'Porcentaje de los rebotes ofensivos posibles que captura con él en pista', pct),
+    stat('drb_pct', 'drb_pct', 'DRB%', 'Porcentaje de los rebotes defensivos posibles que captura con él en pista', pct),
+    stat('trb_pct', 'trb_pct', 'TRB%', 'Porcentaje de los rebotes posibles que captura con él en pista', pct),
+    stat('ast_pct', 'ast_pct', 'AST%', 'Porcentaje de las canastas de sus compañeros que asiste con él en pista', pct),
+    stat('stl_pct', 'stl_pct', 'STL%', 'Porcentaje de las posesiones rivales que acaban en un robo suyo con él en pista', pct),
+    stat('blk_pct', 'blk_pct', 'BLK%', 'Porcentaje de los tiros de dos del rival que tapona con él en pista', pct),
     stat('tov_pct', 'tov_pct', 'TOV%', 'Pérdidas por cada 100 jugadas suyas', pct),
-    stat('usg_pct', 'usg_pct', 'USG%', 'Porcentaje de las jugadas del equipo que acaba él', pct),
+    stat('usg_pct', 'usg_pct', 'USG%', 'Porcentaje de las jugadas de su equipo que acaba él cuando está en pista', pct),
     stat('off_rtg', 'off_rtg', 'ORtg', 'Rating ofensivo: puntos que produce por 100 posesiones', int),
     stat('def_rtg', 'def_rtg', 'DRtg', 'Rating defensivo: puntos que permite por 100 posesiones', int),
     stat('ws_per_48', 'ws_per_48', 'WS/48', 'Win Shares por 48 minutos', thousandths),
@@ -157,9 +157,11 @@ BAA), cada dato cuenta solo las temporadas en las que se registró (los robos y 
 const ADVANCED: Table = {
   id: 'avanzadas', title: 'Estadísticas avanzadas', of: ' (avanzadas)', stats: advanced,
   columns: both(season, advanced), dense: 'per_game',
-  note: (view) => (view === 'per_game'
-    ? 'Los Win Shares (OWS, DWS y WS) y el VORP se acumulan durante la temporada: están en Totales.'
-    : 'Solo las que se pueden sumar; el resto, en Promedios.'),
+  note: (view, hasCareer) => (view === 'per_game'
+    ? `Los Win Shares (OWS, DWS y WS) y el VORP se acumulan durante la temporada: están en Totales.${hasCareer ? ' En la \
+carrera, cada dato cuenta solo las temporadas en las que se registró (el +/- y el On-Off, desde 1996-97), y los que no \
+salen de los totales son la media ponderada por minutos.' : ''}`
+    : `Solo las que se pueden sumar; el resto, en Promedios.${hasCareer ? ' La carrera es la suma de sus temporadas.' : ''}`),
 }
 
 /** Una tabla de temporadas con la carrera al pie y sus dos selectores: temporada regular o playoffs, y qué vista. */

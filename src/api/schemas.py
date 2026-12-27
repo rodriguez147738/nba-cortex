@@ -216,8 +216,8 @@ class StatLine(BaseModel):
     obpm: float | None
     dbpm: float | None
     bpm: float | None
-    # solo en temporada regular, desde 1997: diferencia de puntos por 100 posesiones con él en pista, y cuánto mejora
-    # la de su equipo sin él
+    # solo en temporada regular, desde 1997: diferencia de puntos de su equipo por 100 posesiones con él en pista, y esa
+    # diferencia menos la de su equipo sin él (positivo: el equipo va mejor con él)
     on_court_plus_minus_per_100_poss: float | None
     net_plus_minus_per_100_poss: float | None
     # ... y acumuladas, que se suman de temporada en temporada

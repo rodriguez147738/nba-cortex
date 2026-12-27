@@ -184,7 +184,9 @@ DATA = {
     ],
     "fact_player_season_pbp": [
         {"season": 2016, "player_id": "curryst01", "team_abbr": "GSW", "on_court_plus_minus_per_100_poss": 18.0,
-         "net_plus_minus_per_100_poss": 22.6}],
+         "net_plus_minus_per_100_poss": 22.6},
+        {"season": 2016, "player_id": "hardeja01", "team_abbr": "HOU", "on_court_plus_minus_per_100_poss": 1.0,
+         "net_plus_minus_per_100_poss": 4.0}],
     "fact_team_season": [
         {"season": 2016, "season_type": "regular", "team_abbr": "GSW", "g": 82, "w": 73, "l": 9, "win_pct": 0.89},
         {"season": 2016, "season_type": "playoffs", "team_abbr": "GSW", "g": 24, "w": 15, "l": 9},
@@ -1076,10 +1078,21 @@ def test_leaders_where_the_lowest_value_leads(client):
 
 def test_leaders_on_off_only_in_the_regular_season(client):
     body = get(client, "/leaders/2016?stat=net_plus_minus_per_100_poss")
-    assert [(i["player_id"], i["value"]) for i in body["items"]] == [("curryst01", 22.6)]
+    assert [(i["player_id"], i["value"]) for i in body["items"]] == [("curryst01", 22.6), ("hardeja01", 4.0)]
     for stat in ("net_plus_minus_per_100_poss", "on_court_plus_minus_per_100_poss"):
         assert "solo existen en temporada regular" in errors(
             client, "/leaders/2016", stat=stat, season_type="playoffs")[0]["msg"]
+
+
+def test_leaders_need_the_stat_of_most_players(tmp_path):
+    """Con datos de un solo equipo, su mejor jugador saldría como líder de la liga."""
+    names = ["dukeswa01", "russebi01", "pettibo01"]
+    data = {**DATA, "fact_player_season": [
+        _season_row(p, p, "MNL" if p == "dukeswa01" else "BOS", 70, 700, trb_pct=0.16 if p == "dukeswa01" else None)
+        for p in names]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        assert "solo de 1 de 3" in errors(c, "/leaders/2016", stat="trb_pct")[0]["msg"]
+        assert get(c, "/leaders/2016?stat=pts")["total"] == 3
 
 
 def test_rate_leaders_without_minutes_only_need_games(tmp_path):

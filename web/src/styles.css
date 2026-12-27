@@ -709,6 +709,10 @@ main.container {
   font-size: 0.82rem;
 }
 
+.stat-table.dense .sub-row {
+  font-size: 0.76rem;
+}
+
 .stat-table .sub-row > :nth-child(2) {
   padding-left: 22px;
 }
