@@ -64,7 +64,9 @@ def leaders(season: Annotated[int, Path(ge=1947, le=2100)],
                                                      "(sí box scores de cada partido)")] = "regular"):
     """Clasificación de jugadores en una estadística. Traspasados: su temporada completa y sus equipos reales, en el
     orden en que jugó con ellos. En `def_rtg` y `tov_pct` lidera el valor más bajo; en el resto, el más alto.
-    `on_court_plus_minus_per_100_poss` y `net_plus_minus_per_100_poss` solo existen en temporada regular, desde 1997."""
+    `on_court_plus_minus_per_100_poss` y `net_plus_minus_per_100_poss` solo existen en temporada regular, desde 1997.
+    Puede haber varios con `rank` 1: las avanzadas que no salen de los totales del jugador se comparan con los decimales
+    que publica Basketball-Reference (DRB% de 1995: 27,5 % los dos primeros)."""
     stat = stat.value  # nombre de columna de la lista blanca: es lo único que entra en el SQL
     info = one(db, "SELECT season_complete FROM dim_season WHERE season = ?", [season],
                not_found=f"No existe la temporada {season}")

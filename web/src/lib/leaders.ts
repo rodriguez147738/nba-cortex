@@ -1,5 +1,5 @@
 import type { Stat } from '../api/types.gen'
-import { int, num } from './format'
+import { int, num, toPercent } from './format'
 import { isStat, STATS } from './labels'
 import { parseOffset } from './routes'
 
@@ -35,5 +35,5 @@ export function leadersQueryString(q: LeadersQuery): string {
 export function leaderValue(value: number, stat: Stat, per: LeadersQuery['per']): string {
   const info = STATS[stat]
   if (info.kind === 'count') return per === 'total' ? int(value) : num(value, 1)
-  return info.percent ? `${num(value * 100, info.digits)}\u00a0%` : num(value, info.digits)
+  return info.percent ? `${num(toPercent(value), info.digits)}\u00a0%` : num(value, info.digits)
 }

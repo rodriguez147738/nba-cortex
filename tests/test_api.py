@@ -1086,16 +1086,18 @@ def test_leaders_on_off_only_in_the_regular_season(client):
 
 def test_leaders_from_totals_rank_by_the_exact_value(tmp_path):
     """Gold redondea las tasas a tres decimales: 0,7317 y 0,7323 empatarían en 0,732 y mandaría el alfabeto. Un empate
-    de verdad (300 de 600 y 400 de 800, también con tiros libres) sí comparte puesto."""
+    de verdad sí comparte puesto: 300 de 600 y 600 de 1200, y un TS% de 250 puntos con 250 tiros y 11 libres frente al
+    triple de todo, que con 0,44 en coma flotante daría dos valores distintos."""
     def row(player_id, **kw):
         return _season_row(player_id, player_id, "GSW", 70, kw.pop("pts", 700), **kw)
 
     data = {**DATA, "fact_player_season": [
         row("gaffoda01", fg=7317, fga=10000, efg_pct=0.732), row("poweldw01", fg=7323, fga=10000, efg_pct=0.732),
-        row("tieaaaa01", fg=300, fga=600, fta=70, pts=600, efg_pct=0.5),
-        row("tiebbbb01", fg=600, fga=1200, fta=140, pts=1200, efg_pct=0.5)]}
+        row("tieaaaa01", fg=300, fga=600, efg_pct=0.5), row("tiebbbb01", fg=600, fga=1200, efg_pct=0.5)]}
     with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
         efg = get(c, "/leaders/2016?stat=efg_pct")["items"]
+    data["fact_player_season"] = [row("tieaaaa01", pts=250, fga=250, fta=11), row("tiebbbb01", pts=750, fga=750, fta=33)]
+    with TestClient(create_app(make_gold(tmp_path / "ties.duckdb", data))) as c:
         ts = get(c, "/leaders/2016?stat=ts_pct")["items"]
     assert [(i["rank"], i["player_id"]) for i in efg] == [
         (1, "poweldw01"), (2, "gaffoda01"), (3, "tieaaaa01"), (3, "tiebbbb01")]
