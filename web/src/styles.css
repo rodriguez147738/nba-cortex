@@ -1103,7 +1103,8 @@ main.container {
   border-radius: 999px;
 }
 
-.segmented label {
+.segmented label,
+.segmented a {
   position: relative;
   padding: 5px 14px;
   border-radius: 999px;
@@ -1112,7 +1113,8 @@ main.container {
   color: var(--muted);
 }
 
-.segmented label.active {
+.segmented label.active,
+.segmented a.active {
   background: var(--ink);
   color: var(--bg);
 }
@@ -1298,6 +1300,66 @@ main.container {
   min-width: 7.5em;
 }
 
+/* --- históricos ---------------------------------------------------------------------------------------------- */
+/* portada: dos columnas (temporada regular y playoffs) con el número 1 de cada estadística */
+.records-columns {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 16px;
+}
+
+.records-column {
+  padding: 18px 20px;
+}
+
+.records-column h2 {
+  margin: 0 0 8px;
+}
+
+.records {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.records li {
+  display: grid;
+  grid-template-columns: minmax(8.5em, 2fr) 3fr minmax(3.6em, auto);
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.record-stat {
+  color: var(--muted);
+}
+
+/* debajo del jugador, de cuándo es: la temporada y el equipo, o la fecha y el rival */
+.record-holders,
+.record-holders > span {
+  display: grid;
+  justify-items: start;
+}
+
+.record-when {
+  display: block;
+  width: fit-content;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* una fila de tres tarjetas, del mismo ancho que las de cuatro */
+.leader-cards.records-grid {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.record-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .result-list {
   margin: 0;
   padding: 0;
@@ -1342,11 +1404,18 @@ main.container {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 
-  /* cinco secciones en el ancho de un móvil (390 px); en uno más estrecho, a dos líneas */
+  /* las secciones, en dos líneas si no caben en el ancho del móvil */
   .main-nav {
     flex-wrap: wrap;
     gap: 2px 14px;
     font-size: 0.92rem;
+  }
+
+  /* los tres botones de los históricos, en una línea */
+  .segmented a {
+    padding: 5px 10px;
+    font-size: 0.8rem;
+    white-space: nowrap;
   }
 
   .search {

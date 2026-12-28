@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest'
+
+import { careerNote, gameNote, hasStat, HISTORY_STATS, readHistoryQuery, recordKey, recordValue, SCOPE_STATS, scopeParam,
+  seasonNote, whereLabel, type Scope } from './history'
+import { to } from './routes'
+
+const SCOPES: Scope[] = ['career', 'season', 'game']
+const query = (text: string) => readHistoryQuery(new URLSearchParams(text))
+
+describe('dirección de los históricos', () => {
+  it('se escribe y se lee igual', () => {
+    expect(to.history()).toBe('/historicos')
+    expect(to.history('playoffs')).toBe('/historicos/playoffs')
+    expect(to.history('regular', { scope: 'game', stat: 'ast', offset: 50 }))
+      .toBe('/historicos/regular?en=partido&stat=ast&desde=50')
+    // el de carrera es el de por defecto y la primera página no se escribe
+    expect(to.history('regular', { scope: 'career', stat: 'pts', offset: 0 })).toBe('/historicos/regular?stat=pts')
+    for (const scope of SCOPES) {
+      const url = to.history('regular', { scope, stat: 'blk', offset: 100 })
+      expect(query(url.split('?')[1])).toEqual({ scope, stat: 'blk', offset: 100 })
+    }
+  })
+
+  it('lo que no vale se queda en el valor por defecto', () => {
+    expect(query('')).toEqual({ scope: 'career', stat: null, offset: 0 })
+    expect(query('en=equipo&stat=xyz&desde=-3')).toEqual({ scope: 'career', stat: null, offset: 0 })
+    expect(query('en=&stat=constructor')).toEqual({ scope: 'career', stat: null, offset: 0 })
+    // cada récord, con sus estadísticas: no hay victorias en una temporada ni +/- de una carrera
+    expect(query('en=temporada&stat=wins').stat).toBeNull()
+    expect(query('stat=plus_minus').stat).toBeNull()
+    expect(query('en=partido&stat=plus_minus').stat).toBe('plus_minus')
+  })
+})
+
+describe('estadísticas de los históricos', () => {
+  it.each(SCOPES)('%s: cada una en un solo grupo, y las de la portada, entre ellas', (scope) => {
+    const all: string[] = SCOPE_STATS[scope].groups.flatMap((g) => g.stats as string[])
+    expect(new Set(all).size).toBe(all.length)
+    expect(SCOPE_STATS[scope].headline.every((s) => hasStat(scope, s))).toBe(true)
+    expect(all.every((s) => s in HISTORY_STATS)).toBe(true)
+  })
+
+  it('las mismas que tiene la API: 20 de carrera, 18 de temporada y 18 de partido', () => {
+    expect(SCOPES.map((s) => SCOPE_STATS[s].groups.flatMap((g) => g.stats as string[]).length)).toEqual([20, 18, 18])
+    expect(hasStat('game', 'pf')).toBe(false)
+    expect(hasStat('season', 'g')).toBe(false)
+    expect(hasStat('career', null)).toBe(false)
+  })
+})
+
+describe('cómo se leen', () => {
+  it('totales enteros, promedios con dos decimales y +/- con signo', () => {
+    expect(recordValue('career', 'pts', 43718)).toBe('43.718')
+    expect(recordValue('season', 'pts', 50.3625)).toBe('50,36')
+    expect(recordValue('game', 'pts', 100)).toBe('100')
+    expect(recordValue('game', 'mp', 68.6)).toBe('69')
+    expect(recordValue('game', 'plus_minus', 57)).toBe('+57')
+  })
+
+  it('un jugador que repite tiene una clave por temporada o partido', () => {
+    const player = { rank: 1, player_id: 'chambwi01', player_name: 'Wilt Chamberlain', value: 1 }
+    expect(recordKey({ ...player, g: 1045, n_seasons: 14, first_season: 1960, last_season: 1973, games_missing: null }))
+      .toBe('chambwi01')
+    expect(recordKey({ ...player, season: 1962, teams: ['PHW'], g: 80 })).toBe('chambwi01-1962')
+    expect(recordKey({ ...player, game_id: '0026100492', season: 1962, game_date: '1962-03-02', team_abbr: 'PHW',
+      opp_team_abbr: 'NYK', is_home: true, win: true, team_pts: 169, opp_pts: 147 })).toBe('chambwi01-0026100492')
+  })
+
+  it('dónde: la fase y si es una carrera, una temporada o un partido', () => {
+    expect(whereLabel('career', 'regular')).toBe('temporada regular')
+    expect(whereLabel('season', 'regular')).toBe('una temporada regular')
+    expect(whereLabel('season', 'playoffs')).toBe('unos playoffs')
+    expect(whereLabel('game', 'playoffs')).toBe('un partido de playoffs')
+    expect(scopeParam(undefined)).toBeNull()
+  })
+
+  it('las notas: desde cuándo se registra, el mínimo de partidos y lo que falta', () => {
+    expect(careerNote('stl', 1974)).toBe('Se registran desde la temporada 1973-74.')
+    expect(careerNote('pts', 1947)).toBe('')
+    expect(careerNote('pts', null)).toBe('')
+    expect(careerNote('wins', 1947)).toMatch(/le puede faltar alguna victoria/)
+    expect(seasonNote('playoffs', 1974)).toBe('Mínimo para entrar: 4 partidos. Se registran desde la temporada 1973-74.')
+    expect(seasonNote('regular', 1947)).toMatch(/55 partidos en las temporadas de 82.*45.*42.*30.*65 %/)
+    expect(gameNote('pts', 1955)).toMatch(/antes de la temporada 1954-55 .*Joe Fulks/)
+    expect(gameNote('stl', 1984)).not.toMatch(/Fulks/)
+    // estas dos no tienen partidos sin datos
+    expect(gameNote('fg3', 1980)).toBe('Hay triples desde la temporada 1979-80.')
+    expect(gameNote('plus_minus', 1997)).toMatch(/Se registra desde la temporada 1996-97/)
+  })
+})

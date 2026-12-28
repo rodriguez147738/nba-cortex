@@ -5,13 +5,13 @@ Lista cerrada de estadísticas (la columna SQL sale de este diccionario, nunca d
 - avanzadas que ya son una tasa (`per`, `ts_pct`, `usg_pct`, `bpm`…) o un acumulado (`ows`, `dws`, `ws`, `vorp`): `per`
   no se aplica. En `def_rtg` y `tov_pct` lidera el valor más bajo, como en Basketball-Reference.
 
-Mínimo de partidos (promedios y tasas): en temporada regular, el 70 % de los partidos del equipo que más ha jugado
-esa temporada, redondeado hacia arriba (58 de 82, el criterio actual de la NBA; las reglas oficiales antiguas varían
-por época y no se reproducen). Es una regla uniforme: en 2020, con calendarios desiguales por la burbuja, se mide
-contra los 75 de DAL. En la temporada en curso se calcula con los partidos jugados hasta ahora. En playoffs,
-4 partidos (o los del equipo que más jugó, si fueron menos). En totales y acumulados no hay mínimo.
+Mínimo de partidos (promedios y tasas), el mismo en los históricos de una temporada (season_highs.py). Es una decisión de
+producto, algo más baja que el criterio actual de la NBA (58 de 82): 55 en las temporadas regulares de 82 partidos; en las
+que se acortaron, 45 en 2020 y 2021, 42 en 2012 y 30 en 1999; en el resto (hasta 1967) y en la que está en curso, el 65 %
+de los partidos del equipo que más ha jugado, redondeado hacia arriba (52 de 80). En playoffs, 4 partidos (o los del equipo
+que más jugó, si fueron menos). En totales y acumulados no hay mínimo.
 
-Las tasas son por minuto o por posesión: además exigen 15 minutos por cada partido del mínimo (870 en la regular de
+Las tasas son por minuto o por posesión: además exigen 15 minutos por cada partido del mínimo (825 en la regular de
 2016, 60 en playoffs). Sin ese mínimo, en playoffs lideraban jugadores de minutos de la basura (Aaron Holiday, BPM
 +49,1 en 20 minutos en 2022). Hasta 1951 no se registraban los minutos: esas temporadas solo tienen el de partidos.
 El On-Off compara con los minutos de su equipo sin él, así que en playoffs pide los mismos también sin él: si no, Reggie
@@ -21,7 +21,6 @@ minutos en BBRef y 59,3 en pista, lideraría 2002.
 """
 from __future__ import annotations
 
-import math
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -44,17 +43,24 @@ ACCUMULATED = {"ows", "dws", "ws", "vorp"}  # acumulados de la temporada: sin m�
 STATS = sorted(COUNTING | RATE | ACCUMULATED)
 # lista cerrada: aparece en /openapi.json (y en los argumentos tipados del MCP) y FastAPI rechaza el resto con 422
 Stat = StrEnum("Stat", {s: s for s in STATS})
-REGULAR_SHARE = 0.7
+FULL_SEASON, FULL_SEASON_MIN_GAMES = 82, 55
+SHORT_SEASONS_MIN_GAMES = {1999: 30, 2012: 42, 2020: 45, 2021: 45}  # cierres patronales y pandemia
+OTHER_SEASONS_PERCENT = 65  # con enteros: 0.65 no es exacto y ceil() podría pedir un partido más
 PLAYOFF_MIN_GAMES = 4
+# SQL del mínimo de cada temporada sobre `fact_team_season t`, agrupada por temporada
+MIN_GAMES = {
+    "regular": f"""CASE t.season {" ".join(f"WHEN {s} THEN {g}" for s, g in SHORT_SEASONS_MIN_GAMES.items())}
+                   ELSE CASE WHEN max(t.g) >= {FULL_SEASON} THEN {FULL_SEASON_MIN_GAMES}
+                             ELSE ({OTHER_SEASONS_PERCENT} * max(t.g) + 99) // 100 END END""",
+    "playoffs": f"least({PLAYOFF_MIN_GAMES}, max(t.g))",
+}
 RATE_MINUTES_PER_GAME = 15
 
 
 def min_games(db: duckdb.DuckDBPyConnection, season: int, season_type: str) -> int:
-    most = scalar(db, "SELECT MAX(g) FROM fact_team_season WHERE season = ? AND season_type = ?",
-                  [season, season_type]) or 0
-    if season_type == "regular":
-        return math.ceil(REGULAR_SHARE * most)
-    return min(PLAYOFF_MIN_GAMES, most)
+    found = rows(db, f"""SELECT {MIN_GAMES[season_type]} AS games FROM fact_team_season t
+                         WHERE t.season = ? AND t.season_type = ? GROUP BY t.season""", [season, season_type])
+    return int(found[0]["games"]) if found else 0
 
 
 @router.get("/leaders/{season}", response_model=LeadersPage, responses=NOT_FOUND)

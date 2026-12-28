@@ -1,4 +1,6 @@
 // Direcciones de las páginas de la web (en español). Un único sitio para construirlas.
+import { scopeParam, type HistoryQuery, type Phase } from './history'
+
 const id = encodeURIComponent
 
 export const to = {
@@ -11,6 +13,14 @@ export const to = {
   playoffs: (season: number) => `/playoffs/${season}`,
   series: (season: number, seriesId: string) => `/playoffs/${season}/${id(seriesId)}`,
   leaders: (season: number, query = '') => `/lideres/${season}${query}`,
+  /** Históricos (de carrera, temporada o partido): la portada, los récords de una fase o la lista de una estadística. */
+  history: (phase?: Phase, { scope, stat, offset = 0 }: Partial<HistoryQuery> = {}) => {
+    const en = scopeParam(scope)
+    const query = new URLSearchParams({
+      ...(en && { en }), ...(stat && { stat }), ...(offset > 0 && { desde: String(offset) }),
+    })
+    return `/historicos${phase ? `/${phase}` : ''}${query.size > 0 ? `?${query}` : ''}`
+  },
   search: (q: string) => `/buscar?${new URLSearchParams({ q })}`,
   /** El draft de ese año (el de junio de 2003 es el draft de 2003, al acabar la temporada 2002-03). */
   draft: (year: number) => `/draft/${year}`,

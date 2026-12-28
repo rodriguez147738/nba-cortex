@@ -596,3 +596,77 @@ class LeadersPage(Page[Leader]):
                                                     "playoffs (net_plus_minus_per_100_poss). En esa y en el +/- en pista "
                                                     "de playoffs, los minutos son los de los quintetos, no el mp de la "
                                                     "fila")
+
+
+# --- históricos -----------------------------------------------------------------------------------------------------
+class CareerLeader(BaseModel):
+    rank: int
+    player_id: str
+    player_name: str
+    value: float  # total de su carrera en ese tipo de temporada
+    g: int | None
+    n_seasons: int
+    first_season: int
+    last_season: int
+    games_missing: int | None = Field(description="Solo en wins: partidos suyos sin box score, en los que no consta si "
+                                                  "ganó (casi todos, de antes de 1970); null en el resto")
+
+
+class CareerLeadersPage(Page[CareerLeader]):
+    stat: str
+    season_type: str
+    since: int | None = Field(description="Primera temporada en la que se registra la estadística")
+
+
+class CareerLeadersSummary(BaseModel):
+    season_type: str
+    stats: list[CareerLeadersPage]
+
+
+class SeasonHigh(BaseModel):
+    rank: int
+    player_id: str
+    player_name: str
+    value: float  # promedio por partido
+    season: int
+    teams: list[str]  # equipos reales en el orden en que jugó con ellos (BBRef), nunca "TOT"
+    g: int
+
+
+class SeasonHighsPage(Page[SeasonHigh]):
+    stat: str
+    season_type: str
+    since: int | None = Field(description="Primera temporada en la que se registra la estadística")
+
+
+class SeasonHighsSummary(BaseModel):
+    season_type: str
+    stats: list[SeasonHighsPage]
+
+
+class GameHigh(BaseModel):
+    rank: int
+    player_id: str
+    player_name: str
+    value: float
+    game_id: str
+    season: int
+    game_date: dt.date
+    team_abbr: str
+    opp_team_abbr: str
+    is_home: bool
+    win: bool | None
+    team_pts: int | None
+    opp_pts: int | None
+
+
+class GameHighsPage(Page[GameHigh]):
+    stat: str
+    season_type: str
+    complete_since: int = Field(description="Primera temporada desde la que la estadística consta en todos los "
+                                            "partidos: antes puede faltar alguna marca")
+
+
+class GameHighsSummary(BaseModel):
+    season_type: str
+    stats: list[GameHighsPage]

@@ -33,6 +33,8 @@ por defecto `http://127.0.0.1:8000`).
 | `/draft/:season` (`/draft` = el último) | Elecciones del draft de ese año, con el equipo de la temporada siguiente; paso al anterior y al siguiente y selector de año |
 | `/premios?ver=` | Campeones y premios: todo por temporada, solo los campeones con su MVP de las Finales (`campeones`) o un premio (`mvp`, `finals_mvp`, `dpoy`, `roy`, `smoy`, `mip`, `clutch_poy`), con el 2.º y el 3.º de cada votación y sus votos al 1.º |
 | `/premios?ver=&temporada=` | Quintetos (`all_nba`, `all_defense`, `all_rookie`) o All-Star (`all_star`) de una temporada; sin `temporada`, la última |
+| `/historicos` (`?en=temporada`, `?en=partido`) | Récords de toda la carrera, de una temporada (promedios) o de un partido: el número 1 de cada estadística, en dos columnas, temporada regular y playoffs |
+| `/historicos/:phase` (`regular` o `playoffs`; `?en=`, `?stat=`, `?desde=`) | Los cinco primeros de cada estadística; con `stat`, la lista completa, de 50 en 50 |
 | `/buscar?q=` | Búsqueda de jugadores |
 
 ## Comandos

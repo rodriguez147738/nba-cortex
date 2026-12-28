@@ -553,7 +553,7 @@ def test_odds_2016_and_the_2018_western_finals(client):
 
 def test_leaders_2016(client):
     pts = get(client, "/leaders/2016?stat=pts&limit=3")
-    assert pts["min_games"] == 58 and pts["items"][0]["player_id"] == "curryst01"
+    assert pts["min_games"] == 55 and pts["items"][0]["player_id"] == "curryst01"
     assert round(pts["items"][0]["value"], 1) == 30.1
     total = get(client, "/leaders/2023?stat=pts&per=total&limit=500")
     durant = next(i for i in total["items"] if i["player_id"] == "duranke01")
@@ -573,12 +573,15 @@ def test_rate_leaders_need_minutes(client):
     assert (bpm["min_games"], bpm["min_minutes"]) == (4, 60)
     assert all(i["mp"] >= 60 and i["g"] >= 4 for i in bpm["items"])
     assert "holidaa01" not in {i["player_id"] for i in bpm["items"]}
-    assert get(client, "/leaders/2016?stat=per&limit=1")["min_minutes"] == 870
+    assert get(client, "/leaders/2016?stat=per&limit=1")["min_minutes"] == 825
 
 
-@pytest.mark.parametrize(("season", "minimum"), [(2016, 58), (1999, 35), (2012, 47)])
+@pytest.mark.parametrize(("season", "minimum"), [
+    (2016, 55), (2013, 55), (1968, 55),              # de 82 partidos, también si algún equipo jugó 81 (2013)
+    (1999, 30), (2012, 42), (2020, 45), (2021, 45),  # cierres patronales y pandemia
+    (1967, 53), (1962, 52), (1961, 52), (1947, 40),  # hasta 1967, el 65 % de 81, 80, 79 y 61
+])
 def test_leaders_minimum_follows_the_season_length(client, season, minimum):
-    """70 % de 82, de 50 (cierre patronal de 1999) y de 66 (2012), redondeado hacia arriba."""
     assert get(client, f"/leaders/{season}?stat=pts&limit=1")["min_games"] == minimum
 
 
@@ -632,3 +635,134 @@ def test_leaders_work_in_every_season(client, gold):
     for (season,) in gold.execute("SELECT season FROM dim_season ORDER BY 1").fetchall():
         body = get(client, f"/leaders/{season}?stat=pts&limit=1")
         assert body["total"] > 0, season
+
+
+# --- históricos (T-55) ----------------------------------------------------------------------------------------------
+PHASES = ("regular", "playoffs")
+
+
+@pytest.mark.parametrize(("url", "player_id", "value"), [
+    # récords de jugadores retirados: no cambian con la temporada en curso
+    ("regular/ast", "stockjo01", 15806), ("regular/stl", "stockjo01", 3265), ("regular/blk", "olajuha01", 3830),
+    ("regular/trb", "chambwi01", 23924), ("regular/ft", "malonka01", 9787), ("regular/wins", "abdulka01", 1074),
+    ("playoffs/ast", "johnsma02", 2346), ("playoffs/trb", "russebi01", 4104), ("playoffs/blk", "duncati01", 568),
+])
+def test_career_records(client, url, player_id, value):
+    first = get(client, f"/career-leaders/{url}?limit=1")["items"][0]
+    assert (first["rank"], first["player_id"], first["value"]) == (1, player_id, value)
+
+
+@pytest.mark.parametrize("season_type", PHASES)
+def test_career_leaders_match_the_career_of_each_player(client, season_type):
+    """La misma carrera en las dos páginas: los totales de los cinco primeros son los de la ficha del jugador."""
+    careers = {}
+    for stat in get(client, f"/career-leaders/{season_type}")["stats"]:
+        name = stat["stat"]
+        assert len(stat["items"]) == 5 and [i["rank"] for i in stat["items"]] == sorted(i["rank"] for i in stat["items"])
+        if name in ("wins", "fg2", "fg2a", "orb", "drb"):  # la ficha no los trae
+            continue
+        for item in stat["items"]:
+            player = item["player_id"]
+            if player not in careers:
+                careers[player] = next(c for c in get(client, f"/players/{player}")["career"]
+                                       if c["season_type"] == season_type)
+            assert (item["value"], item["g"]) == (careers[player][name], careers[player]["g"]), (name, player)
+
+
+@pytest.mark.parametrize("season_type", PHASES)
+def test_career_wins_never_exceed_the_games_with_box_score(client, season_type):
+    """Y a los tres que más han ganado no les falta ningún partido: el orden de arriba no depende de los que no están."""
+    page = get(client, f"/career-leaders/{season_type}/wins?limit=500")
+    assert all(i["value"] + i["games_missing"] <= i["g"] for i in page["items"])
+    assert [i["games_missing"] for i in page["items"][:3]] == [0, 0, 0]
+
+
+def test_the_aba_does_not_count(client):
+    erving = next(i for i in get(client, "/career-leaders/regular/pts?limit=500")["items"] if i["player_id"] == "ervinju01")
+    assert (erving["value"], erving["first_season"], erving["n_seasons"]) == (18364, 1977, 11)  # 30.026 con la ABA
+
+
+@pytest.mark.parametrize(("url", "player_id", "season", "value"), [
+    ("regular/pts", "chambwi01", 1962, 50.36), ("regular/ast", "stockjo01", 1990, 14.54),
+    ("regular/stl", "roberal01", 1986, 3.67), ("regular/blk", "eatonma01", 1985, 5.56),
+    ("playoffs/pts", "westje01", 1965, 40.64),  # y no Jordan en 1986: 43,7 en solo 3 partidos
+])
+def test_season_records(client, url, player_id, season, value):
+    first = get(client, f"/season-highs/{url}?limit=1")["items"][0]
+    assert (first["rank"], first["player_id"], first["season"]) == (1, player_id, season)
+    assert first["value"] == pytest.approx(value, abs=0.005)
+
+
+@pytest.mark.parametrize("season_type", PHASES)
+def test_season_highs_follow_the_leaders_of_each_season(client, season_type):
+    """Mismo mínimo y mismo promedio que en /leaders: el mejor de cada temporada en la lista es su líder."""
+    best = {}
+    page = get(client, f"/season-highs/{season_type}/pts?limit=500")
+    assert len(page["items"]) == page["total"] == 500
+    for item in page["items"]:
+        assert "TOT" not in item["teams"] and item["season"] < 2027
+        best.setdefault(item["season"], item)
+    assert len(best) > 60
+    for season, item in best.items():
+        leaders = get(client, f"/leaders/{season}?stat=pts&season_type={season_type}&limit=1")
+        leader = leaders["items"][0]
+        assert item["g"] >= leaders["min_games"]
+        assert (item["player_id"], item["teams"]) == (leader["player_id"], leader["teams"]), season
+        assert item["value"] == pytest.approx(leader["value"])
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("regular/pts", ("chambwi01", 100, "1962-03-02", "NYK", 169, 147)),
+    ("regular/trb", ("chambwi01", 55, "1960-11-24", "BOS", 129, 132)),
+    ("regular/ast", ("skilesc01", 30, "1990-12-30", "DEN", 155, 116)),
+    ("regular/blk", ("smithel01", 17, "1973-10-28", "POR", 111, 98)),
+    ("playoffs/pts", ("jordami01", 63, "1986-04-20", "BOS", 131, 135)),
+])
+def test_game_records(client, url, expected):
+    first = get(client, f"/game-highs/{url}?limit=1")["items"][0]
+    assert tuple(first[f] for f in ("player_id", "value", "game_date", "opp_team_abbr", "team_pts", "opp_pts")) == expected
+    game = get(client, f"/games/{first['game_id']}")
+    assert game["game_date"][:10] == expected[2]
+
+
+@pytest.mark.parametrize("season_type", PHASES)
+def test_game_highs_are_whole_lists_and_never_exceed_the_season(client, gold, season_type):
+    names = ("pts", "fg", "fg3", "ft", "trb", "ast", "stl", "blk")
+    totals = {(p, s): dict(zip(names, v, strict=True)) for p, s, *v in gold.execute(
+        f"SELECT player_id, season, {', '.join(names)} FROM fact_player_season WHERE season_type = ? AND is_season_total",
+        [season_type]).fetchall()}
+    for name in names:
+        page = get(client, f"/game-highs/{season_type}/{name}?limit=500")
+        assert len(page["items"]) == page["total"] == 500
+        assert all(i["win"] == (i["team_pts"] > i["opp_pts"]) for i in page["items"])
+        for i in page["items"]:
+            total = totals.get((i["player_id"], i["season"]), {}).get(name)
+            assert i["season"] == 2027 or total is None or i["value"] <= total, i  # los totales de 2027, por detrás
+
+
+def test_game_highs_complete_since(gold):
+    """Desde `complete_since`, la estadística está en todos los partidos (menos uno o dos por temporada) y los box scores
+    suman al menos el 97 % de los totales de cada temporada."""
+    from src.api.routes.career_leaders import TOTALS
+    from src.api.routes.game_highs import STATS
+
+    can_be_zero = {"blk", "fg3", "fg3a"}  # hay partidos sin un solo tapón o, al principio, sin triples
+    for stat, (value, since) in STATS.items():
+        empty = gold.execute(f"""
+            SELECT season, count(*) FROM (
+                SELECT b.season, b.game_id, max(abs({value})) AS best FROM fact_player_game b JOIN dim_season d USING (season)
+                WHERE b.season >= ? AND d.season_complete AND b.season_type IN ('regular', 'playoffs') GROUP BY ALL)
+            WHERE coalesce(best, 0) = 0 GROUP BY season""", [since]).fetchall()
+        assert stat in can_be_zero or all(n <= 2 for _, n in empty), (stat, empty)
+        if stat == "plus_minus":  # no hay total de la temporada
+            continue
+        shares = dict(gold.execute(f"""
+            SELECT season, played / total FROM (
+                SELECT b.season, sum({value}) AS played FROM fact_player_game b
+                WHERE b.season_type IN ('regular', 'playoffs') GROUP BY b.season)
+            JOIN (SELECT s.season, sum({TOTALS[stat]}) AS total FROM fact_player_season s JOIN dim_season d USING (season)
+                  WHERE s.is_season_total AND d.season_complete AND s.season_type IN ('regular', 'playoffs')
+                  GROUP BY s.season) USING (season)
+            WHERE season >= ?""", [since]).fetchall())
+        assert min(shares) == since
+        assert all(0.97 <= share <= 1.01 for share in shares.values()), (stat, shares)
