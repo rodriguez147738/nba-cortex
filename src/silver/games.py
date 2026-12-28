@@ -223,7 +223,7 @@ def clean_box_zeros(df: pd.DataFrame) -> pd.DataFrame:
 
 def null_unrecorded_team_zeros(df: pd.DataFrame) -> pd.DataFrame:
     """Un equipo sin un solo rebote, asistencia o falta no existe, y sin robos o tapones antes de 1984 es casi siempre un
-    dato que no se apuntó (314 equipos a 0 robos en 1982 y 1983; después, hasta tres por temporada): NULL. Mira solo su
+    dato que no se apuntó (314 equipos a 0 robos en 1982 y 1983; después, seis por temporada como mucho): NULL. Mira solo su
     partido: si los jugadores dicen que el 0 era real, lo repone fill_from_players, comprobado y marcado."""
     df = df.copy()
     for col in ("trb", "ast", "pf", "stl", "blk"):
@@ -366,7 +366,8 @@ def fill_from_players(df: pd.DataFrame, players: pd.DataFrame, bbref: pd.DataFra
     - el resto, solo si la suma de TODOS los partidos de ese equipo y temporada (por tipo) es exactamente la de los
       totales de temporada de BBRef de sus jugadores (`bbref`, BBREF_TEAM_SUMS_SQL). Los box de jugador antiguos
       tienen ceros no registrados (rebotes de 1951-64; asistencias, robos y tapones de 1974-82…) y su suma se quedaría
-      corta: MNL 1958 suma el 23 % de sus rebotes y BOS 1975, el 27 % de sus robos;
+      corta: MNL 1958 suma el 23 % de sus rebotes y BOS 1975, el 27 % de sus robos. Un 0 en robos o tapones
+      vale también si suman de más: no falta nada (MIL 1983, 534 tapones frente a 532);
     - columnas y temporadas de FILL_FROM_PLAYERS_SINCE (sin pérdidas, sin rebotes antes de 1969 ni triples antes de
       1980, nada antes de que se registrara), y lo que trae la fuente no se toca;
     - si lo completado incumple una invariante del grupo (tiro o rebotes) con lo que trae la fuente, se deshace el
@@ -394,6 +395,8 @@ def fill_from_players(df: pd.DataFrame, players: pd.DataFrame, bbref: pd.DataFra
     for stage in (MADE_SHOTS, SEASON_CHECKED):
         for c in stage:
             checked = score_ok if c in MADE_SHOTS else _mask(season_known[c] & (season_total[c] == b[c]))
+            if c in ("stl", "blk"):   # si suman de más, no falta nada: el 0 es real (box_scores.null_unrecorded_zeros)
+                checked |= _mask(season_known[c] & (sums[c] == 0) & (season_total[c] > b[c]))
             since = FILL_FROM_PLAYERS_SINCE[c]
             take = _mask(out[c].isna() & sums[c].notna() & (out["season"] >= since)) & box_complete[stage] & checked
             out.loc[take, c] = sums.loc[take, c]
@@ -433,7 +436,7 @@ def clean_player_rebounds(df: pd.DataFrame) -> pd.DataFrame:
       filas incoherentes -> esa columna no se registró: NULL en toda la temporada, también en los partidos 0/0/0
       (O'Bannon 1996: drb y trb a 0 en los 64 partidos; sus 65 ofensivos, que sí cuadran, se conservan).
     - Fila aislada: sin corroboración no se puede conservar ningún componente -> orb, drb y trb NULL
-      (Peeler 1995, 0029400099: los 3 ofensivos eran de Anthony Miller, error de atribución en origen)."""
+      (3 ofensivos, 0 defensivos y 0 en total)."""
     df = df.copy()
     for col in ("orb", "drb", "trb"):
         df[col] = df[col].astype("Int64")

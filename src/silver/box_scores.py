@@ -2,7 +2,7 @@
 
 Eoin se equivoca de jugador (copia la línea de uno en otro que no jugó, o se la apunta a un compañero o al equipo rival),
 trae marcas imposibles y guarda como 0 lo que en su día no se apuntó. Nada se inventa: se quita lo que sobra, se cambia de
-dueño lo que cuadra en los totales oficiales de los dos y pasa a NULL lo que no se sabe. Los errores sueltos, uno a uno, en
+dueño o de valor lo que cuadra justo en los totales oficiales y pasa a NULL lo que no se sabe. Los errores sueltos, uno a uno, en
 `data/reference/box_score_corrections.csv` (`load_corrections`); los que siguen una regla, en las demás funciones.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ import pandas as pd
 from src.common import paths
 
 CORRECTIONS_CSV = "box_score_corrections.csv"
-FIXES = ("player", "team", "drop", "null")
+FIXES = ("player", "team", "drop", "null", "set")
 ALL_PLAYERS = "*"
 MADE = ("pts", "fg", "ft")   # lo que la fuente copia: a una línea copiada le faltan casi siempre los minutos y el resto
 
@@ -30,15 +30,18 @@ MAX_FOULS = 8
 
 def load_corrections() -> pd.DataFrame:
     """Errores sueltos comprobados con el marcador y con los totales oficiales de la temporada. Por partido y jugador
-    (`*`: todos los del partido), `fix` dice qué se hace y `value`, con qué:
+    (`*`: todos los del partido, solo con `null`), `fix` dice qué se hace y `value`, con qué:
 
     - `player`: la línea es de ese otro jugador, un compañero;
     - `team`: el jugador jugó con el equipo rival;
     - `drop`: no jugó;
-    - `null`: esas columnas son falsas y su valor no se conoce."""
+    - `null`: esas columnas son falsas y su valor no se conoce;
+    - `set` (`pts=18 fg=8`): son falsas y su valor es justo lo que falta en sus totales, con todos los demás partidos."""
     df = pd.read_csv(paths.REFERENCE_DIR / CORRECTIONS_CSV, dtype=str, keep_default_na=False)
     if not set(df["fix"]) <= set(FIXES) or df.duplicated(["game_id", "player_id"]).any():
         raise ValueError(f"{CORRECTIONS_CSV}: arreglo desconocido o dos para el mismo jugador y partido")
+    if ((df["player_id"] == ALL_PLAYERS) & (df["fix"] != "null")).any() or ((df["value"] == "") != (df["fix"] == "drop")).any():
+        raise ValueError(f"{CORRECTIONS_CSV}: `{ALL_PLAYERS}` solo va con `null`, y `value` falta solo en `drop`")
     return df
 
 
@@ -55,6 +58,8 @@ def apply_corrections(df: pd.DataFrame, corrections: pd.DataFrame, persons: pd.D
             continue
         value = value.to_numpy()[rows]
         if fix == "player":
+            if unknown := set(value) - set(persons["player_id"]):
+                raise ValueError(f"{CORRECTIONS_CSV}: jugadores que no están en player_xref: {sorted(unknown)}")
             person = persons.set_index("player_id")["nba_person_id"].loc[value].to_numpy()
             names = df.drop_duplicates("nba_person_id").set_index("nba_person_id")["player_name"]
             df.loc[rows, "player_name"] = names.loc[person].to_numpy()
@@ -64,10 +69,12 @@ def apply_corrections(df: pd.DataFrame, corrections: pd.DataFrame, persons: pd.D
         else:
             df = df[~rows]
             keys = pd.MultiIndex.from_frame(df[["game_id", "player_id"]])
-    for game, player, columns in corrections.loc[corrections["fix"] == "null",
+    for game, player, columns in corrections.loc[corrections["fix"].isin(["null", "set"]),
                                                  ["game_id", "player_id", "value"]].itertuples(index=False):
         rows = df["game_id"].eq(game) & (player == ALL_PLAYERS or df["player_id"].eq(player))
-        df.loc[rows, columns.split()] = pd.NA
+        for column in columns.split():
+            name, _, number = column.partition("=")
+            df.loc[rows, name] = int(number) if number else pd.NA
     return df.reset_index(drop=True)
 
 
@@ -87,15 +94,15 @@ def swap_side(df: pd.DataFrame, idx, team_abbr) -> pd.DataFrame:
 
 
 def drop_copied_lines(df: pd.DataFrame, games: pd.DataFrame, bbref: pd.DataFrame) -> pd.DataFrame:
-    """Quita la línea de un compañero copiada en un jugador que no jugó: los 32 puntos de Magic Johnson, también en Clay
-    Johnson, el 26 de noviembre de 1982 (0028200159). Hay casi 300, hasta 1984.
+    """Quita las líneas de jugadores que no jugaron, casi siempre la de un compañero copiada: los 32 puntos de Magic
+    Johnson, también en Clay Johnson, el 26 de noviembre de 1982 (0028200159). Hay casi 300, hasta 1984.
 
     La delatan dos cuentas independientes: los jugadores del equipo suman justo esos puntos más que el marcador, y al
-    jugador le sobran esa temporada, sobre sus totales oficiales con ese equipo, al menos los puntos, canastas y tiros
-    libres de la línea. Además, le sobra algún partido o la línea no tiene ni minutos ni rebotes, que la fuente no copia:
-    en los años a los que les faltan partidos, el sobrante solo puede ser de otra fecha (Tom Meschery, 0026300102: 23
-    minutos y 3 rebotes). Si cumplen varias, sobra la que no tiene minutos; si no, la que no tiene rebotes; y si tampoco,
-    la de a quien le sobran más puntos.
+    jugador le sobran esa temporada, sobre sus totales oficiales con ese equipo (0 si no tiene: Frank Radovich, BOS 1961),
+    al menos los puntos, canastas y tiros libres de la línea. Además, le sobra algún partido o la línea es la de un
+    compañero sin minutos ni rebotes, que la fuente casi nunca copia: en los años a los que les faltan partidos, el
+    sobrante solo puede ser de otra fecha (Tom Meschery, 0026300102: 23 minutos y 3 rebotes). Si cumplen varias, sobra la
+    que no tiene minutos; si no, la que no tiene rebotes; y si tampoco, la de a quien le sobran más puntos.
 
     `games`: silver.games (el marcador); `bbref`: silver.player_seasons. Desde 1997 no se toca nada: un equipo suma 4
     puntos de más (0029800661), pero el jugador que cumple las dos cuentas sale en el jugada a jugada."""
@@ -113,14 +120,16 @@ def drop_copied_lines(df: pd.DataFrame, games: pd.DataFrame, bbref: pd.DataFrame
         own AS (SELECT player_id, season, season_type, team_abbr, COUNT(*) AS g,
                        {', '.join(f'SUM(COALESCE({c}, 0)) AS {c}' for c in MADE)}
                 FROM pg WHERE player_id IS NOT NULL GROUP BY ALL),
-        surplus AS (SELECT player_id, season, season_type, team_abbr, own.g - b.g AS g,
-                           {', '.join(f'own.{c} - b.{c} AS {c}' for c in MADE)}
-                    FROM own JOIN bbref b USING (player_id, season, season_type, team_abbr))
+        surplus AS (SELECT player_id, season, season_type, team_abbr,
+                           {', '.join(f'own.{c} - COALESCE(b.{c}, 0) AS {c}' for c in ('g', *MADE))}
+                    FROM own LEFT JOIN bbref b USING (player_id, season, season_type, team_abbr))
         SELECT _row FROM pg JOIN extra e USING (game_id, franchise_id)
         JOIN surplus s USING (player_id, season, season_type, team_abbr)
         WHERE pg.season < {PLAY_BY_PLAY_SINCE} AND pg.pts = e.pts
           AND s.pts >= pg.pts AND s.fg >= COALESCE(pg.fg, 0) AND s.ft >= COALESCE(pg.ft, 0)
-          AND (s.g > 0 OR (COALESCE(pg.minutes, 0) = 0 AND COALESCE(pg.trb, 0) = 0))
+          AND (s.g > 0 OR (COALESCE(pg.minutes, 0) = 0 AND COALESCE(pg.trb, 0) = 0
+                           AND EXISTS (FROM pg AS mate WHERE mate.game_id = pg.game_id AND mate.franchise_id = pg.franchise_id
+                                       AND mate._row <> pg._row AND (mate.pts, mate.fg, mate.ft) = (pg.pts, pg.fg, pg.ft))))
         QUALIFY ROW_NUMBER() OVER (PARTITION BY game_id, franchise_id ORDER BY COALESCE(pg.minutes, 0) > 0,
                                    COALESCE(pg.trb, 0) > 0, s.pts DESC, pg.player_id) = 1
         """
@@ -142,9 +151,10 @@ def bbref_team_sums_sql(columns) -> str:
 
 def null_unrecorded_zeros(df: pd.DataFrame, bbref: pd.DataFrame) -> pd.DataFrame:
     """Un 0 en todos los jugadores de un equipo, antes de 1984, es un dato que no se apuntó: NULL (los robos de 1974 a
-    1983 en un tercio de los partidos). Se conserva si los partidos del equipo suman justo su total oficial de esa
-    temporada (`bbref`, bbref_team_sums_sql): entonces no falta nada y el 0 es real. Sin rebotes, tampoco se conocen los
-    ofensivos ni los defensivos."""
+    1983 en un tercio de los partidos). Se conserva si los partidos del equipo suman al menos su total oficial de esa
+    temporada (`bbref`, bbref_team_sums_sql): entonces no falta nada y el 0 es real. Si falta algo, no se sabe en cuál de
+    los partidos a 0, y alguno puede ser real, sobre todo sin tapones. Sin rebotes, tampoco se conocen los ofensivos ni
+    los defensivos."""
     df = df.copy()
     team_game = [df["game_id"], df["franchise_id"]]
     team_season = [df[k] for k in ("season", "season_type", "team_abbr")]
@@ -154,7 +164,7 @@ def null_unrecorded_zeros(df: pd.DataFrame, bbref: pd.DataFrame) -> pd.DataFrame
     for col in UNRECORDED_IF_WHOLE_TEAM_ZERO:
         values = df[col].astype("Int64")
         whole_team_zero = values.groupby(team_game, dropna=False).transform("sum").eq(0)
-        all_recorded = values.groupby(team_season, dropna=False).transform("sum").eq(official[col].astype("Int64")).fillna(False)
+        all_recorded = values.groupby(team_season, dropna=False).transform("sum").ge(official[col].astype("Int64")).fillna(False)
         rows = (old & whole_team_zero & ~all_recorded).astype(bool)
         df.loc[rows, ["trb", "orb", "drb"] if col == "trb" else col] = pd.NA
     return df

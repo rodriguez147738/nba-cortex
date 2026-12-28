@@ -312,10 +312,10 @@ def test_no_unrecorded_zeros_in_team_games(gold, game_sums):
 # de equipo) se comprueban con el marcador; el resto, con los totales de temporada de BBRef, que descartan las
 # temporadas con ceros no registrados en los box de jugador (la web completaba ~34.000 de cada columna sin comprobarlo).
 # Robos y tapones incluyen los ceros de 1982-85 que antes se tomaban de los jugadores sin marca (1.804 y 2.261 que
-# cuadran con BBRef; los 3.652 y 2.853 que no, son NULL). Sin las líneas de jugador falsas (T-54) cuadran 63
-# columnas de equipo y temporada más, y 3 que cuadraban por casualidad, no: 3.582 totales más.
-FILLED_FROM_PLAYERS = {"fg": 33892, "fga": 7033, "fg3": 5296, "fg3a": 2451, "ft": 33892, "fta": 10568, "orb": 2950,
-                       "drb": 2705, "trb": 7659, "ast": 7749, "stl": 3389, "blk": 3658, "pf": 7939}
+# cuadran con BBRef; los 3.652 y 2.853 que no, son NULL). Sin las líneas de jugador falsas (T-54) cuadran 68
+# columnas de equipo y temporada más, y 3 que cuadraban por casualidad, no: 3.612 totales más.
+FILLED_FROM_PLAYERS = {"fg": 33892, "fga": 7042, "fg3": 5296, "fg3a": 2457, "ft": 33892, "fta": 10577, "orb": 2950,
+                       "drb": 2705, "trb": 7660, "ast": 7750, "stl": 3390, "blk": 3660, "pf": 7940}
 
 
 def _player_game_sums(cols: list[str]) -> str:
@@ -356,16 +356,19 @@ def test_team_totals_filled_from_players_are_checked(gold, game_sums):
               & (m[f"n_{c}"] == m["n_players"]) & (team["season"] >= FILL_FROM_PLAYERS_SINCE[c]))
         assert not (mine & ~ok.fillna(False).astype(bool)).any(), c
     checked = list(SEASON_CHECKED)
+    zero = lambda c: f"t.{c} = 0" if c in ("stl", "blk") else "FALSE"   # su 0 vale también si la temporada suma de más
     not_bbref = q(gold, f"""
         WITH {_player_game_sums(checked)},
         s AS (SELECT t.season, t.season_type, t.team_abbr,
-                     {', '.join(f'CASE WHEN COUNT(p.{c}) = COUNT(*) THEN SUM(p.{c}) END AS {c}, BOOL_OR({filled(c)}) AS f_{c}'
+                     {', '.join(f'CASE WHEN COUNT(p.{c}) = COUNT(*) THEN SUM(p.{c}) END AS {c}, '
+                               f'BOOL_OR({filled(c)} AND NOT {zero(c)}) AS f_{c}, BOOL_OR({filled(c)} AND {zero(c)}) AS z_{c}'
                                 for c in checked)}
               FROM fact_team_game t LEFT JOIN p USING (game_id, franchise_id) GROUP BY ALL),
         b AS (SELECT season, season_type, team_abbr,
                      {', '.join(f'CASE WHEN COUNT({c}) = COUNT(*) THEN SUM({c}) END AS {c}' for c in checked)}
               FROM fact_player_season WHERE NOT (is_season_total AND n_teams > 1) GROUP BY ALL)
-        SELECT {', '.join(f'COUNT(*) FILTER (WHERE s.f_{c} AND s.{c} IS DISTINCT FROM b.{c})' for c in checked)}
+        SELECT {', '.join(f'COUNT(*) FILTER (WHERE s.f_{c} AND s.{c} IS DISTINCT FROM b.{c} OR s.z_{c} AND NOT COALESCE(s.{c} >= b.{c}, FALSE))'
+                          for c in checked)}
         FROM s LEFT JOIN b USING (season, season_type, team_abbr)""")[0]
     assert dict(zip(checked, not_bbref)) == dict.fromkeys(checked, 0)
     # BOS 1975: sus jugadores tienen robos en los 82 partidos, pero suman 179 de los 662 de BBRef (ceros no
@@ -1069,7 +1072,7 @@ def test_lineup_stints(gold):
 
 # --- errores de la fuente en los box scores de jugador (T-54, src/silver/box_scores.py) --------------------------------
 def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
-    """Cada corrección suelta está hecha, y los dos jugadores de cada partido que cambia de dueño suman justo sus totales
+    """Cada corrección suelta está hecha, y los jugadores cuyas líneas cambian de dueño o de valor suman justo sus totales
     oficiales con ese equipo. A tres les faltan además otros partidos, que la fuente no trae."""
     lines = {(g, p): (s, st, t) for g, p, s, st, t in q(gold, """
         SELECT game_id, player_id, season, season_type, team_abbr FROM fact_player_game WHERE player_id IS NOT NULL""")}
@@ -1080,6 +1083,11 @@ def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
             *known, n = q(gold, f"SELECT {', '.join(f'COUNT({c})' for c in value.split())}, COUNT(*) FROM fact_player_game "
                                 f"WHERE game_id = ? {who}", params)[0]
             assert not any(known) and n > 0, (game, player)
+        elif fix == "set":
+            columns = dict(c.split("=") for c in value.split())
+            assert q(gold, f"SELECT {', '.join(columns)} FROM fact_player_game WHERE game_id = ? AND player_id = ?",
+                     [game, player]) == [tuple(map(int, columns.values()))], (game, player)
+            moved.add((player, *lines[game, player]))
         elif fix == "team":
             assert lines[game, player][2] == value, (game, player)
             moved.add((player, *lines[game, player]))
@@ -1094,7 +1102,7 @@ def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
             FROM {table} WHERE {where} AND season <= 1995 GROUP BY ALL""")}
 
     boxes, official = sums("fact_player_game", "COUNT(*)", "TRUE"), sums("fact_player_season", "SUM(g)", "stint > 0")
-    assert len(moved) == 31 and moved <= set(official)
+    assert len(moved) == 34 and moved <= set(official)
     short = {k: (boxes[k], official[k]) for k in moved if boxes[k] != official[k]}
     assert {k[0] for k in short} == {"jonesoz01", "jonesca01", "johnsge03"}
     assert all(a < b for pair in short.values() for a, b in zip(*pair, strict=True)), short
@@ -1102,11 +1110,13 @@ def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
 
 def test_no_copied_lines_left(gold):
     """Clay Johnson, 32 puntos en 0 minutos el día que Magic Johnson metió 32. No queda ninguna que delaten a la vez el
-    marcador y los totales oficiales, y los equipos que aún suman más puntos que el marcador son casos sin explicar."""
+    marcador y los totales oficiales, y los equipos que aún suman más puntos que el marcador son casos sin explicar.
+    Las de `real` se parecen a una copia y no lo son."""
     copies = [("0028200159", "johnscl02"), ("0028200213", "johnscl02"), ("0027900252", "jonesdw01"), ("0027900268", "jonesdw01"),
-              ("0027800044", "johnsol01"), ("0028100882", "johnsge03"), ("0025800004", "joneskc01")]
+              ("0027800044", "johnsol01"), ("0028100882", "johnsge03"), ("0025800004", "joneskc01"),
+              ("0025800041", "joneskc01"), ("0025800093", "johnsan01"), ("0026000061", "radovfr01"), ("0047600021", "wilsobo03"), ("0048200035", "corzida01")]
     real = [("0028200159", "johnsma02"), ("0028100882", "johnscl01"), ("0046200321", "beatyze01"), ("0026300102", "meschto01"),
-            ("0029800661", "vaughda02")]
+            ("0029800661", "vaughda02"), ("0025800041", "swainbe01"), ("0025800093", "johnsne01"), ("0027400624", "jacksgr01")]
     found = set(q(gold, "SELECT game_id, player_id FROM fact_player_game WHERE list_contains(?, game_id)", [[g for g, _ in copies + real]]))
     assert not found & set(copies) and set(real) <= found
     lines = gold.execute("SELECT * FROM fact_player_game WHERE season <= 1999").df()
@@ -1114,11 +1124,15 @@ def test_no_copied_lines_left(gold):
     assert len(drop_copied_lines(lines, games, gold.execute("SELECT * FROM fact_player_season WHERE stint > 0").df())) == len(lines)
     over = q(gold, """SELECT season FROM fact_player_game p JOIN fact_team_game t USING (game_id, franchise_id, season)
                       GROUP BY season, game_id, franchise_id HAVING SUM(p.pts) > ANY_VALUE(t.pts)""")
-    assert len(over) <= 47 and sum(s >= 1970 for s, in over) <= 4
+    assert len(over) <= 41 and sum(s >= 1970 for s, in over) <= 2
+    # antes de 1997, todos con su total oficial en ese equipo (BBRef no tiene a Frank Radovich en BOS en 1961)
+    assert q(gold, """SELECT DISTINCT player_id, season, team_abbr FROM fact_player_game p WHERE season < 1997 AND player_id IS NOT NULL
+                      AND NOT EXISTS (FROM fact_player_season s WHERE s.stint > 0 AND (s.player_id, s.season, s.season_type, s.team_abbr)
+                                                                                     = (p.player_id, p.season, p.season_type, p.team_abbr))""") == []
 
 
 def test_unrecorded_zeros_and_impossible_marks_are_null(gold):
-    """Antes de 1997, un 0 en minutos; antes de 1984, un equipo entero a 0, salvo que sus partidos sumen justo el total
+    """Antes de 1997, un 0 en minutos; antes de 1984, un equipo entero a 0, salvo que sus partidos sumen al menos el total
     oficial de la temporada (un puñado de partidos sin tapones); y más de 8 faltas."""
     assert q(gold, "SELECT COUNT(*) FROM fact_player_game WHERE (season < 1997 AND minutes = 0) OR pf > 8") == [(0,)]
     zeros = {}
@@ -1128,10 +1142,13 @@ def test_unrecorded_zeros_and_impossible_marks_are_null(gold):
                        WHERE season < 1984 AND season_type <> 'play_in' GROUP BY game_id, season, season_type, team_abbr),
             t AS (SELECT season, season_type, team_abbr, SUM(s) AS s, COUNT(*) FILTER (WHERE s = 0 AND n > 0) AS zeros FROM g GROUP BY ALL),
             o AS (SELECT season, season_type, team_abbr, SUM({c}) AS s FROM fact_player_season WHERE stint > 0 GROUP BY ALL)
-            SELECT COALESCE(SUM(zeros), 0), COUNT(*) FILTER (WHERE zeros > 0 AND t.s IS DISTINCT FROM o.s)
+            SELECT COALESCE(SUM(zeros), 0), COUNT(*) FILTER (WHERE zeros > 0 AND NOT COALESCE(t.s >= o.s, FALSE))
             FROM t LEFT JOIN o USING (season, season_type, team_abbr)""")[0]
     assert all(unproven == 0 for _, unproven in zeros.values()), zeros
     assert {c for c, (n, _) in zeros.items() if n} <= {"stl", "blk"} and zeros["blk"][0] < 60 and zeros["stl"][0] <= 2, zeros
+    # MIL 1983 suma 534 tapones y su total oficial es 532: sus dos partidos a 0 son reales, también los del equipo
+    assert q(gold, """SELECT t.blk, SUM(p.blk) FROM fact_team_game t JOIN fact_player_game p USING (game_id, franchise_id)
+                      WHERE t.game_id IN ('0028200786', '0028200397') AND t.team_abbr = 'MIL' GROUP BY t.game_id, t.blk""") == [(0, 0)] * 2
     # West, 49 puntos en 1965; Mikan, 0 rebotes en 1951. Desde 1984 y 1997, los ceros son reales: Indiana en 1995 y Prosper
     assert q(gold, "SELECT minutes, pts FROM fact_player_game WHERE game_id = '0046400321' AND player_name = 'Jerry West'") == [(None, 49)]
     assert q(gold, """SELECT SUM(stl) FROM fact_player_game WHERE game_id = '0049400062' AND team_abbr = 'IND'""") == [(0,)]

@@ -78,7 +78,7 @@ TABLES = {
                          "Basketball-Reference contradice (equipo en el que no estuvo, o pasadas al rival si BBRef lo "
                          "tiene allí) ni las que la fuente copia de un compañero, y con los errores sueltos de "
                          "`data/reference/box_score_corrections.csv` corregidos. NULL es que no se apuntó: también los 0 "
-                         "de antes de 1997 en minutos y los de todo un equipo antes de 1984 (salvo que cuadren con sus "
+                         "de antes de 1997 en minutos y los de todo un equipo antes de 1984 (salvo que no falte nada en sus "
                          "totales de temporada). Partidos por jugador y temporada iguales a los de BBRef en 1997-2026 salvo 11 "
                          "de ~20.600 (un partido de más cada una). `player_id` es "
                          "nulo si no hay cruce."),

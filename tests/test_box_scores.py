@@ -57,10 +57,23 @@ def test_line_stays_unless_both_accounts_agree(home_pts, clay):
 
 def test_line_with_minutes_needs_a_surplus_game():
     # Meschery, 0026300102: jugó 23 minutos; los puntos le sobran por otra fecha y no le sobra ningún partido
-    lines = pd.DataFrame([_line("meschery", 2, 1, 0, trb=3), _line("otro", 50, 20, 10)])
-    season = [("otro", 1, 50, 20, 10)]
-    assert len(box_scores.drop_copied_lines(lines, _games(), _season([("meschery", 1, 0, 0, 0), *season]))) == 2
-    assert len(box_scores.drop_copied_lines(lines, _games(), _season([("meschery", 0, 0, 0, 0), *season]))) == 1
+    lines = pd.DataFrame([_line("meschery", 2, 1, 0, trb=3), _line("naulls", 2, 1, 0), _line("otro", 48, 20, 8)])
+    season = [("naulls", 1, 2, 1, 0), ("otro", 1, 48, 20, 8)]
+    assert len(box_scores.drop_copied_lines(lines, _games(), _season([("meschery", 1, 0, 0, 0), *season]))) == 3
+    assert len(box_scores.drop_copied_lines(lines, _games(), _season([("meschery", 0, 0, 0, 0), *season]))) == 2
+
+
+@pytest.mark.parametrize(("mate_ft", "official", "left"), [
+    (2, [("jackson", 1, 0, 0, 0)], 2),   # sin minutos, sin rebotes y con la misma línea que un compañero: copiada
+    (3, [("jackson", 1, 0, 0, 0)], 3),   # sin nadie de quien copiarla, pudo jugar (Greg Jackson, 0027400624)
+    (3, [("jackson", 0, 0, 0, 0)], 2),   # salvo que además le sobre el partido
+    (3, [], 2),                          # o que ni siquiera esté en los totales oficiales (Radovich, 0026000061)
+])
+def test_line_without_surplus_game_needs_a_mate_to_copy(mate_ft, official, left):
+    lines = pd.DataFrame([_line("jackson", 8, 3, 2, minutes=0.0, trb=0), _line("perry", 8, 3, mate_ft), _line("otro", 42, 20, 2)])
+    season = _season([("perry", 1, 8, 3, mate_ft), ("otro", 1, 42, 20, 2), *official])
+    out = box_scores.drop_copied_lines(lines, _games(), season)
+    assert len(out) == left and {"perry", "otro"} <= set(out["player_id"])
 
 
 @pytest.mark.parametrize(("a", "b", "dropped"), [
@@ -86,33 +99,40 @@ def test_corrections_change_player_side_and_marks():
     lines = pd.DataFrame([
         _line("edgar", 12, 6, 0), _line("ozell", 4, 2, 0, game="g2"),   # en g1 jugó Ozell, no Edgar
         _line("naulls", 9, 4, 1, team=AWAY), _line("copia", 7, 3, 1), _line("hill", 6, 2, 2, fga=50), _line("hill", 8, 4, 0, game="g2"),
+        _line("andy", 0, 0, 0),
     ])
     persons = pd.DataFrame({"player_id": ["ozell"], "nba_person_id": lines.loc[1, ["nba_person_id"]].astype(int).tolist()})
     out = box_scores.apply_corrections(lines, _corrections(
         ("g1", "edgar", "player", "ozell"), ("g1", "naulls", "team", "AAA"), ("g1", "copia", "drop", ""),
-        ("g1", "hill", "null", "fga stl"), ("g2", "*", "null", "pf"), ("g9", "nadie", "drop", "")), persons)
+        ("g1", "hill", "null", "fga stl"), ("g2", "*", "null", "pf"), ("g9", "nadie", "drop", ""),
+        ("g1", "andy", "set", "minutes=4 pts=18 fg=8 ft=2"), ("g1", "ozell", "set", "trb=0")), persons)
     ozell = out[out["player_id"] == "ozell"]
     assert ozell["pts"].tolist() == [12, 4] and ozell["player_name"].unique().tolist() == ["Ozell"]
+    assert ozell["trb"].tolist() == [0, 1]   # `set` va después de cambiar de dueño
+    assert out.loc[out["player_id"] == "andy", ["minutes", "pts", "fg", "ft", "trb"]].to_numpy().tolist() == [[4, 18, 8, 2, 1]]
     assert ozell["nba_person_id"].nunique() == 1 and not out["player_id"].isin(["edgar", "copia"]).any()
     naulls = out[out["player_id"] == "naulls"].iloc[0]
     assert naulls[["franchise_id", "opp_franchise_id", "team_abbr", "is_home", "win"]].tolist() == [HOME, AWAY, "AAA", True, True]
     hill = out[out["player_id"] == "hill"]
     assert hill["fga"].isna().tolist() == [True, False] and hill["stl"].isna().tolist() == [True, False]
-    assert out.groupby("game_id")["pf"].count().to_dict() == {"g1": 3, "g2": 0}
+    assert out.groupby("game_id")["pf"].count().to_dict() == {"g1": 4, "g2": 0}
     assert lines["fga"].notna().all() and len(out) == len(lines) - 1
+    with pytest.raises(ValueError, match="player_xref.*desconocido"):
+        box_scores.apply_corrections(lines, _corrections(("g1", "edgar", "player", "desconocido")), persons)
 
 
 def test_corrections_file_is_sound(tmp_path, monkeypatch):
     df = box_scores.load_corrections()
-    assert len(df) == 81 and df["reason"].ne("").all() and df["game_id"].str.fullmatch(r"00[24]\d{7}").all()
+    assert len(df) == 105 and df["reason"].ne("").all() and df["game_id"].str.fullmatch(r"00[24]\d{7}").all()
     nulls = df[df["fix"] == "null"]
     assert set(" ".join(nulls["value"]).split()) <= set(STATS)
-    assert df.loc[df["player_id"] == "*", "fix"].eq("null").all() and df.loc[df["fix"] == "drop", "value"].eq("").all()
+    assert df.loc[df["fix"] == "set", "value"].str.fullmatch(rf"(({'|'.join(['minutes', *STATS])})=\d+ ?)+").all()
     assert df.loc[df["fix"] == "team", "value"].str.fullmatch("[A-Z]{3}").all()
     monkeypatch.setattr(box_scores.paths, "REFERENCE_DIR", tmp_path)
-    for bad in (["g1,a,quitar,,x"], ["g1,a,drop,,x", "g1,a,null,pf,x"]):
+    for bad, error in ((["g1,a,quitar,,x"], "arreglo desconocido"), (["g1,a,drop,,x", "g1,a,null,pf,x"], "dos para el mismo"),
+                       (["g1,*,drop,,x"], "solo va con"), (["g1,a,null,,x"], "falta solo en"), (["g1,a,drop,pf,x"], "falta solo en")):
         (tmp_path / box_scores.CORRECTIONS_CSV).write_text("\n".join(["game_id,player_id,fix,value,reason", *bad]), encoding="utf-8")
-        with pytest.raises(ValueError, match="arreglo desconocido"):
+        with pytest.raises(ValueError, match=error):
             box_scores.load_corrections()
 
 
@@ -130,6 +150,9 @@ def test_whole_team_zero_is_unrecorded_before_1984():
     assert out.loc["g2", "stl"].tolist() == [2, 0]      # un compañero tiene alguno: el 0 suelto se conserva
     assert out.loc["g3", "stl"].tolist() == [0, 0]      # desde 1984 los hay de verdad
     assert out.loc["g4", ["trb", "orb", "drb"]].isna().all(axis=None) and out.loc["g4", "ast"].tolist() == [1, 1]
+    # si suman más que el total oficial tampoco falta nada (MIL 1983: 534 tapones frente a 532)
+    more = box_scores.null_unrecorded_zeros(lines, official.assign(stl=[1, 1])).set_index("game_id")
+    assert more.loc["g1", "stl"].tolist() == [0, 0]
 
 
 def test_unrecorded_player_minutes_become_null():

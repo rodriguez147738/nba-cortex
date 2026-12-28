@@ -85,9 +85,9 @@ def build_playoffs(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
                -- (que IND 1994 tenga un partido dudoso no debe borrar las estadísticas completas de su rival ATL).
                -- Un total completado con sus jugadores (filled_from_players) cuenta como hueco: así lo rellena BBRef,
                -- que manda, y no se suma a otro partido en el que la fuente no coincide con sus jugadores (LAL 1982:
-               -- 13 triples intentados en vez de los 12 de BBRef)
-               {', '.join(f"COUNT(*) FILTER (WHERE g.{c} IS NOT NULL AND NOT list_contains(g.filled_from_players, '{c}')) = COUNT(*) AS _ok_{c}, "
-                          f"COUNT(*) FILTER (WHERE o.{c} IS NOT NULL AND NOT list_contains(o.filled_from_players, '{c}')) = COUNT(*) AS _ok_opp_{c}"
+               -- 13 triples intentados en vez de los 12 de BBRef). Un 0 sí se suma: no puede dar de más
+               {', '.join(f"COUNT(*) FILTER (WHERE g.{c} = 0 OR NOT list_contains(g.filled_from_players, '{c}') AND g.{c} IS NOT NULL) = COUNT(*) AS _ok_{c}, "
+                          f"COUNT(*) FILTER (WHERE o.{c} = 0 OR NOT list_contains(o.filled_from_players, '{c}') AND o.{c} IS NOT NULL) = COUNT(*) AS _ok_opp_{c}"
                           for c in BOX)}
         FROM silver_team_games g
         JOIN silver_team_games o ON o.game_id = g.game_id AND o.franchise_id = g.opp_franchise_id
