@@ -53,6 +53,11 @@ SCHEMA = {
                           "vorp DOUBLE",
     "fact_player_season_pbp": "season BIGINT, player_id VARCHAR, team_abbr VARCHAR, "
                               "on_court_plus_minus_per_100_poss DOUBLE, net_plus_minus_per_100_poss DOUBLE",
+    "fact_player_playoff_on_off": "season BIGINT, player_id VARCHAR, team_abbr VARCHAR, on_minutes DOUBLE, "
+                                  "on_pts BIGINT, on_opp_pts BIGINT, on_poss BIGINT, on_opp_poss BIGINT, "
+                                  "off_minutes DOUBLE, off_pts BIGINT, off_opp_pts BIGINT, off_poss BIGINT, "
+                                  "off_opp_poss BIGINT, on_court_plus_minus_per_100_poss DOUBLE, "
+                                  "net_plus_minus_per_100_poss DOUBLE",
     "fact_team_season": "season BIGINT, season_type VARCHAR, team_abbr VARCHAR, g BIGINT, w BIGINT, l BIGINT, "
                         "win_pct DOUBLE, mov DOUBLE, srs DOUBLE, off_rtg DOUBLE, def_rtg DOUBLE, net_rtg DOUBLE, "
                         "pace DOUBLE",
@@ -589,7 +594,7 @@ def test_player_career_sums_full_seasons_and_only_what_was_recorded(tmp_path):
         "net_plus_minus_per_100_poss": 2.0, "ows": 4.5, "dws": 2.5, "ws": 7.0, "vorp": 1.5,
         **dict.fromkeys(["orb_pct", "drb_pct", "trb_pct", "stl_pct", "blk_pct", "usg_pct", "off_rtg", "def_rtg"])})
     assert (playoffs["season_type"], playoffs["n_seasons"], playoffs["g"], playoffs["pts"]) == ("playoffs", 1, 4, 40)
-    # cada temporada: el +/- en pista de su fila (nunca en playoffs) y, antes del triple, el eFG% es el % de campo
+    # cada temporada: el +/- en pista de su fila (en playoffs, desde 1997) y, antes del triple, el eFG% es el % de campo
     assert [(s["season_type"], s["team_abbr"], s["on_court_plus_minus_per_100_poss"], s["efg_pct"])
             for s in body["seasons"]] == [("regular", "BOS", 9.0, 0.5), ("playoffs", "BOS", None, None),
                                           ("regular", "TOT", 5.0, 0.45), ("regular", "BOS", 50.0, None),
@@ -1076,12 +1081,71 @@ def test_leaders_where_the_lowest_value_leads(client):
     assert not get(client, "/leaders/2016?stat=per")["ascending"]
 
 
-def test_leaders_on_off_only_in_the_regular_season(client):
-    body = get(client, "/leaders/2016?stat=net_plus_minus_per_100_poss")
-    assert [(i["player_id"], i["value"]) for i in body["items"]] == [("curryst01", 22.6), ("hardeja01", 4.0)]
-    for stat in ("net_plus_minus_per_100_poss", "on_court_plus_minus_per_100_poss"):
-        assert "solo existen en temporada regular" in errors(
-            client, "/leaders/2016", stat=stat, season_type="playoffs")[0]["msg"]
+def test_leaders_on_off_in_each_season_type(tmp_path):
+    """En temporada regular, el de Basketball-Reference; en playoffs, el calculado con los quintetos, y el On-Off pide
+    los mismos minutos a su equipo sin él: el que casi no descansa (Reggie Miller, 2001) no lidera, aunque sí cuenta en
+    el +/- en pista, que no compara."""
+    names = ["curryst01", "millere01", "greendr01", "sesayan01"]
+    # el último, con 60 minutos en Basketball-Reference (mp) y 59,3 en los quintetos: no llega (Ansu Sesay, 2002)
+    values = [(10.0, 12.0, 199.0, 60.0), (-4.0, 49.0, 199.0, 59.9), (15.0, 8.0, 60.0, 200.0), (21.0, 43.0, 59.3, 200.0)]
+    data = {**DATA,
+            "fact_player_season": [*(
+                _season_row(p, p, "GSW", 70, 700) for p in names[:1]), *(
+                _season_row(p, p, "GSW", 5, 50, season_type="playoffs", per=20.0,
+                            mp=60.0 if p == "sesayan01" else 200.0)
+                for p in names)],
+            "fact_player_playoff_on_off": [
+                {"season": 2016, "player_id": p, "team_abbr": "GSW", "on_court_plus_minus_per_100_poss": on,
+                 "net_plus_minus_per_100_poss": net, "on_minutes": on_minutes, "off_minutes": off_minutes}
+                for p, (on, net, on_minutes, off_minutes) in zip(names, values, strict=True)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        regular = get(c, "/leaders/2016?stat=net_plus_minus_per_100_poss")
+        net = get(c, "/leaders/2016?stat=net_plus_minus_per_100_poss&season_type=playoffs")
+        on = get(c, "/leaders/2016?stat=on_court_plus_minus_per_100_poss&season_type=playoffs")
+        per = get(c, "/leaders/2016?stat=per&season_type=playoffs")   # las demás tasas, con el mp de siempre
+    assert [(i["player_id"], i["value"]) for i in regular["items"]] == [("curryst01", 22.6)]
+    assert [(i["player_id"], i["value"]) for i in net["items"]] == [("curryst01", 12.0), ("greendr01", 8.0)]
+    assert [i["player_id"] for i in on["items"]] == ["greendr01", "curryst01", "millere01"]
+    assert "sesayan01" in {i["player_id"] for i in per["items"]}
+    assert [(b["min_minutes"], b["min_off_minutes"]) for b in (regular, net, on)] == [(870, None), (60, 60), (60, None)]
+
+
+def test_openapi_says_how_the_career_on_off_is_weighted(client):
+    """El agente MCP lee /openapi.json: la carrera de playoffs del On-Off no es una media por minutos."""
+    career = client.get("/openapi.json").json()["components"]["schemas"]["PlayerCareer"]
+    assert "ponderados por posesiones" in " ".join(career["description"].split())
+    assert "n * m / (n + m)" in career["properties"]["net_plus_minus_per_100_poss"]["description"]
+    assert "posesiones en pista" in career["properties"]["on_court_plus_minus_per_100_poss"]["description"]
+
+
+def test_playoff_on_off_career_weighs_each_year_by_its_possessions(tmp_path):
+    """La carrera de playoffs pondera por posesiones: el On-Off de unos playoffs con 10 posesiones sin él (+100 en 2015)
+    casi no pesa, y el de quien solo salió unos segundos (nulo en 2014) o los jugó antes de 1997, nada. Se comparan los
+    años uno a uno: dos On-Off positivos no pueden dar una carrera negativa, aunque sin él su equipo de 2016 fuera
+    mejor que con él el de 2017."""
+    def on_off(player, season, on_poss, off_poss, on, net):
+        return {"season": season, "player_id": player, "team_abbr": "BOS", "off_minutes": 1.0, "on_poss": on_poss,
+                "off_poss": off_poss, "on_court_plus_minus_per_100_poss": on, "net_plus_minus_per_100_poss": net}
+
+    seasons = {"careeca01": (1990, 2014, 2015, 2016), "simpson01": (2016, 2017)}
+    data = {**DATA,
+            "dim_player": [*DATA["dim_player"], *({"player_id": p, "player_name": p} for p in seasons)],
+            "fact_player_playoff_on_off": [
+                on_off("careeca01", 2014, 0, 900, None, None), on_off("careeca01", 2015, 90, 10, 0.0, 100.0),
+                on_off("careeca01", 2016, 300, 100, 10.0, 16.0),
+                on_off("simpson01", 2016, 10, 1000, 25.0, 5.0), on_off("simpson01", 2017, 1000, 500, -10.0, 2.0)],
+            "fact_player_season": [_season_row(p, p, "BOS", 10, 100, season=season, mp=400.0, season_type="playoffs")
+                                   for p, years in seasons.items() for season in years]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        body = get(c, "/players/careeca01")
+        (simpson,) = get(c, "/players/simpson01")["career"]
+    assert [(s["on_court_plus_minus_per_100_poss"], s["net_plus_minus_per_100_poss"]) for s in body["seasons"]] == [
+        (None, None), (None, None), (0.0, 100.0), (10.0, 16.0)]
+    (career,) = body["career"]
+    assert career["on_court_plus_minus_per_100_poss"] == pytest.approx(10 * 300 / 390)
+    # pesos: 90 × 10 / 100 = 9 y 300 × 100 / 400 = 75
+    assert career["net_plus_minus_per_100_poss"] == pytest.approx((9 * 100 + 75 * 16) / 84)
+    assert 2.0 < simpson["net_plus_minus_per_100_poss"] < 2.1
 
 
 def test_leaders_from_totals_rank_by_the_exact_value(tmp_path):

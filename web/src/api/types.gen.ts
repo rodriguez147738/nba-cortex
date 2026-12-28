@@ -117,6 +117,7 @@ export interface LeadersPage {
   ascending: boolean;
   min_games: number | null;
   min_minutes: number | null;
+  min_off_minutes: number | null;
 }
 
 export interface OddsCutoff {

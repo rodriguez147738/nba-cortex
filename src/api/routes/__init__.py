@@ -59,12 +59,20 @@ _EXACT = ", ".join(f"({num}) / nullif({den}, 0) AS {stat}" for stat, (num, den, 
 # sin minutos no hay BPM, aunque la fuente dé uno (Nemanja Nedović, playoffs de 2014: -1000)
 _WITH_MINUTES = ", ".join(f"CASE WHEN s.mp = 0 THEN NULL ELSE s.{c} END AS {c}" for c in ("obpm", "dbpm", "bpm"))
 # Las temporadas de cada jugador con todas sus avanzadas. El +/- con él en pista y su diferencia con el equipo sin él
-# (desde 1997) solo existen en temporada regular.
+# (desde 1997) son de Basketball-Reference en temporada regular; en playoffs, que su tabla no trae, los calcula Gold con
+# los quintetos (y con ellos, los minutos y las posesiones de su equipo con él y sin él).
 PLAYER_SEASONS = f"""(
     SELECT s.* REPLACE ({_EXACT}, {_WITH_MINUTES}),
-           b.on_court_plus_minus_per_100_poss, b.net_plus_minus_per_100_poss
-    FROM fact_player_season s LEFT JOIN fact_player_season_pbp b
-      ON s.season_type = 'regular' AND b.season = s.season AND b.player_id = s.player_id AND b.team_abbr = s.team_abbr)"""
+           coalesce(b.on_court_plus_minus_per_100_poss, o.on_court_plus_minus_per_100_poss)
+               AS on_court_plus_minus_per_100_poss,
+           coalesce(b.net_plus_minus_per_100_poss, o.net_plus_minus_per_100_poss) AS net_plus_minus_per_100_poss,
+           o.on_minutes, o.off_minutes, o.on_poss, o.off_poss
+    FROM fact_player_season s
+    LEFT JOIN fact_player_season_pbp b
+      ON s.season_type = 'regular' AND b.season = s.season AND b.player_id = s.player_id AND b.team_abbr = s.team_abbr
+    LEFT JOIN fact_player_playoff_on_off o
+      ON s.season_type = 'playoffs' AND o.season = s.season AND o.player_id = s.player_id
+         AND o.team_abbr = s.team_abbr)"""
 
 Db = Annotated[duckdb.DuckDBPyConnection, Depends(get_db)]
 PageParams = Annotated[Pagination, Depends(pagination)]

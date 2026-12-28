@@ -153,8 +153,8 @@ const careerRow = (c: Partial<PlayerCareer> & Pick<PlayerCareer, 'season_type' |
   efg_pct: 0.551, per: 24.6, usg_pct: 0.298, bpm: 6.1, ows: 138.2, dws: 72.6, ws: 210.8, vorp: 89.4, ...c,
 })
 
-// el +/- en pista y el On-Off solo existen en temporada regular
-const noOnOff = { on_court_plus_minus_per_100_poss: null, net_plus_minus_per_100_poss: null }
+// los de sus playoffs de 2023, distintos de los de la temporada regular
+const playoffsOnOff = { on_court_plus_minus_per_100_poss: -1.8, net_plus_minus_per_100_poss: 4.3 }
 const playoffs2023 = seasonTotals({ g: 11, mp: 466, fg: 107, fga: 224, fg3: 17, fg3a: 51, ft: 88, fta: 96, trb: 96,
   ast: 61, stl: 9, blk: 15, tov: 39, pf: 29, pts: 319 })
 
@@ -172,11 +172,11 @@ export const durant: PlayerDetail = {
     seasonRow({ season: 2023, team_abbr: 'PHO', is_season_total: false, n_teams: 2, stint: 2,
       ...seasonTotals({ g: 8, mp: 269, fg: 73, fga: 128, fg3: 22, fg3a: 41, ft: 40, fta: 48, trb: 51, ast: 28, stl: 2,
         blk: 10, tov: 20, pf: 7, pts: 208 }) }),
-    seasonRow({ season: 2023, team_abbr: 'PHO', season_type: 'playoffs', ...playoffs2023, ...noOnOff }),
+    seasonRow({ season: 2023, team_abbr: 'PHO', season_type: 'playoffs', ...playoffs2023, ...playoffsOnOff }),
   ],
   career: [
     careerRow({ season_type: 'regular', n_seasons: 18 }),
-    careerRow({ season_type: 'playoffs', n_seasons: 1, ...playoffs2023, ...noOnOff }),  // una sola temporada: la misma línea
+    careerRow({ season_type: 'playoffs', n_seasons: 1, ...playoffs2023, ...playoffsOnOff }),  // una sola temporada: la misma línea
   ],
   awards: [
     { season: 2014, award: 'mvp', award_share: 0.986, first_place_votes: 119, winner: true },
@@ -320,6 +320,7 @@ export const gsw2016: TeamSeasonDetail = {
 
 export const ptsLeaders2016: LeadersPage = {
   season: 2016, season_type: 'regular', stat: 'pts', per: 'game', ascending: false, min_games: 58, min_minutes: null,
+  min_off_minutes: null,
   total: 2,
   items: [
     { rank: 1, player_id: 'curryst01', player_name: 'Stephen Curry', teams: ['GSW'], g: 79, mp: 2700, value: 30.06 },

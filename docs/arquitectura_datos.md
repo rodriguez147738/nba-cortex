@@ -352,6 +352,25 @@ de tiro), se leen directamente de Bronze con DuckDB.
     puntos apuntados a los tramos anteriores, que no siempre es el marcador del instante en que empieza el tramo. Solo 6
     jugadores (238 apariciones en tramos) no tienen `player_id`: uno de 1997 y cinco novatos de 2027; ningún `player_id`
     aparece con dos IDs NBA.
+- **+/- en pista y On-Off** (por 100 posesiones, desde 1997): los de temporada regular son de Basketball-Reference
+  (`fact_player_season_pbp`); su tabla de Kaggle no trae los playoffs, así que Gold los calcula con los quintetos
+  (`fact_player_playoff_on_off`, T-50), en una tabla aparte para no cambiar las filas ni la clave de la otra.
+  - Cuenta: puntos por 100 posesiones de su equipo menos los del rival con él en pista, y eso menos lo mismo sin él. «Sin
+    él» son todos los demás minutos de su equipo en esos playoffs, también los partidos que no jugó, como en BBRef: con
+    solo los partidos que jugó, el On-Off se aleja de los suyos.
+  - Comprobado en temporada regular, donde están los dos: desde 2001, 0,2 puntos de diferencia media con 500 minutos o
+    más y 0,6 con menos.
+    En 1997-2000 la fuente es menos precisa: un tercio de los jugadores difiere en más de 1 punto y algunos, en más de 10
+    (Chris Morris, UTA 1998: -14,7 en BBRef, con +8 puntos en todo el año en su box score, que es lo que nos sale).
+  - En playoffs, todos los partidos, sin filtrar por las validaciones (ver «Comparar series de playoffs»): el +/- total
+    coincide con el del box score en 6.078 de los 6.098 jugadores, y en los demás difiere en 1 o 2 puntos.
+  - Es ruidoso: las estrellas descansan muy poco y en una serie corta el «sin él» puede ser de 20-100 posesiones; y un
+    suplente puede jugar solo unas pocas (Austin Croshere, 1999: +400 con una).
+  - Varios años (la carrera de la API): media de sus On-Off con el peso `on_poss * off_poss / (on_poss + off_poss)`. Por
+    minutos, unos playoffs sin apenas descanso valdrían como los demás; sumando las posesiones de todos los años se
+    compararía con él en un equipo y sin él en otro (T.J. Warren, positivo en sus tres playoffs, saldría negativo).
+  - Es de los playoffs completos: no vale para predecirlos ni para los premios de esa temporada, que se votan antes. Solo
+    valen los de años anteriores.
 - **Clasificación final** (`silver.team_standings`, 1947-2026):
   - Hasta 1970 no había conferencias: la liga se dividía en "divisiones" (Eastern, Western y, en 1949-50, Central) que
     hacían su papel. `conference` y `conference_rank` son nulos y `division` lleva ese grupo.

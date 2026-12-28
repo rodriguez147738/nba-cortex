@@ -27,7 +27,8 @@ Una variable solo vale si se conocía **antes** de lo que se predice:
   Su validación depende del cierre de temporada. Los anotados recuperados (`fg`, `fg3`, `ft`) se validan
   en el propio partido y se conservan. Se filtra antes de calcular posesiones, medias y diferencias.
 - **Prohibido como variable**: `series_id` (contiene al ganador: `2018-R3-GSW-HOU`), `fact_playoff_series`
-  (resultado, `games`, fechas de fin) y cualquier columna del propio partido (marcador, `home_win`).
+  (resultado, `games`, fechas de fin), `fact_player_playoff_on_off` de la misma temporada (es de los playoffs completos:
+  ni para predecirlos ni para sus premios) y cualquier columna del propio partido (marcador, `home_win`).
 - **Ausencias**: Gold no guarda cuándo se comunicó cada baja, así que la ausencia de un partido **nunca** es
   variable de ese mismo partido. Solo valen las de partidos anteriores: "baja conocida" = el jugador faltó al partido
   anterior de su equipo por `category ∈ {injury_illness, suspension, personal, not_with_team}` (la categoría manda
@@ -257,6 +258,8 @@ en la temporada en curso: novatos que BBRef aún no tiene). `importance_share` s
 individual. Minutos desconocidos (3.286 actuaciones, casi todas de 1947 a 1969): la importancia no se ajusta por
 minutos y `minutes` es nulo. Si se usa `fact_lineup_stint`, entran **todos** los partidos de la serie, sin filtrar por
 `game_validated` ni `possessions_validated`, y todos sus tramos, también los de puntos sin posesiones (ver `docs/arquitectura_datos.md`, «Comparar series de playoffs»).
+El +/- en pista y el On-Off de una serie se calculan con los tramos de los partidos de esa serie: no valen los de
+`fact_player_playoff_on_off`, que son de los playoffs completos e incluyen las demás rondas.
 
 ### `data/ml/series_importance/series.parquet` (F8)
 `series_id, season, games, games_with_box, coverage, series_difficulty, model_version` — una fila por cada una de
