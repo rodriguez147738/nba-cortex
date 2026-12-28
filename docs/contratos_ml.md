@@ -442,3 +442,65 @@ En los 2.368 partidos de playoffs de 1998–2026, el ECM de tramo frente al puro
 son [−0,126, −0,065] y [−0,111, −0,067] % (2.000 remuestreos, semilla 42).
 El menor RMSE del margen en playoffs corresponde a la mezcla simple (13,337 puntos).
 Véase `notebooks/ml_rapm_informed.ipynb`.
+
+### T-55 · RAPM combinado de cierre
+
+`python -m src.ml.rapm_combined` genera dos Parquet en `data/ml/rapm_combined/` a partir
+de Gold en solo lectura. Los dos llevan `model_version = rapm-combined-v1`. T-39 y T-51
+conservan sus propios ficheros. El notebook ejecutado es `notebooks/ml_rapm_combinado.ipynb`.
+
+#### Valoraciones · `players.parquet` (Pandera `COMBINED`)
+
+Una fila por `(season, player_id)` con `season_type = regular`, de 1997 a 2026.
+Se suman las posesiones de todos los equipos de un traspasado. **Solo se conoce al
+cierre de la regular** porque utiliza el BPM y los quintetos de toda esa fase.
+Se excluyen los playoffs y el play-in del ajuste.
+
+- `off_prior` y `def_prior` son las valoraciones de partida, antes del centrado.
+  Cada una combina 50 % del BPM de t, 25 % del BPM de t−1 y 25 % del RAPM **puro**
+  de t−1 (T-39, α = 2.500). Se usan OBPM y DBPM de `obt_player_season` limitados
+  respectivamente a [−8, 10] y [−5, 6]. Si faltan, se sustituyen por (−1,5, −0,5)
+  para el cierre actual y (−2, −0,5) para el anterior. Sin RAPM anterior se aporta
+  cero y `has_previous_rapm` es falso. Se mantienen los pesos. En 1997 se aprovecha
+  el BPM de 1996 aunque todavía no hay quintetos del año anterior.
+- Sobre los tramos validados por partido y posesiones, se usa el diseño de T-39
+  con una fila por ataque con posesiones positivas y peso igual a esas posesiones.
+  La regresión ridge penaliza la desviación respecto a la valoración de partida
+  con `alpha = 7000`. La constante y la ventaja de campo quedan libres.
+- `off_rapm` y `def_rapm` se centran por separado ponderando por `off_poss` y
+  `def_poss`. La defensa positiva mejora el margen. `rapm` suma las dos componentes
+  por 100 posesiones, respecto al jugador medio en pista de **esa** temporada.
+  Son estimaciones regularizadas. La escala cambia con el nivel de cada liga.
+- `rapm_posterior_sd` propaga el centrado y la covarianza entre ataque y defensa
+  como en T-39. El margen de 1,96 veces esa desviación es condicional a la previa
+  y a α. Omite la incertidumbre del BPM, que comparte partidos con el ajuste.
+  Con pocos minutos, un BPM extremo puede dominar la estimación.
+- `team_poss` es la media de posesiones por equipo en los partidos admitidos.
+  `ranking_eligible` indica si `(off_poss + def_poss) / 2 >= 0.60 * team_poss`.
+  El mínimo solo filtra la presentación. Se conservan las 14.568 filas y se
+  muestran también los puestos sin mínimo. Hay 1.860 filas por encima del corte
+  o justo en él.
+
+#### Validación · `validation.parquet` (Pandera `COMBINED_METRICS`)
+
+Clave `(season, target, model)`. `season` indica el cierre de origen. Se parte de
+1998 para disponer de quintetos del año anterior. `playoffs` usa todos los partidos
+de esa fase del mismo año hasta 2026. `next_regular` usa la regular validada del año
+siguiente, con último origen en 2025. En ambos destinos se congelan los coeficientes
+antes de evaluar. Los quintetos y posesiones de destino son los observados.
+
+Se comparan `pure`, `previous`, `closing`, `blend` (media de puro y BPM) y `combined`
+con los mismos `games` y `poss`. Se usa una media y ventaja de campo común ajustada
+en origen sin jugadores. Para jugadores ausentes en origen se aplican los valores
+de T-51, con (−1, −0,5) en el combinado.
+
+- `sse` suma errores al cuadrado por tramo ponderados por posesiones.
+- `within_sse` hace lo mismo tras descontar la media ponderada del residuo de cada
+  ataque en cada partido. Así se comparan las variaciones dentro del partido.
+- `margin_sse` suma errores cuadrados del margen final local menos visitante.
+
+El notebook calcula el cambio porcentual del combinado frente a cada referencia
+en `within_sse` y sus percentiles 2,5 y 97,5 con 2.000 remuestreos pareados por
+temporada (semilla 42). La elección del modelo tuvo en cuenta estos resultados.
+La evaluación retrospectiva condicionada a quintetos reales no permite inferir el
+efecto causal de una baja ni el rendimiento de una predicción antes del partido.
