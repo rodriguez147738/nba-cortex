@@ -239,6 +239,20 @@ def test_the_game_left_over_is_the_one_that_fits_the_season_total(tmp_path):
         assert get(c, "/career-leaders/regular/wins")["items"] == []  # la única victoria era la que sobra
 
 
+@pytest.mark.parametrize(("minutes", "wins"), [(5.0, 3), (0.0, 2)])
+def test_no_game_is_left_over_if_the_other_totals_need_them_all(tmp_path, minutes, wins):
+    """Bobby Lewis, 1970: 73 partidos en sus totales, pero los minutos, los puntos y los rebotes son los de 78. Sin minutos,
+    en cambio, no jugó."""
+    games = [_game(f"002150050{i}", 2016, day=i) for i in (1, 2, 3)]
+    data = {"dim_season": DATA["dim_season"], "dim_player": DATA["dim_player"], "fact_game": games,
+            "fact_player_season": [_row("ana01", 2016, "HOM", 2, 20, fg=8, ft=4, trb=6, ast=2, mp=40 + minutes)],
+            "fact_player_game": [_box(games[0], "ana01", pts=0, fg=0, ft=0, trb=0, ast=0, minutes=minutes),
+                                 _box(games[1], "ana01", pts=10, fg=4, ft=2, trb=3, ast=1, minutes=20.0),
+                                 _box(games[2], "ana01", pts=10, fg=4, ft=2, trb=3, ast=1, minutes=20.0)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        assert lines(get(c, "/career-leaders/regular/wins"), "value", "games_missing") == [(wins, 0)]
+
+
 def test_career_wins_are_counted_team_by_team(tmp_path):
     """Los box scores que sobran con un equipo no tapan los que faltan con otro (Don Henriksen, 1955)."""
     games = [_game(f"002150030{i}", 2016, day=i) for i in range(1, 4)]

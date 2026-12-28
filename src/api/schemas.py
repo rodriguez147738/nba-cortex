@@ -666,7 +666,9 @@ class GameHigh(BaseModel):
 class GameHighsPage(RecordsPage[GameHigh]):
     complete_since: int = Field(description="Primera temporada, de esa fase, desde la que todos los años hay como mucho dos "
                                             "partidos sin la estadística y los box scores suman entre el 97 y el 102 % de "
-                                            "los totales oficiales: antes puede faltar alguna marca")
+                                            "los totales oficiales: antes puede faltar alguna marca. En blk, fg3 y fg3a solo "
+                                            "cuenta lo segundo; en plus_minus, lo primero; fg2a pide también, desde 1980, "
+                                            "que consten los triples intentados")
 
 
 class GameHighsSummary(BaseModel):

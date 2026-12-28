@@ -9,7 +9,8 @@ Las victorias no están en esos totales: se cuentan en los box scores, uno por p
 antes de 1980 faltan partidos (casi todos, de antes de 1960) y después, los de algún jugador suelto, así que a quien los
 jugó le puede faltar alguna: `games_missing` dice cuántos partidos suyos no tienen box score. Se cuentan equipo a equipo,
 y nunca más partidos que los de sus totales: en la temporada en curso los box scores llegan más lejos, y los de Don
-Henriksen con Rochester en 1955 no tapan los 14 de Baltimore, que se anularon.
+Henriksen con Rochester en 1955 no tapan los 14 de Baltimore, que se anularon. La excepción es quien solo cuadra con sus
+totales si se cuentan todos: a Bobby Lewis le constan 73 partidos en 1970, pero los minutos y los puntos son los de 78.
 
 La fuente, además, se equivoca a veces de jugador. Hasta 1984 copia la línea de uno también en otro con el mismo apellido
 que no jugó (`COPIED_LINES`), y en unos pocos partidos se la apunta solo a un compañero (`TEAMMATE_LINES`) o al equipo
@@ -100,36 +101,43 @@ MOVED_LINES = ", ".join(
 TIEBREAKERS = "'0024900563', '0025500289', '0025500290', '0025600289', '0025600290'"
 # Victorias de cada carrera y partidos sin box score, contados en cada temporada y equipo (`stint` 0 es el total de un
 # traspasado). Si hay más box scores que partidos, sobran los últimos de la temporada en curso. En las terminadas, el que
-# trae justo lo que le sobra al jugador sobre su total; si ninguno, los que no tienen minutos, y si no, también los últimos
+# trae justo lo que le sobra al jugador sobre su total; si ninguno, los que no tienen minutos, y si no, también los últimos.
+# Pero si con todos cuadra lo demás (los minutos, con uno de margen por el redondeo), no sobra ninguno de los que jugó
 WINS_QUERY = f"""
     WITH stints AS (
-        SELECT player_id, season, team_abbr, g, pts, fg, ft FROM fact_player_season WHERE season_type = ? AND stint > 0
+        SELECT player_id, season, team_abbr, g, pts, fg, ft, trb, ast, mp
+        FROM fact_player_season WHERE season_type = ? AND stint > 0
     ), copied AS ({COPIED_LINES}
     ), lines AS (
         SELECT coalesce(m.real_id, b.player_id) AS player_id, b.season, coalesce(m.team_abbr, b.team_abbr) AS team_abbr,
                CASE WHEN m.team_abbr IS NULL THEN b.win ELSE NOT b.win END AS win,
-               b.game_id, b.game_date, coalesce(b.minutes, 0) = 0 AS no_minutes,
-               coalesce(b.pts, 0) AS pts, coalesce(b.fg, 0) AS fg, coalesce(b.ft, 0) AS ft
+               b.game_id, b.game_date, coalesce(b.minutes, 0) AS mp, coalesce(b.pts, 0) AS pts, coalesce(b.fg, 0) AS fg,
+               coalesce(b.ft, 0) AS ft, coalesce(b.trb, 0) AS trb, coalesce(b.ast, 0) AS ast
         FROM fact_player_game b
         LEFT JOIN (VALUES {MOVED_LINES}) m(game_id, player_id, real_id, team_abbr) USING (game_id, player_id)
         WHERE b.season_type = ? AND b.game_id NOT IN ({TIEBREAKERS}) AND NOT EXISTS (
             SELECT 1 FROM copied c WHERE c.game_id = b.game_id AND c.player_id = b.player_id)
     ), sums AS (
-        SELECT player_id, season, team_abbr, sum(pts) AS pts, sum(fg) AS fg, sum(ft) AS ft
+        SELECT player_id, season, team_abbr, count(*) AS n, count(*) FILTER (WHERE win) AS wins, sum(pts) AS pts,
+               sum(fg) AS fg, sum(ft) AS ft, sum(trb) AS trb, sum(ast) AS ast, sum(mp) AS mp
         FROM lines GROUP BY player_id, season, team_abbr
-    ), played AS (
+    ), left_over AS (
         SELECT l.player_id, l.season, l.team_abbr, l.win
         FROM lines l JOIN stints s USING (player_id, season, team_abbr) JOIN sums t USING (player_id, season, team_abbr)
         JOIN dim_season d USING (season)
+        WHERE t.n > s.g
         QUALIFY row_number() OVER (PARTITION BY l.player_id, l.season, l.team_abbr ORDER BY
             d.season_complete AND coalesce(l.pts = t.pts - s.pts AND l.fg = t.fg - s.fg AND l.ft = t.ft - s.ft, false),
-            d.season_complete AND l.no_minutes, l.game_date, l.game_id) <= s.g
-    ), counted AS (
-        SELECT player_id, season, team_abbr, count(*) AS n, count(*) FILTER (WHERE win) AS wins
-        FROM played GROUP BY player_id, season, team_abbr
+            d.season_complete AND l.mp = 0, l.game_date, l.game_id) > s.g
+            AND NOT coalesce(d.season_complete AND l.mp > 0 AND t.pts = s.pts AND t.fg = s.fg AND t.ft = s.ft
+                AND t.trb = s.trb AND t.ast = s.ast AND abs(t.mp - s.mp) <= 1, false)
+    ), left_over_wins AS (
+        SELECT player_id, season, team_abbr, count(*) AS wins FROM left_over WHERE win GROUP BY player_id, season, team_abbr
     )
-    SELECT s.player_id, CAST(sum(coalesce(c.wins, 0)) AS DOUBLE) AS wins, sum(s.g - coalesce(c.n, 0)) AS missing
-    FROM stints s LEFT JOIN counted c USING (player_id, season, team_abbr) GROUP BY s.player_id"""
+    SELECT s.player_id, CAST(sum(coalesce(t.wins, 0) - coalesce(o.wins, 0)) AS DOUBLE) AS wins,
+           sum(greatest(s.g - coalesce(t.n, 0), 0)) AS missing
+    FROM stints s LEFT JOIN sums t USING (player_id, season, team_abbr)
+    LEFT JOIN left_over_wins o USING (player_id, season, team_abbr) GROUP BY s.player_id"""
 
 
 def _ranked(stats: list[str], season_type: str) -> tuple[str, list[Any]]:
