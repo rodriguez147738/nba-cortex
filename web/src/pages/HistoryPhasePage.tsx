@@ -12,16 +12,23 @@ import { Pager } from '../components/Pager'
 import { StatTable, type Column } from '../components/StatTable'
 import { day, int, seasonLabel } from '../lib/format'
 import { careerNote, gameNote, HISTORY_STATS, isPhase, phaseLabel, readHistoryQuery, recordKey, recordValue,
-  SCOPE_STATS, seasonNote, whereLabel, type HistoryRecord, type HistoryStat, type Phase, type Scope }
+  SCOPE_STATS, seasonNote, tiedNote, whereLabel, type HistoryRecord, type HistoryStat, type Phase, type Scope }
   from '../lib/history'
 import { to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
 const PAGE_SIZE = 50
 
-function RecordCard({ phase, scope, stat, records }: {
-  phase: Phase; scope: Scope; stat: HistoryStat; records: HistoryRecord[]
-}) {
+interface CardProps {
+  phase: Phase
+  scope: Scope
+  stat: HistoryStat
+  records: HistoryRecord[]
+  /** Los que empatan con el último de la tarjeta y no salen */
+  tied: number
+}
+
+function RecordCard({ phase, scope, stat, records, tied }: CardProps) {
   const label = HISTORY_STATS[stat]
   return (
     <section className="card leader-card" aria-label={label}>
@@ -35,6 +42,7 @@ function RecordCard({ phase, scope, stat, records }: {
           </li>
         ))}
       </ol>
+      {tied > 0 && <p className="record-tied">{tiedNote(scope, tied)}</p>}
       <Link className="more" to={to.history(phase, { scope, stat })}
         aria-label={`Ver la lista completa de ${label.toLowerCase()}`}>Ver la lista completa</Link>
     </section>
@@ -64,13 +72,14 @@ function TopFives({ phase, scope }: { phase: Phase; scope: Scope }) {
       </div>
       <Async state={state}>
         {(summary) => {
-          const records = new Map<string, HistoryRecord[]>(summary.stats.map((s) => [s.stat, s.items]))
+          const pages = new Map<string, { items: HistoryRecord[]; tied_after: number }>(summary.stats.map((s) => [s.stat, s]))
           return SCOPE_STATS[scope].groups.map((group, i) => (
             <section key={group.label} aria-labelledby={`grupo-${i}`}>
               <h2 id={`grupo-${i}`}>{group.label}</h2>
               <div className="leader-cards records-grid">
                 {group.stats.map((s) => (
-                  <RecordCard key={s} phase={phase} scope={scope} stat={s} records={records.get(s) ?? []} />
+                  <RecordCard key={s} phase={phase} scope={scope} stat={s} records={pages.get(s)?.items ?? []}
+                    tied={pages.get(s)?.tied_after ?? 0} />
                 ))}
               </div>
             </section>
@@ -184,6 +193,12 @@ function RecordList({ phase, scope, stat, offset }: { phase: Phase; scope: Scope
                 {scope === 'game' && <StatTable {...table} columns={gameColumns(stat)} rows={page.items as GameHigh[]} />}
                 {scope === 'season' && <StatTable {...table} columns={seasonColumns(stat)} rows={page.items as SeasonHigh[]} />}
                 {scope === 'career' && <StatTable {...table} columns={careerColumns(stat)} rows={page.items as CareerLeader[]} />}
+                {/* en la última página, las que igualan a la última y no han cabido entre las 500 */}
+                {offset + page.items.length >= page.total && page.tied_after > 0 && (
+                  <p className="section-note">
+                    {tiedNote(scope, page.tied_after)} No caben en la lista: a igualdad, entra lo más antiguo.
+                  </p>
+                )}
                 <Pager offset={offset} pageSize={PAGE_SIZE} total={page.total}
                   href={(from) => to.history(phase, { scope, stat, offset: from })} />
               </>
@@ -203,6 +218,8 @@ export function HistoryPhasePage() {
   const { phase } = useParams()
   const { scope, stat, offset } = readHistoryQuery(useSearchParams()[0])
   const isList = stat !== null
+  // el título lo ponen las páginas de dentro; si la fase no existe, que no quede el de la página anterior
+  useTitle(isPhase(phase) ? undefined : null)
   // de los récords a una lista (y al volver) la dirección es la misma, pero es otra página: se empieza por arriba
   useEffect(() => {
     window.scrollTo(0, 0)

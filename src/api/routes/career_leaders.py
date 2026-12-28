@@ -5,11 +5,12 @@ temporada en curso tal y como esté, igual que la carrera de `/players/{player_i
 no cuenta (Julius Erving, Artis Gilmore). Cada estadística suma desde que se registra (`since`): los robos y tapones de
 quien jugó antes de 1974, solo desde ese año, como en las listas oficiales.
 
-Las victorias no están en esos totales: se cuentan en los box scores, uno por partido jugado. En los de antes de 1970
-faltan partidos (la mayoría, hasta 1960), así que a quien jugó entonces le puede faltar alguna: `games_missing` dice
-cuántos partidos suyos no tienen box score (después, solo los de algún jugador suelto). En la temporada en curso los box
-scores llegan más lejos que los totales: se cuentan solo los partidos que ya están en los totales, para que las victorias
-y los partidos sean de los mismos.
+Las victorias no están en esos totales: se cuentan en los box scores, uno por partido jugado. En los de antes de 1980
+faltan partidos (casi todos, de antes de 1960) y después, los de algún jugador suelto, así que a quien los jugó le puede
+faltar alguna: `games_missing` dice cuántos partidos suyos no tienen box score. De cada temporada nunca se cuentan más
+partidos que los de sus totales (`WINS_QUERY`): en la que está en curso, los box scores llegan más lejos; en las terminadas,
+sobre todo de 1975 a 1985, la fuente copia a veces la línea de un jugador en otro con el mismo apellido que no jugó (Clay
+Johnson, 0 minutos y los 32 puntos de Magic Johnson el 26 de noviembre de 1982).
 """
 from __future__ import annotations
 
@@ -41,16 +42,28 @@ TOP = 5  # los que salen de cada estadística en el resumen
 
 SeasonType = Annotated[Literal["regular", "playoffs"], Path(description="Temporada regular o playoffs")]
 
-# Un partido por fila; en la temporada en curso, los primeros `g` de cada jugador (los que ya cuentan sus totales)
-PLAYED = """
-    SELECT b.player_id, b.win FROM fact_player_game b JOIN dim_season d USING (season)
-    WHERE b.season_type = ? AND d.season_complete AND b.player_id IS NOT NULL
-    UNION ALL
-    SELECT b.player_id, b.win FROM fact_player_game b JOIN dim_season d USING (season)
-    JOIN fact_player_season s ON s.player_id = b.player_id AND s.season = b.season AND s.season_type = b.season_type
-                             AND s.is_season_total
-    WHERE b.season_type = ? AND NOT d.season_complete
-    QUALIFY row_number() OVER (PARTITION BY b.player_id, b.season ORDER BY b.game_date, b.game_id) <= s.g"""
+# Victorias de cada carrera y partidos sin box score, contados temporada a temporada. `surplus`: los box scores que pasan
+# de los `g` partidos del jugador esa temporada; de la que está en curso, los últimos; de las terminadas, antes los que no
+# tienen minutos, como las líneas copiadas (en las más antiguas no los tiene ninguno)
+WINS_QUERY = """
+    WITH box AS (
+        SELECT player_id, season, count(*) AS played, count(*) FILTER (WHERE win) AS wins
+        FROM fact_player_game WHERE season_type = ? GROUP BY player_id, season
+    ), seasons AS (
+        SELECT s.player_id, s.season, s.g, coalesce(box.played, 0) AS played, coalesce(box.wins, 0) AS wins
+        FROM fact_player_season s LEFT JOIN box USING (player_id, season) WHERE s.season_type = ? AND s.is_season_total
+    ), surplus AS (
+        SELECT player_id, season, count(*) FILTER (WHERE win) AS wins FROM (
+            SELECT b.player_id, b.season, b.win
+            FROM fact_player_game b JOIN seasons s USING (player_id, season) JOIN dim_season d USING (season)
+            WHERE b.season_type = ? AND s.played > s.g
+            QUALIFY row_number() OVER (PARTITION BY b.player_id, b.season ORDER BY
+                d.season_complete AND coalesce(b.minutes, 0) = 0, b.game_date, b.game_id) > s.g)
+        GROUP BY player_id, season
+    )
+    SELECT s.player_id, CAST(sum(s.wins - coalesce(x.wins, 0)) AS DOUBLE) AS wins,
+           sum(greatest(s.g - s.played, 0)) AS missing
+    FROM seasons s LEFT JOIN surplus x USING (player_id, season) GROUP BY s.player_id"""
 
 
 def _ranked(stats: list[str], season_type: str) -> tuple[str, list[Any]]:
@@ -61,10 +74,8 @@ def _ranked(stats: list[str], season_type: str) -> tuple[str, list[Any]]:
     if WINS in stats:
         # el cruce, con las carreras ya sumadas: DuckDB 2.0.1 falla al ordenar por sumas hechas sobre un cruce
         # (`CAREER_QUERY` de players.py)
-        source = f"""(SELECT c.*, w.wins, greatest(c.games - w.played, 0) AS missing FROM careers c LEFT JOIN (
-                          SELECT player_id, count(*) AS played, CAST(count(*) FILTER (WHERE win) AS DOUBLE) AS wins
-                          FROM ({PLAYED}) GROUP BY player_id) w USING (player_id))"""
-        params += [season_type, season_type]
+        source = f"(SELECT c.*, w.wins, w.missing FROM careers c JOIN ({WINS_QUERY}) w USING (player_id))"
+        params += [season_type] * 3
         missing = f"CASE WHEN stat = '{WINS}' THEN missing END"
     return f"""
         WITH careers AS MATERIALIZED (
@@ -74,6 +85,8 @@ def _ranked(stats: list[str], season_type: str) -> tuple[str, list[Any]]:
         ), ranked AS (
             SELECT v.stat, RANK() OVER (PARTITION BY v.stat ORDER BY v.value DESC) AS rank,
                    row_number() OVER (PARTITION BY v.stat ORDER BY v.value DESC, p.player_name, v.player_id) AS position,
+                   count(*) OVER (PARTITION BY v.stat) AS total,
+                   count(*) OVER (PARTITION BY v.stat, v.value) AS n_tied,
                    v.player_id, p.player_name, v.value, v.games AS g, v.n_seasons, v.first_season, v.last_season,
                    {missing} AS games_missing
             FROM (UNPIVOT {source} ON {", ".join(stats)} INTO NAME stat VALUE value) v JOIN dim_player p USING (player_id)
@@ -92,13 +105,17 @@ def _leaders(db: duckdb.DuckDBPyConnection, stats: list[str], season_type: str, 
              offset: int = 0) -> list[dict[str, Any]]:
     """Una página de la clasificación de cada estadística, en el orden de `stats`."""
     base, params = _ranked(stats, season_type)
-    totals = {r["stat"]: r["n"] for r in rows(db, f"{base} SELECT stat, count(*) AS n FROM ranked GROUP BY stat", params)}
     since = first_seasons(db, stats, season_type)
-    pages = {s: {"stat": s, "season_type": season_type, "since": since[s], "total": totals.get(s, 0), "items": []}
+    pages = {s: {"stat": s, "season_type": season_type, "since": since[s], "total": 0, "tied_after": 0, "items": []}
              for s in stats}
     for item in rows(db, f"{base} SELECT * FROM ranked WHERE position > ? AND position <= ? ORDER BY stat, position",
                      [*params, offset, offset + limit]):
-        pages[item["stat"]]["items"].append(item)
+        page = pages[item["stat"]]
+        page["items"].append(item)
+        page["total"], page["tied_after"] = item["total"], item["rank"] + item["n_tied"] - 1 - item["position"]
+    if offset and not any(p["items"] for p in pages.values()):  # más allá del final: no hay filas con el total
+        for r in rows(db, f"{base} SELECT stat, count(*) AS n FROM ranked GROUP BY stat", params):
+            pages[r["stat"]]["total"] = r["n"]
     return list(pages.values())
 
 

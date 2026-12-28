@@ -671,10 +671,19 @@ def test_career_leaders_match_the_career_of_each_player(client, season_type):
 
 @pytest.mark.parametrize("season_type", PHASES)
 def test_career_wins_never_exceed_the_games_with_box_score(client, season_type):
-    """Y a los tres que más han ganado no les falta ningún partido: el orden de arriba no depende de los que no están."""
-    page = get(client, f"/career-leaders/{season_type}/wins?limit=500")
-    assert all(i["value"] + i["games_missing"] <= i["g"] for i in page["items"])
-    assert [i["games_missing"] for i in page["items"][:3]] == [0, 0, 0]
+    """La fuente copia líneas de un jugador en otro con el mismo apellido: Cedric Henderson salía con 10 victorias en 8
+    partidos, y a Marques Johnson le sobraban 10 en 1982 que tapaban 10 de los 12 que le faltan en 1985."""
+    first = get(client, f"/career-leaders/{season_type}/wins?limit=500")
+    wins = {i["player_id"]: i for i in first["items"]}
+    for offset in range(500, first["total"], 500):
+        page = get(client, f"/career-leaders/{season_type}/wins?limit=500&offset={offset}")
+        wins.update({i["player_id"]: i for i in page["items"]})
+    assert len(wins) == first["total"]
+    assert [i for i in wins.values() if i["value"] + i["games_missing"] > i["g"]] == []
+    # a los tres que más han ganado no les falta ninguno: el orden de arriba no depende de los partidos que no están
+    assert [i["games_missing"] for i in first["items"][:3]] == [0, 0, 0]
+    if season_type == "regular":
+        assert [(wins[p]["value"], wins[p]["games_missing"]) for p in ("hendece01", "johnsma01")] == [(8, 0), (372, 12)]
 
 
 def test_the_aba_does_not_count(client):
@@ -734,6 +743,10 @@ def test_game_highs_are_whole_lists_and_never_exceed_the_season(client, gold, se
     for name in names:
         page = get(client, f"/game-highs/{season_type}/{name}?limit=500")
         assert len(page["items"]) == page["total"] == 500
+        last = page["items"][-1]["value"]  # con las que empatan y no caben, están todas las de ese valor
+        same = gold.execute(f"SELECT count(*) FROM fact_player_game WHERE season_type = ? AND player_id IS NOT NULL "
+                            f"AND {name} = ?", [season_type, last]).fetchone()[0]
+        assert sum(i["value"] == last for i in page["items"]) + page["tied_after"] == same
         assert all(i["win"] == (i["team_pts"] > i["opp_pts"]) for i in page["items"])
         for i in page["items"]:
             total = totals.get((i["player_id"], i["season"]), {}).get(name)

@@ -322,6 +322,10 @@ test('históricos: de la portada a la lista, de carrera, de una temporada y de u
   await expect(first).toContainText('Wilt Chamberlain1002 mar 1962')
   await page.getByRole('link', { name: 'Playoffs', exact: true }).click()
   await expect(first).toContainText('Michael Jordan63')
+  // en el móvil más estrecho, las pestañas no desbordan la página
+  await page.setViewportSize({ width: 320, height: 640 })
+  expect(await page.locator('html').evaluate((e) => e.scrollWidth)).toBeLessThanOrEqual(320)
+  await page.setViewportSize({ width: 1280, height: 720 })
   // la marca lleva a su partido
   await first.getByRole('link', { name: '20 abr 1986' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toContainText('BOS')

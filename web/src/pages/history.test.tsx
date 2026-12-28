@@ -15,7 +15,7 @@ const career = (rank: number, player_id: string, player_name: string, value: num
     games_missing: null, ...rest })
 const kareem = career(1, 'abdulka01', 'Kareem Abdul-Jabbar', 38387)
 const careerPage = (stat: string, items: CareerLeader[], rest: Partial<CareerLeadersPage> = {}): CareerLeadersPage =>
-  ({ stat, season_type: 'regular', since: 1947, total: items.length, items, ...rest })
+  ({ stat, season_type: 'regular', since: 1947, total: items.length, tied_after: 0, items, ...rest })
 const careerSummary: CareerLeadersSummary = { season_type: 'regular', stats: [
   careerPage('pts', [kareem, career(2, 'malonka01', 'Karl Malone', 36928)]),
   // empatados en el primer puesto: salen los dos
@@ -26,7 +26,7 @@ const wilt1962: SeasonHigh = { rank: 1, player_id: 'chambwi01', player_name: 'Wi
   season: 1962, teams: ['PHW'], g: 80 }
 const wilt1965: SeasonHigh = { ...wilt1962, rank: 2, value: 34.7123, season: 1965, teams: ['SFW', 'PHI'], g: 73 }
 const seasonPage: SeasonHighsPage = { stat: 'pts', season_type: 'regular', since: 1947, total: 500,
-  items: [wilt1962, wilt1965] }
+  tied_after: 0, items: [wilt1962, wilt1965] }
 const seasonSummary: SeasonHighsSummary = { season_type: 'regular', stats: [seasonPage] }
 
 const wilt100: GameHigh = { rank: 1, player_id: 'chambwi01', player_name: 'Wilt Chamberlain', value: 100,
@@ -35,7 +35,7 @@ const wilt100: GameHigh = { rank: 1, player_id: 'chambwi01', player_name: 'Wilt 
 const wilt78: GameHigh = { ...wilt100, rank: 2, value: 78, game_id: '0026100214', game_date: '1961-12-08',
   opp_team_abbr: 'LAL', is_home: false, win: false, team_pts: 147, opp_pts: 151 }
 const gamePage: GameHighsPage = { stat: 'pts', season_type: 'regular', complete_since: 1955, total: 500,
-  items: [wilt100, wilt78] }
+  tied_after: 0, items: [wilt100, wilt78] }
 const gameSummary: GameHighsSummary = { season_type: 'regular', stats: [gamePage] }
 
 const urls = (fetchMock: ReturnType<typeof mockApi>) => fetchMock.mock.calls.map(([url]) => String(url))
@@ -78,6 +78,34 @@ describe('históricos: la portada', () => {
   })
 })
 
+describe('históricos: los empates que no caben', () => {
+  const twenties = [wilt100, { ...wilt100, game_id: '0040200001' }].map((r) => ({ ...r, value: 20 }))
+  const rebounds: GameHighsPage = { ...gamePage, stat: 'trb', items: twenties, tied_after: 5 }
+
+  it('en la portada, si empatan todos los del resumen, dice cuántos más hay', async () => {
+    mockApi({ '/game-highs/regular': { season_type: 'regular', stats: [rebounds, { ...gamePage, tied_after: 3 }] } })
+    renderAt('/historicos?en=partido')
+    const regular = screen.getByRole('region', { name: 'Récords en temporada regular' })
+    expect(await within(regular).findByText('y 5 más')).toBeInTheDocument()
+    // en puntos el récord es uno solo: los que empatan son los del final
+    expect(within(regular).queryByText('y 3 más')).toBeNull()
+  })
+
+  it('en su tarjeta y en la última página de la lista', async () => {
+    mockApi({ '/game-highs/regular': { season_type: 'regular', stats: [rebounds, gamePage] },
+      '/game-highs/regular/trb': { ...rebounds, total: 52 } })
+    renderAt('/historicos/regular?en=partido')
+    expect(within(await screen.findByRole('region', { name: 'Rebotes' })).getByText('Otras 5 marcas igualan la última.')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Puntos' })).queryByText(/igualan/)).toBeNull()
+    await userEvent.setup().click(screen.getByRole('link', { name: 'Ver la lista completa de rebotes' }))
+    // la primera página no es el final de la lista
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(screen.queryByText(/No caben en la lista/)).toBeNull()
+    await userEvent.setup().click(screen.getByRole('link', { name: 'Siguientes →' }))
+    expect(await screen.findByText('Otras 5 marcas igualan la última. No caben en la lista: a igualdad, entra lo más antiguo.')).toBeInTheDocument()
+  })
+})
+
 describe('históricos: los récords de una fase', () => {
   it('los cinco primeros de cada estadística, por grupos, con los empatados en el mismo puesto', async () => {
     mockApi({ '/career-leaders/regular': careerSummary })
@@ -101,11 +129,13 @@ describe('históricos: los récords de una fase', () => {
     expect(within(points).getByRole('link', { name: '1961-62, PHW' })).toHaveAttribute('href', '/temporada/1962')
   })
 
-  it('una fase que no existe no llega a la API', () => {
+  it('una fase que no existe no llega a la API ni deja el título de la página anterior', async () => {
     const fetchMock = mockApi({})
+    document.title = 'Históricos: récords en temporada regular · NBA Cortex'
     renderAt('/historicos/play_in')
     expect(screen.getByRole('alert')).toHaveTextContent('Los históricos son de temporada regular o de playoffs.')
     expect(fetchMock).not.toHaveBeenCalled()
+    await waitFor(() => expect(document.title).toBe('NBA Cortex'))
   })
 })
 

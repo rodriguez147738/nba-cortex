@@ -134,13 +134,22 @@ export function recordValue(scope: Scope, stat: HistoryStat, value: number): str
   return stat === 'plus_minus' ? signed(value, 0) : int(value)
 }
 
+/** Los que empatan con el último y se quedan fuera del corte (a igualdad, los de carrera van por nombre). */
+export function tiedNote(scope: Scope, tied: number): string {
+  if (tied === 0) return ''
+  const one = tied === 1
+  if (scope === 'career') return one ? 'Otro jugador empata con el último.' : `Otros ${int(tied)} jugadores empatan con el último.`
+  if (scope === 'season') return one ? 'Otro promedio iguala el último.' : `Otros ${int(tied)} promedios igualan el último.`
+  return one ? 'Otra marca iguala la última.' : `Otras ${int(tied)} marcas igualan la última.`
+}
+
 const FIRST_SEASON = 1947
 
 /** Lo que hay que saber de un total de carrera: desde cuándo se registra y, en las victorias, qué falta. */
 export function careerNote(stat: HistoryStat, since: number | null): string {
   if (stat === 'wins') {
-    return 'Partidos ganados de los que jugó. De los años 40, 50 y 60 no tenemos el box score de todos los partidos: '
-      + 'a quien jugó entonces le puede faltar alguna victoria.'
+    return 'Partidos ganados de los que jugó. De antes de 1980 no tenemos el box score de todos los partidos: a quien jugó '
+      + 'entonces le puede faltar alguna victoria.'
   }
   return since !== null && since > FIRST_SEASON ? `Se registran desde la temporada ${seasonLabel(since)}.` : ''
 }

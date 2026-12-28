@@ -32,7 +32,8 @@ def _highs(db: duckdb.DuckDBPyConnection, stat: str, season_type: str, limit: in
     """Una página de los mejores promedios. A igualdad, comparten puesto y va antes el más antiguo."""
     total = TOTALS[stat]
     best = f"""
-        SELECT s.player_id, s.season, s.team_abbr, s.g, CAST({total} AS DOUBLE) / s.g AS value
+        SELECT s.player_id, s.season, s.team_abbr, s.g, CAST({total} AS DOUBLE) / s.g AS value,
+               count(*) OVER (PARTITION BY value) AS n_tied
         FROM fact_player_season s JOIN dim_season d USING (season)
         JOIN (SELECT t.season, {MIN_GAMES[season_type]} AS min_games FROM fact_team_season t
               WHERE t.season_type = ? GROUP BY t.season) m USING (season)
@@ -48,13 +49,14 @@ def _highs(db: duckdb.DuckDBPyConnection, stat: str, season_type: str, limit: in
             FROM fact_player_season s JOIN page USING (player_id, season)
             WHERE s.season_type = ? AND NOT s.is_season_total GROUP BY s.player_id, s.season
         )
-        SELECT b.rank, b.player_id, p.player_name, b.value, b.season, b.g, b.total,
+        SELECT b.rank, b.player_id, p.player_name, b.value, b.season, b.g, b.total, b.n_tied,
                coalesce(t.teams, [b.team_abbr]) AS teams
         FROM page b JOIN dim_player p USING (player_id) LEFT JOIN teams t USING (player_id, season)
         ORDER BY b.value DESC, b.season, b.player_id""", [*params, limit, offset, season_type])
     # una página más allá del final no trae filas de las que leer cuántas hay
     count = items[0]["total"] if items else scalar(db, f"SELECT count(*) FROM ({best})", params)
-    return {"items": items, "total": count, "stat": stat, "season_type": season_type}
+    return {"items": items, "total": count, "stat": stat, "season_type": season_type,
+            "tied_after": items[-1]["rank"] - 1 + items[-1]["n_tied"] - offset - len(items) if items else 0}
 
 
 @router.get("/season-highs/{season_type}", response_model=SeasonHighsSummary)

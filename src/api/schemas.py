@@ -599,6 +599,13 @@ class LeadersPage(Page[Leader]):
 
 
 # --- históricos -----------------------------------------------------------------------------------------------------
+class RecordsPage[T](Page[T]):
+    stat: str
+    season_type: str
+    tied_after: int = Field(description="Cuántos hay detrás del último de esta página empatados con él: los que el corte "
+                                        "deja fuera")
+
+
 class CareerLeader(BaseModel):
     rank: int
     player_id: str
@@ -609,12 +616,10 @@ class CareerLeader(BaseModel):
     first_season: int
     last_season: int
     games_missing: int | None = Field(description="Solo en wins: partidos suyos sin box score, en los que no consta si "
-                                                  "ganó (casi todos, de antes de 1970); null en el resto")
+                                                  "ganó (casi todos, de antes de 1960); null en el resto")
 
 
-class CareerLeadersPage(Page[CareerLeader]):
-    stat: str
-    season_type: str
+class CareerLeadersPage(RecordsPage[CareerLeader]):
     since: int | None = Field(description="Primera temporada en la que se registra la estadística")
 
 
@@ -633,9 +638,7 @@ class SeasonHigh(BaseModel):
     g: int
 
 
-class SeasonHighsPage(Page[SeasonHigh]):
-    stat: str
-    season_type: str
+class SeasonHighsPage(RecordsPage[SeasonHigh]):
     since: int | None = Field(description="Primera temporada en la que se registra la estadística")
 
 
@@ -660,9 +663,7 @@ class GameHigh(BaseModel):
     opp_pts: int | None
 
 
-class GameHighsPage(Page[GameHigh]):
-    stat: str
-    season_type: str
+class GameHighsPage(RecordsPage[GameHigh]):
     complete_since: int = Field(description="Primera temporada desde la que la estadística consta en todos los "
                                             "partidos: antes puede faltar alguna marca")
 

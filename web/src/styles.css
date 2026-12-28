@@ -1350,6 +1350,12 @@ main.container {
   color: var(--muted);
 }
 
+.record-tied {
+  margin: 0 0 8px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
 /* una fila de tres tarjetas, del mismo ancho que las de cuatro */
 .leader-cards.records-grid {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -1444,5 +1450,22 @@ main.container {
     order: 3;
     flex-basis: 100%;
     justify-content: center;
+  }
+}
+
+/* históricos en los móviles más estrechos: los tres botones no caben en una línea, y los récords van más juntos */
+@media (max-width: 380px) {
+  .segmented {
+    flex-wrap: wrap;
+    border-radius: 18px;
+  }
+
+  .records-column {
+    padding: 16px 14px;
+  }
+
+  .records li {
+    grid-template-columns: minmax(5.4em, 2fr) minmax(0, 3fr) auto;
+    column-gap: 8px;
   }
 }

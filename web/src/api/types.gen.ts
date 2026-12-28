@@ -53,6 +53,7 @@ export interface CareerLeadersPage {
   total: number;
   stat: string;
   season_type: string;
+  tied_after: number;
   since: number | null;
 }
 
@@ -133,6 +134,7 @@ export interface GameHighsPage {
   total: number;
   stat: string;
   season_type: string;
+  tied_after: number;
   complete_since: number;
 }
 
@@ -460,6 +462,7 @@ export interface SeasonHighsPage {
   total: number;
   stat: string;
   season_type: string;
+  tied_after: number;
   since: number | null;
 }
 

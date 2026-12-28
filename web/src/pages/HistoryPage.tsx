@@ -10,7 +10,7 @@ import { HISTORY_STATS, PHASES, phaseLabel, readHistoryQuery, recordKey, recordV
 import { to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
-/** Una de las dos columnas: el número 1 de la historia en cada estadística principal (todos, si empatan). */
+/** Una de las dos columnas: el número 1 de la historia en cada estadística principal (los cinco primeros, si empatan). */
 function PhaseColumn({ phase, scope }: { phase: Phase; scope: Scope }) {
   const state = useApi<CareerLeadersSummary | SeasonHighsSummary | GameHighsSummary>(endpoints.historySummary(scope, phase))
   return (
@@ -20,13 +20,17 @@ function PhaseColumn({ phase, scope }: { phase: Phase; scope: Scope }) {
         {(summary) => (
           <ul className="records">
             {SCOPE_STATS[scope].headline.map((stat) => {
-              const items: HistoryRecord[] = summary.stats.find((s) => s.stat === stat)?.items ?? []
+              const page = summary.stats.find((s) => s.stat === stat)
+              const items: HistoryRecord[] = page?.items ?? []
               const first = items.filter((r) => r.rank === 1)
+              // si empatan todos los del resumen, puede haber más
+              const more = first.length === items.length ? page?.tied_after ?? 0 : 0
               return first.length > 0 && (
                 <li key={stat}>
                   <Link className="record-stat" to={to.history(phase, { scope, stat })}>{HISTORY_STATS[stat]}</Link>
                   <span className="record-holders">
                     {first.map((r) => <span key={recordKey(r)}><RecordHolder record={r} /></span>)}
+                    {more > 0 && <span className="muted">y {more} más</span>}
                   </span>
                   <strong className="record-value">{recordValue(scope, stat, first[0].value)}</strong>
                 </li>
@@ -43,8 +47,8 @@ function PhaseColumn({ phase, scope }: { phase: Phase; scope: Scope }) {
 }
 
 const INTRO: Record<Scope, string> = {
-  career: 'Los totales de toda una carrera en la NBA y la BAA, desde 1947 hasta los últimos partidos descargados. Lo '
-    + 'jugado en la ABA no cuenta.',
+  career: 'Los totales de toda una carrera en la NBA y la BAA, desde 1947. Lo jugado en la ABA no cuenta. Los de la '
+    + 'temporada en curso pueden ir unos días por detrás de los partidos.',
   season: 'Los mejores promedios por partido de la historia en una temporada de la NBA o la BAA, desde 1947 hasta la '
     + 'última terminada.',
   game: 'Las mejores marcas de un jugador en un solo partido de la NBA o la BAA, desde 1947 hasta los últimos partidos '

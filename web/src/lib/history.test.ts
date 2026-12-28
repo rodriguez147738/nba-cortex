@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { careerNote, gameNote, hasStat, HISTORY_STATS, readHistoryQuery, recordKey, recordValue, SCOPE_STATS, scopeParam,
-  seasonNote, whereLabel, type Scope } from './history'
+  seasonNote, tiedNote, whereLabel, type Scope } from './history'
 import { to } from './routes'
 
 const SCOPES: Scope[] = ['career', 'season', 'game']
@@ -72,6 +72,14 @@ describe('cómo se leen', () => {
     expect(whereLabel('season', 'playoffs')).toBe('unos playoffs')
     expect(whereLabel('game', 'playoffs')).toBe('un partido de playoffs')
     expect(scopeParam(undefined)).toBeNull()
+  })
+
+  it('los empatados que se quedan fuera, en singular y en plural', () => {
+    for (const scope of SCOPES) expect(tiedNote(scope, 0)).toBe('')
+    expect(tiedNote('game', 1)).toBe('Otra marca iguala la última.')
+    expect(tiedNote('game', 353)).toBe('Otras 353 marcas igualan la última.')
+    expect(tiedNote('season', 2)).toBe('Otros 2 promedios igualan el último.')
+    expect(tiedNote('career', 1)).toBe('Otro jugador empata con el último.')
   })
 
   it('las notas: desde cuándo se registra, el mínimo de partidos y lo que falta', () => {

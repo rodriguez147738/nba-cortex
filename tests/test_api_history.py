@@ -127,6 +127,54 @@ def test_career_wins_come_from_the_box_scores(client):
     assert get(client, "/career-leaders/playoffs/wins")["items"] == []
 
 
+def _wins_client(tmp_path, seasons, boxes):
+    """Gold con solo las temporadas (jugadora, temporada, partidos) y los box scores (jugadora, partido, minutos) dados."""
+    data = {"dim_season": DATA["dim_season"], "dim_player": DATA["dim_player"],
+            "fact_player_season": [_row(p, s, "HOM", g, 10) for p, s, g in seasons],
+            "fact_player_game": [_box(g, p, pts=1, minutes=m) for p, g, m in boxes]}
+    return TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data)))
+
+
+def test_career_wins_never_count_more_games_than_played(tmp_path):
+    """La fuente copia la línea de un jugador en otro con el mismo apellido que no jugó, sin minutos (Clay y Magic Johnson,
+    1982): esa victoria no cuenta, ni tapa un partido que falta de otra temporada."""
+    won = [_game(f"002150010{i}", 2016, day=i) for i in range(1, 4)]
+    with _wins_client(tmp_path, [("ana01", 2016, 2), ("ana01", 1999, 3), ("bea01", 2016, 1)], [
+        ("ana01", won[0], 0.0), ("ana01", won[1], 30.0), ("ana01", won[2], 25.0),  # la copiada es la primera por fecha
+        ("bea01", won[0], None), ("bea01", won[1], None),                          # sin minutos en ninguna: la primera
+    ]) as c:
+        page = get(c, "/career-leaders/regular/wins")
+    assert lines(page, "player_name", "value", "g", "games_missing") == [("Ana", 2, 5, 3), ("Bea", 1, 1, 0)]
+
+
+def test_the_copied_line_is_the_one_left_out(tmp_path):
+    lost = _game("0021500201", 2016, home_pts=90, away_pts=95, day=2)
+    with _wins_client(tmp_path, [("ana01", 2016, 1), ("bea01", 2016, 1)], [
+        ("ana01", _game("0021500200", 2016, day=1), None), ("ana01", lost, 30.0),  # ganó la copiada: no es suya
+        ("bea01", _game("0021500202", 2016, day=3), 12.0), ("bea01", lost, 0.0),
+    ]) as c:
+        page = get(c, "/career-leaders/regular/wins")
+    assert lines(page, "player_name", "value") == [("Bea", 1)]
+
+
+def test_pages_say_how_many_ties_they_leave_out(client, monkeypatch):
+    """`tied_after`: los que hay detrás del último de la página con su mismo valor, también fuera de las 500."""
+    career = "/career-leaders/regular/pts"  # 1200, 1200, 1200 y 1190
+    assert [get(client, f"{career}?limit={n}")["tied_after"] for n in (1, 2, 3, 4)] == [2, 1, 0, 0]
+    assert get(client, f"{career}?limit=1&offset=1")["tied_after"] == 1
+    season = "/season-highs/regular/pts"    # 40, 20, 20 y 17
+    assert [get(client, f"{season}?limit={n}")["tied_after"] for n in (1, 2, 3, 4)] == [0, 1, 0, 0]
+    game = "/game-highs/regular/pts"        # 60, 50, 50, 40 y 10, 10, 10
+    assert [get(client, f"{game}?limit={n}")["tied_after"] for n in (1, 2, 3, 5, 7)] == [0, 1, 0, 2, 0]
+    for url in (career, season, game):
+        assert get(client, f"{url}?offset=50")["tied_after"] == 0
+    monkeypatch.setattr(season_highs, "LISTED", 2)
+    monkeypatch.setattr(game_highs, "LISTED", 5)
+    assert (get(client, season)["total"], get(client, season)["tied_after"]) == (2, 1)
+    assert (get(client, game)["total"], get(client, game)["tied_after"]) == (5, 2)
+    assert get(client, f"{game}?limit=1&offset=4")["tied_after"] == 2
+
+
 def test_career_pages_and_summary(client):
     whole = get(client, "/career-leaders/regular/pts")["items"]
     pages = [i for offset in range(5) for i in get(client, f"/career-leaders/regular/pts?limit=1&offset={offset}")["items"]]

@@ -44,10 +44,11 @@ TOP = 5       # las que salen de cada estadística en el resumen
 def _highs(db: duckdb.DuckDBPyConnection, stat: str, season_type: str, limit: int, offset: int = 0) -> dict[str, Any]:
     """Una página de las mejores marcas. A igualdad, comparten puesto y va antes la más antigua."""
     value, complete_since = STATS[stat]
+    marks = f"b.season_type = ? AND b.player_id IS NOT NULL AND {value} > 0"
     best = f"""
         SELECT b.player_id, b.game_id, b.season, b.game_date, b.team_abbr, b.is_home, b.win,
                CAST({value} AS DOUBLE) AS value
-        FROM fact_player_game b WHERE b.season_type = ? AND b.player_id IS NOT NULL AND {value} > 0
+        FROM fact_player_game b WHERE {marks}
         ORDER BY value DESC, b.game_date, b.game_id, b.player_id LIMIT {LISTED}"""
     items = rows(db, f"""
         WITH best AS MATERIALIZED ({best})
@@ -61,7 +62,10 @@ def _highs(db: duckdb.DuckDBPyConnection, stat: str, season_type: str, limit: in
         ORDER BY t.value DESC, t.game_date, t.game_id, t.player_id LIMIT ? OFFSET ?""", [season_type, limit, offset])
     # una página más allá del final no trae filas de las que leer cuántas hay
     total = items[0]["total"] if items else scalar(db, f"SELECT count(*) FROM ({best})", [season_type])
-    return {"items": items, "total": total, "stat": stat, "season_type": season_type, "complete_since": complete_since}
+    same = scalar(db, f"SELECT count(*) FROM fact_player_game b WHERE {marks} AND {value} = ?",
+                  [season_type, items[-1]["value"]]) if items else 0
+    return {"items": items, "total": total, "stat": stat, "season_type": season_type, "complete_since": complete_since,
+            "tied_after": items[-1]["rank"] - 1 + same - offset - len(items) if items else 0}
 
 
 @router.get("/game-highs/{season_type}", response_model=GameHighsSummary)
@@ -75,5 +79,6 @@ def game_highs(season_type: SeasonType,
                stat: Annotated[GameStat, Path(description="Estadística de la lista cerrada")],
                page: PageParams, db: Db):
     """Las 500 mejores marcas de la historia en un partido, con su partido y su resultado. Las empatadas comparten
-    puesto y van de la más antigua a la más reciente. Antes de `complete_since` puede faltar alguna."""
+    puesto y van de la más antigua a la más reciente, también en el corte: en la última página, `tied_after` son las que
+    igualan a la última y no han cabido. Antes de `complete_since` puede faltar alguna."""
     return _highs(db, stat.value, season_type, page.limit, page.offset)
