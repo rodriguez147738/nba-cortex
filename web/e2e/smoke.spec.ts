@@ -301,3 +301,33 @@ test('líderes y búsqueda', async ({ page }) => {
   await page.getByRole('option', { name: /Tibor Pleiß/ }).click()
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Tibor Pleiß')
 })
+
+test('históricos: de la portada a la lista, de carrera, de una temporada y de un partido', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Históricos' }).click()
+  const regular = page.getByRole('region', { name: 'Récords en temporada regular' })
+  await expect(regular.getByRole('listitem').filter({ hasText: 'Asistencias' })).toContainText('John Stockton')
+  await expect(page.getByRole('region', { name: 'Récords en playoffs' }).getByRole('listitem').filter({ hasText: 'Rebotes' }))
+    .toContainText('Bill Russell4104')
+  const first = page.getByRole('table').locator('tbody tr').first()
+  await regular.getByRole('link', { name: 'Victorias' }).click()
+  await expect(first).toContainText('Kareem Abdul-Jabbar1074')
+  // de las victorias no hay récord de una temporada: van todos los de esa fase
+  await page.getByRole('link', { name: 'En una temporada' }).click()
+  await page.getByRole('link', { name: 'Ver la lista completa de puntos' }).click()
+  await expect(first).toContainText('Wilt Chamberlain50,36')
+  await page.getByRole('link', { name: 'En un partido' }).click()
+  await expect(page).toHaveURL(/\/historicos\/regular\?en=partido&stat=pts$/)
+  await expect(first).toContainText('Wilt Chamberlain1002 mar 1962')
+  await page.getByRole('link', { name: 'Playoffs', exact: true }).click()
+  await expect(first).toContainText('Michael Jordan63')
+  // en el móvil más estrecho, las pestañas no desbordan la página
+  await page.setViewportSize({ width: 320, height: 640 })
+  expect(await page.locator('html').evaluate((e) => e.scrollWidth)).toBeLessThanOrEqual(320)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  // la marca lleva a su partido
+  await first.getByRole('link', { name: '20 abr 1986' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('BOS')
+  expect(errors).toEqual([])
+})

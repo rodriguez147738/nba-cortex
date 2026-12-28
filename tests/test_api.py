@@ -35,7 +35,7 @@ SCHEMA = {
                       f"pts BIGINT, game_minutes DOUBLE, {BOX}, filled_from_players VARCHAR[]",
     "fact_player_game": f"game_id VARCHAR, season BIGINT, season_type VARCHAR, game_date TIMESTAMP, "
                         f"nba_person_id BIGINT, player_id VARCHAR, player_name VARCHAR, "
-                        f"franchise_id BIGINT, team_abbr VARCHAR, is_home BOOLEAN, starter BOOLEAN, minutes DOUBLE, "
+                        f"franchise_id BIGINT, team_abbr VARCHAR, is_home BOOLEAN, win BOOLEAN, starter BOOLEAN, minutes DOUBLE, "
                         f"pts BIGINT, {BOX}, plus_minus BIGINT",
     "fact_player_game_absence": "game_id VARCHAR, nba_person_id BIGINT, player_id VARCHAR, player_name VARCHAR, "
                                 "franchise_id BIGINT, team_abbr VARCHAR, status VARCHAR, category VARCHAR, reason VARCHAR",
@@ -178,7 +178,7 @@ DATA = {
         _season_row("duranke01", "Kevin Durant", "TOT", 60, 1500, ws=8.0, stl=40, n_teams=2),
         _season_row("duranke01", "Kevin Durant", "BRK", 50, 1200, total=False, stint=2),
         _season_row("duranke01", "Kevin Durant", "PHO", 10, 300, total=False, stint=1),
-        # pocos partidos: lidera en promedio pero no llega al mínimo (58 de 82)
+        # pocos partidos: lidera en promedio pero no llega al mínimo (55 de 82)
         _season_row("lowgaga01", "Low Games", "GSW", 10, 400, per=40.0, ws=1.0, stl=5),
         _season_row("curryst01", "Stephen Curry", "GSW", 18, 450, season_type="playoffs", per=25.0),
         _season_row("shortpo01", "Short Playoffs", "CLE", 3, 120, season_type="playoffs"),
@@ -1038,15 +1038,15 @@ def test_odds_without_the_simulator_output(tmp_path, gold_path):
 
 def test_leaders_per_game_apply_minimum_games(client):
     body = get(client, "/leaders/2016?stat=pts")
-    assert body["min_games"] == 58 and body["per"] == "game"   # 70 % de 82, redondeado hacia arriba
+    assert body["min_games"] == 55 and body["per"] == "game"   # el de las temporadas de 82 partidos
     assert [i["player_id"] for i in body["items"]] == ["curryst01", "hardeja01", "duranke01"]
     assert body["items"][0]["value"] == pytest.approx(2375 / 79)
     playoffs = get(client, "/leaders/2016?stat=pts&season_type=playoffs")
     # el mínimo de minutos es solo de las tasas: Garbage Time (6 partidos, 8 minutos) sí entra en los promedios
     assert playoffs["min_games"] == 4 and playoffs["min_minutes"] is None
     assert [i["player_id"] for i in playoffs["items"]] == ["curryst01", "garbage01"]
-    current = get(client, "/leaders/2027?stat=pts")       # en curso: 70 % de los partidos jugados hasta ahora
-    assert current["min_games"] == 14 and current["items"][0]["value"] == pytest.approx(30.0)
+    current = get(client, "/leaders/2027?stat=pts")       # en curso: 65 % de los 20 jugados hasta ahora
+    assert current["min_games"] == 13 and current["items"][0]["value"] == pytest.approx(30.0)
 
 
 def test_leaders_totals_and_traded_players(client):
@@ -1071,7 +1071,7 @@ def test_leaders_advanced_stats(client):
     assert ws["per"] is None and ws["min_games"] is None and ws["min_minutes"] is None
     assert ws["items"][0]["value"] == 17.9
     per = get(client, "/leaders/2016?stat=per")            # tasa: con mínimo (Low Games queda fuera)
-    assert (per["min_games"], per["min_minutes"]) == (58, 870)  # 15 minutos por cada partido del mínimo
+    assert (per["min_games"], per["min_minutes"]) == (55, 825)  # 15 minutos por cada partido del mínimo
     assert [i["player_id"] for i in per["items"]] == ["curryst01", "hardeja01"]
 
 
@@ -1107,7 +1107,7 @@ def test_leaders_on_off_in_each_season_type(tmp_path):
     assert [(i["player_id"], i["value"]) for i in net["items"]] == [("curryst01", 12.0), ("greendr01", 8.0)]
     assert [i["player_id"] for i in on["items"]] == ["greendr01", "curryst01", "millere01"]
     assert "sesayan01" in {i["player_id"] for i in per["items"]}
-    assert [(b["min_minutes"], b["min_off_minutes"]) for b in (regular, net, on)] == [(870, None), (60, 60), (60, None)]
+    assert [(b["min_minutes"], b["min_off_minutes"]) for b in (regular, net, on)] == [(825, None), (60, 60), (60, None)]
 
 
 def test_openapi_says_how_the_career_on_off_is_weighted(client):
@@ -1199,7 +1199,7 @@ def test_rate_leaders_without_minutes_only_need_games(tmp_path):
         {"season": 1960, "season_type": "regular", "team_abbr": "MNL", "g": 60, "w": 44, "l": 16}]}
     with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
         body = get(c, "/leaders/1960?stat=ts_pct")
-    assert (body["min_games"], body["min_minutes"]) == (42, None)
+    assert (body["min_games"], body["min_minutes"]) == (39, None)
     assert [i["player_id"] for i in body["items"]] == ["mikange01"]
 
 

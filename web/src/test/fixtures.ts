@@ -319,7 +319,7 @@ export const gsw2016: TeamSeasonDetail = {
 }
 
 export const ptsLeaders2016: LeadersPage = {
-  season: 2016, season_type: 'regular', stat: 'pts', per: 'game', ascending: false, min_games: 58, min_minutes: null,
+  season: 2016, season_type: 'regular', stat: 'pts', per: 'game', ascending: false, min_games: 55, min_minutes: null,
   min_off_minutes: null,
   total: 2,
   items: [

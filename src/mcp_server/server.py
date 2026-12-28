@@ -256,8 +256,8 @@ async def season_leaders(
         limit: Annotated[int, Field(ge=1, le=50)] = 10) -> dict[str, Any]:
     """Líderes de la liga en una estadística en una temporada regular o en unos playoffs. Los promedios y las tasas
     exigen un mínimo de partidos (`min_games`) y, las tasas, también de minutos (`min_minutes`, salvo hasta 1951, cuando no
-    se registraban; en el On-Off de playoffs, además `min_off_minutes`). Son criterios de NBA Cortex, los mismos para
-    todas las épocas: en temporadas antiguas el líder oficial puede ser otro. En def_rtg y tov_pct lidera el valor más
+    se registraban; en el On-Off de playoffs, además `min_off_minutes`). Son criterios de NBA Cortex, que cambian con los
+    partidos de cada temporada (55 en las de 82): el líder oficial puede ser otro. En def_rtg y tov_pct lidera el valor más
     bajo (`ascending`). Puede haber varios empatados con `rank` 1: nómbralos a todos, y no pidas `limit` 1 para saber
     quién lideró."""
     leaders = await fetch(ctx, f"/leaders/{season}", stat=stat.value, per=per, season_type=season_type, limit=limit)

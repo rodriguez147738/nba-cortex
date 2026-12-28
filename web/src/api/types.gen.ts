@@ -36,6 +36,34 @@ export interface AwardWinner {
   runners_up: RunnerUp[];
 }
 
+export interface CareerLeader {
+  rank: number;
+  player_id: string;
+  player_name: string;
+  value: number;
+  g: number | null;
+  n_seasons: number;
+  first_season: number;
+  last_season: number;
+  games_missing: number | null;
+}
+
+export interface CareerLeadersPage {
+  items: CareerLeader[];
+  total: number;
+  stat: string;
+  season_type: string;
+  tied_after: number;
+  since: number | null;
+}
+
+export interface CareerLeadersSummary {
+  season_type: string;
+  stats: CareerLeadersPage[];
+}
+
+export type CareerStat = "pts" | "g" | "wins" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf";
+
 export interface Championship {
   season: number;
   team_abbr: string;
@@ -84,6 +112,38 @@ export interface GameDetail {
   players: PlayerBox[];
   absences: Absence[];
 }
+
+export interface GameHigh {
+  rank: number;
+  player_id: string;
+  player_name: string;
+  value: number;
+  game_id: string;
+  season: number;
+  game_date: string;
+  team_abbr: string;
+  opp_team_abbr: string;
+  is_home: boolean;
+  win: boolean | null;
+  team_pts: number | null;
+  opp_pts: number | null;
+}
+
+export interface GameHighsPage {
+  items: GameHigh[];
+  total: number;
+  stat: string;
+  season_type: string;
+  tied_after: number;
+  complete_since: number;
+}
+
+export interface GameHighsSummary {
+  season_type: string;
+  stats: GameHighsPage[];
+}
+
+export type GameStat = "pts" | "mp" | "plus_minus" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov";
 
 export interface GameSummary {
   game_id: string;
@@ -387,6 +447,30 @@ export interface SeasonDetail {
   standings: Standing[];
 }
 
+export interface SeasonHigh {
+  rank: number;
+  player_id: string;
+  player_name: string;
+  value: number;
+  season: number;
+  teams: string[];
+  g: number;
+}
+
+export interface SeasonHighsPage {
+  items: SeasonHigh[];
+  total: number;
+  stat: string;
+  season_type: string;
+  tied_after: number;
+  since: number | null;
+}
+
+export interface SeasonHighsSummary {
+  season_type: string;
+  stats: SeasonHighsPage[];
+}
+
 export interface SeasonSelections {
   kind: "all_nba" | "all_defense" | "all_rookie" | "all_star";
   season: number;
@@ -395,6 +479,8 @@ export interface SeasonSelections {
   years: number[];
   groups: SelectionGroup[];
 }
+
+export type SeasonStat = "pts" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf";
 
 export interface SelectedPlayer {
   player_id: string;

@@ -1,5 +1,6 @@
 // Cliente de la API de NBA Cortex (contrato: docs/contratos_api.md; tipos: types.gen.ts, generados desde la API).
 import type { SelectionKind } from '../lib/awards'
+import type { HistoryStat, Phase, Scope } from '../lib/history'
 import type { ErrorMessage, Stat } from './types.gen'
 
 export const API_BASE: string = import.meta.env.VITE_API_BASE ?? '/api/v1'
@@ -72,6 +73,10 @@ export interface LeadersQuery {
   offset?: number
 }
 
+const HISTORY_PATHS: Record<Scope, string> = {
+  career: 'career-leaders', season: 'season-highs', game: 'game-highs',
+}
+
 /** Rutas de la API que usa la web. */
 export const endpoints = {
   seasons: () => apiPath('/seasons', { limit: 500 }),
@@ -89,6 +94,10 @@ export const endpoints = {
     apiPath(`/playoffs/${season}/odds`, { from_game: fromGame }),
   seriesOdds: (seriesId: string) => `/playoffs/series/${id(seriesId)}/odds`,
   leaders: (season: number, query: LeadersQuery) => apiPath(`/leaders/${season}`, { ...query }),
+  // históricos: los cinco primeros de cada estadística y la lista de una
+  historySummary: (scope: Scope, phase: Phase) => `/${HISTORY_PATHS[scope]}/${phase}`,
+  history: (scope: Scope, phase: Phase, stat: HistoryStat, limit: number, offset: number) =>
+    apiPath(`/${HISTORY_PATHS[scope]}/${phase}/${stat}`, { limit, offset }),
   draft: (season: number) => `/draft/${season}`,
   // todos de una vez (345 al acabar 2025-26, siete más por temporada): los comparten la página de premios y la de
   // cada temporada

@@ -5,6 +5,8 @@ import { AwardsPage } from './pages/AwardsPage'
 import { DayPage } from './pages/DayPage'
 import { DraftPage } from './pages/DraftPage'
 import { GamePage } from './pages/GamePage'
+import { HistoryPage } from './pages/HistoryPage'
+import { HistoryPhasePage } from './pages/HistoryPhasePage'
 import { HomePage } from './pages/HomePage'
 import { LeadersPage } from './pages/LeadersPage'
 import { NotFoundPage } from './pages/NotFoundPage'
@@ -35,6 +37,8 @@ export function AppRoutes() {
         <Route path="draft" element={<LatestDraftRedirect />} />
         <Route path="draft/:season" element={<DraftPage />} />
         <Route path="premios" element={<AwardsPage />} />
+        <Route path="historicos" element={<HistoryPage />} />
+        <Route path="historicos/:phase" element={<HistoryPhasePage />} />
         <Route path="buscar" element={<SearchPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
