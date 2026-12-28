@@ -2,10 +2,11 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { SeasonDetail } from '../api/types.gen'
+import type { SeasonDetail, SeasonSelections } from '../api/types.gen'
 import { today } from '../lib/format'
 import { mockApi, renderAt } from '../test/api'
 import {
+  allNba2016, allStar2016,
   awardWinners, day20071114, days20071114, draft2003, durant, finalsPlayers2016, g7Detail, gsw2016, odds2016,
   oldGame, playoffs1954, playoffs2016, ptsLeaders2016, search, season1955, season2016, seasons, seasonsWith2000,
   seriesOdds2016, undrafted, validationError,
@@ -88,8 +89,9 @@ describe('jugador', () => {
   it('cambia a playoffs', async () => {
     mockApi({ '/players/duranke01': durant })
     renderAt('/jugador/duranke01')
-    await userEvent.setup().click(await screen.findByRole('radio', { name: 'Playoffs' }))
-    const rows = bodyRows(screen.getByRole('table', { name: 'Playoffs' }))
+    const basic = within(await screen.findByRole('region', { name: 'Temporadas' }))
+    await userEvent.setup().click(basic.getByRole('radio', { name: 'Playoffs' }))
+    const rows = bodyRows(await screen.findByRole('table', { name: 'Playoffs' }))
     expect(rows.map((r) => r.children[1].textContent)).toEqual(['PHO', '1 temporada'])  // y su carrera en playoffs
   })
 
@@ -99,9 +101,13 @@ describe('jugador', () => {
     const user = userEvent.setup()
     const perGame = bodyRows(await screen.findByRole('table', { name: 'Temporada regular' }))
     expect(cells(perGame[perGame.length - 1])).toEqual(['Carrera', '18 temporadas', '', '', '1123', '1121', '37,0',
-      '27,2', '7,0', '4,3', '1,1', '1,1', '50,0', '39,6', '87,6', '61,8', '24,6', '210,8', '6,1', '89,4'])
-    expect(screen.getByText(/En la carrera \(solo NBA y BAA\).*el PER y el BPM son la media de sus temporadas ponderada por minutos/)).toBeInTheDocument()
-    await user.click(screen.getByRole('radio', { name: 'Totales' }))
+      '27,2', '7,0', '4,3', '1,1', '1,1', '9,4-18,8', '50,0', '1,9-4,8', '39,6', '55,1', '6,2-7,0', '87,6'])
+    expect(screen.getByText(/En la carrera \(solo NBA y BAA\), cada dato cuenta solo las temporadas/)).toBeInTheDocument()
+    // las avanzadas van en su tabla: aquí, los tiros y el eFG% antes de los libres
+    const basic = within(screen.getByRole('region', { name: 'Temporadas' }))
+    expect(basic.getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Temporada', 'Equipo', 'Edad', 'Pos',
+      'PJ', 'TIT', 'MIN', 'PTS', 'REB', 'AST', 'ROB', 'TAP', 'TC', 'TC%', 'T3', 'T3%', 'eFG%', 'TL', 'TL%'])
+    await user.click(basic.getByRole('radio', { name: 'Totales' }))
     const totals = bodyRows(screen.getByRole('table', { name: 'Temporada regular, totales' }))
     expect(totals.map(cells)).toEqual([
       ['2022-23', 'Total (2 eq.)', '34', 'PF', '47', '47', '1672', '483-862', '56,0', '93-230', '40,4', '307-334', '91,9',
@@ -114,10 +120,52 @@ describe('jugador', () => {
         '6929-7909', '87,6', '7863', '4797', '1229', '1255', '3568', '2186', '30.223'],
     ])
     expect(screen.getByText(/Totales de cada temporada/)).toBeInTheDocument()
-    // sigue en totales al pasar a los playoffs
-    await user.click(screen.getByRole('radio', { name: 'Playoffs' }))
+    // sigue en totales al pasar a los playoffs, y la tabla de avanzadas no cambia: cada una tiene sus selectores
+    await user.click(basic.getByRole('radio', { name: 'Playoffs' }))
+    expect(screen.getByRole('table', { name: 'Temporada regular (avanzadas)' })).toBeInTheDocument()
     const playoffs = bodyRows(screen.getByRole('table', { name: 'Playoffs, totales' }))
     expect(cells(playoffs[1]).slice(0, 5)).toEqual(['Carrera', '1 temporada', '', '', '11'])
+  })
+
+  it('las avanzadas, en su tabla: las tasas en promedios y solo las que se suman en totales', async () => {
+    mockApi({ '/players/duranke01': durant })
+    renderAt('/jugador/duranke01')
+    const user = userEvent.setup()
+    const section = within(await screen.findByRole('region', { name: 'Estadísticas avanzadas' }))
+    const headers = () => section.getAllByRole('columnheader').map((th) => th.textContent)
+    expect(headers()).toEqual(['Temporada', 'Equipo', 'PJ', 'MIN', 'PER', 'TS%', '3PAr', 'FTr', 'ORB%', 'DRB%', 'TRB%',
+      'AST%', 'STL%', 'BLK%', 'TOV%', 'USG%', 'ORtg', 'DRtg', 'WS/48', 'OBPM', 'DBPM', 'BPM', '+/-', 'On-Off'])
+    const rates = bodyRows(section.getByRole('table', { name: 'Temporada regular (avanzadas)' }))
+    expect(cells(rates[0])).toEqual(['2022-23', 'Total (2 eq.)', '47', '35,6', '25,9', '67,7', '0,267', '0,387', '1,2',
+      '19,5', '10,5', '24,5', '1,0', '3,4', '13,4', '30,7', '123', '113', '0,194', '6,0', '1,2', '7,1', '7,8', '9,1'])
+    expect(rates[1]).toHaveClass('sub-row')
+    expect(section.getByText(/En la carrera, cada dato cuenta solo las temporadas en las que se registró \(el \+\/- y el On-Off, desde 1996-97\).*media de sus temporadas ponderada por minutos/)).toBeInTheDocument()
+    expect(cells(rates[rates.length - 1]).slice(0, 6)).toEqual(['Carrera', '18 temporadas', '1123', '37,0', '24,6', '61,8'])
+    await user.click(section.getByRole('radio', { name: 'Totales' }))
+    expect(headers()).toEqual(['Temporada', 'Equipo', 'PJ', 'MIN', 'OWS', 'DWS', 'WS', 'VORP'])
+    expect(section.getByText(/La carrera es la suma de sus temporadas \(solo NBA y BAA; el VORP, desde 1973-74\)/)).toBeInTheDocument()
+    const totals = bodyRows(section.getByRole('table', { name: 'Temporada regular, totales (avanzadas)' }))
+    expect(cells(totals[totals.length - 1])).toEqual(['Carrera', '18 temporadas', '1123', '41.562', '138,2', '72,6',
+      '210,8', '89,4'])
+    // en playoffs, también el +/- y el On-Off, y la nota dice de dónde salen. La tabla de arriba sigue como estaba
+    await user.click(section.getByRole('radio', { name: 'Promedios' }))
+    await user.click(section.getByRole('radio', { name: 'Playoffs' }))
+    const playoffs = bodyRows(section.getByRole('table', { name: 'Playoffs (avanzadas)' }))
+    expect(headers().slice(-3)).toEqual(['BPM', '+/-', 'On-Off'])
+    expect(playoffs.map((r) => cells(r).slice(-2))).toEqual([['-1,8', '4,3'], ['-1,8', '4,3']])
+    expect(section.getByText(/calculados con los quintetos de cada partido.*ponderada por minutos \(el \+\/- y el On-Off, por posesiones\)/)).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Temporada regular' })).toBeInTheDocument()
+  })
+
+  it('en unos playoffs de antes de 1996-97, ni las columnas del +/- y el On-Off ni la nota sobre ellos', async () => {
+    const none = { on_court_plus_minus_per_100_poss: null, net_plus_minus_per_100_poss: null }
+    mockApi({ '/players/duranke01': { ...durant, seasons: durant.seasons.map((s) => ({ ...s, ...none })),
+      career: durant.career.map((c) => ({ ...c, ...none })) } })
+    renderAt('/jugador/duranke01')
+    const section = within(await screen.findByRole('region', { name: 'Estadísticas avanzadas' }))
+    await userEvent.setup().click(section.getByRole('radio', { name: 'Playoffs' }))
+    expect(section.getAllByRole('columnheader').map((th) => th.textContent).slice(-2)).toEqual(['DBPM', 'BPM'])
+    expect(section.getByText(/ponderada por minutos/)).not.toHaveTextContent(/On-Off|quintetos/)
   })
 
   it('no drafteado y sin premios', async () => {
@@ -127,7 +175,8 @@ describe('jugador', () => {
     expect(screen.queryByRole('region', { name: 'Palmarés' })).toBeNull()
     expect(screen.queryByRole('radio', { name: 'Playoffs' })).toBeNull()
     // sin temporadas no hay carrera: ni promedios o totales que elegir ni nota sobre ella
-    expect(screen.queryByRole('radiogroup', { name: 'Estadísticas' })).toBeNull()
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Estadísticas avanzadas' })).toBeNull()
     expect(screen.queryByText(/En la carrera/)).toBeNull()
   })
 })
@@ -352,6 +401,16 @@ describe('temporada', () => {
     expect(screen.getByText(/Campeón:/)).toHaveTextContent('Campeón: CLE · final 4-3 contra GSW')
   })
 
+  it('se salta a la página de cualquier temporada con el selector', async () => {
+    mockApi({ '/seasons/2016': season2016, '/seasons/1955': season1955, '/seasons?limit=500': seasons })
+    renderAt('/temporada/2016')
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Ir a otra temporada' }), '1955')
+    await user.click(screen.getByRole('button', { name: 'Ir' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Temporada 1954-55' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('1955')
+  })
+
   it('antes de 1971, por divisiones; el equipo desaparecido, en una nota', async () => {
     mockApi({ '/seasons/1955': season1955, '/seasons?limit=500': seasons })
     renderAt('/temporada/1955')
@@ -421,6 +480,33 @@ describe('líderes', () => {
     expect(urls.at(-1)).toBe('/api/v1/leaders/2016?stat=stl&per=game&season_type=regular&limit=50&offset=0')
   })
 
+  it('se salta a cualquier temporada con el selector, sin pasar de una en una y conservando los filtros', async () => {
+    mockApi({ '/leaders/2016': ptsLeaders2016, '/leaders/1955': ptsLeaders2016, '/seasons?limit=500': seasons })
+    renderAt('/lideres/2016?stat=ast&tipo=playoffs')
+    const picker = await screen.findByRole('combobox', { name: 'Ir a otra temporada' })
+    expect(picker).toHaveValue('2016')
+    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['2026-27', '2015-16', '1954-55'])
+    const user = userEvent.setup()
+    await user.selectOptions(picker, '1955')
+    // elegir no basta: navega al pulsar «Ir» (con el teclado se recorre la lista sin cargar cada temporada)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Líderes 2015-16')
+    await user.click(screen.getByRole('button', { name: 'Ir' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Líderes 1954-55' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('1955')
+    expect(screen.getByRole('combobox', { name: 'Estadística' })).toHaveValue('ast')
+    expect(screen.getByRole('radio', { name: 'Playoffs' })).toBeChecked()
+  })
+
+  it('al cambiar de temporada con las flechas, el selector enseña la nueva', async () => {
+    const twoSeasons = { total: 2, items: [seasons.items[1], { ...seasons.items[1], season: 2015 }] }
+    mockApi({ '/leaders/2016': ptsLeaders2016, '/leaders/2015': ptsLeaders2016, '/seasons?limit=500': twoSeasons })
+    renderAt('/lideres/2016')
+    expect(await screen.findByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2016')
+    await userEvent.setup().click(screen.getByRole('link', { name: '← 2014-15' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Líderes 2014-15' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2015')
+  })
+
   it('paginación de 50 en 50, conservando los filtros', async () => {
     const fetchMock = mockApi({ '/leaders/2016': { ...ptsLeaders2016, total: 120 }, '/seasons?limit=500': seasons })
     renderAt('/lideres/2016?stat=ast&tipo=playoffs&desde=50')
@@ -439,6 +525,42 @@ describe('líderes', () => {
     renderAt('/lideres/2016?stat=per&per=total')
     await screen.findByRole('link', { name: 'Stephen Curry' })
     expect(screen.queryByRole('radiogroup', { name: 'Promedio o total' })).toBeNull()
+  })
+
+  it('todas las avanzadas, en grupos: las que son un promedio y las que son un total', async () => {
+    const usage = { ...ptsLeaders2016, stat: 'usg_pct', per: null, min_minutes: 870,
+      items: [{ ...ptsLeaders2016.items[0], value: 0.326 }] }
+    const fetchMock = mockApi({ '/leaders/2016': usage, '/seasons?limit=500': seasons })
+    renderAt('/lideres/2016')
+    const select = await screen.findByRole('combobox', { name: 'Estadística' })
+    const groups = within(select).getAllByRole('group').map((g) => [g.getAttribute('label'), g.children.length])
+    expect(groups).toEqual([['Por partido o totales', 12], ['Avanzadas (promedio)', 21], ['Avanzadas (total)', 4]])
+    await userEvent.setup().selectOptions(select, 'usg_pct')
+    expect(await screen.findByText('32,6 %')).toBeInTheDocument()
+    // ya es un promedio: no hay promedio o total que elegir
+    expect(screen.queryByRole('radiogroup', { name: 'Promedio o total' })).toBeNull()
+    expect(fetchMock.mock.calls.map((c) => String(c[0])).at(-1))
+      .toBe('/api/v1/leaders/2016?stat=usg_pct&season_type=regular&limit=50&offset=0')
+    expect(document.title).toMatch(/^Líderes 2015-16: USG% \(uso\)/)
+  })
+
+  it('el On-Off de playoffs dice los minutos que pide con él y sin él', async () => {
+    mockApi({ '/leaders/2016': { ...ptsLeaders2016, stat: 'net_plus_minus_per_100_poss', season_type: 'playoffs', per: null,
+      min_games: 4, min_minutes: 60, min_off_minutes: 60 } })
+    renderAt('/lideres/2016?stat=net_plus_minus_per_100_poss&tipo=playoffs')
+    expect(await screen.findByText(/Mínimo para entrar: 4 partidos y 60 minutos \(y otros 60 de su equipo sin él\)\./)).toBeInTheDocument()
+  })
+
+  it('avisa de las que se ordenan de menor a mayor', async () => {
+    mockApi({ '/leaders/2016': { ...ptsLeaders2016, stat: 'def_rtg', per: null, ascending: true } })
+    renderAt('/lideres/2016?stat=def_rtg')
+    expect(await screen.findByText(/De menor a mayor: en esta, cuanto más bajo, mejor/)).toBeInTheDocument()
+  })
+
+  it('el aviso de que no hay datos, con las siglas y no con el código de la estadística', async () => {
+    mockApi({ '/leaders/1960': validationError('No hay datos de orb_pct en 1960 (regular): no se registraba en esa época') })
+    renderAt('/lideres/1960?stat=orb_pct')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No hay datos de ORB% en 1960')
   })
 
   it('una estadística que no se registraba esa temporada', async () => {
@@ -801,20 +923,34 @@ describe('campeones y premios', () => {
       .toHaveTextContent('La NBA entrega el ROY desde 1952-53')
   })
 
-  it('un premio, elegido en el selector: sus ganadores con equipos, votos y cuota', async () => {
+  it('un premio, elegido en el selector: el ganador, el 2.º y el 3.º, con su equipo y sus votos al 1.º', async () => {
     const fetchMock = mockApi({ '/seasons?limit=500': seasonsWith2000, [WINNERS]: awardWinners })
     renderAt('/premios')
     await screen.findByRole('table', { name: 'Campeón y premios de cada temporada' })
     await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Ver' }), 'roy')
     const table = await screen.findByRole('table', { name: 'Ganadores: ROY' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent))
+      .toEqual(['Temporada', 'Ganador', 'Votos al 1.º', '2.º', 'Votos al 1.º', '3.º', 'Votos al 1.º'])
+    expect(within(table).getByTitle('Votos al primer puesto del 2.º')).toHaveTextContent('Votos al 1.º')
+    // cada jugador con su equipo entre paréntesis; con el empate en el 1.º (2000), Lamar Odom es 3.º y no hay 2.º;
+    // hasta 1963 solo consta el ganador
     expect(bodyRows(table).map(cells)).toEqual([
-      ['2015-16', 'Karl-Anthony Towns', 'MIN', '130', '100,0'],
-      ['1999-00', 'Elton Brand', 'CHI', '58', '47,9'],
-      ['1999-00', 'Steve Francis', 'HOU', '58', '47,9'],
-      ['1954-55', 'Bob Pettit', 'MLH', '—', '—'],
-      ['1949-50', 'Alex Groza', 'INO', '—', '—'],
+      ['2015-16', 'Karl-Anthony Towns (MIN)', '130', 'Kristaps Porziņģis (NYK)', '0', 'Nikola Jokić (DEN)', '0'],
+      ['1999-00', 'Elton Brand (CHI)', '58', '—', '—', 'Lamar Odom (LAC)', '3'],
+      ['1999-00', 'Steve Francis (HOU)', '58', '—', '—', 'Lamar Odom (LAC)', '3'],
+      ['1954-55', 'Bob Pettit (MLH)', '—', '—', '—', '—', '—'],
+      ['1949-50', 'Alex Groza (INO)', '—', '—', '—', '—', '—'],
     ])
-    const note = screen.getByText(/Cuota de voto/)
+    const [towns] = bodyRows(table)
+    expect(within(towns).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['2015-16', '/temporada/2016'], ['Karl-Anthony Towns', '/jugador/townska01'], ['MIN', '/equipo/MIN/2016'],
+      ['Kristaps Porziņģis', '/jugador/porzikr01'], ['NYK', '/equipo/NYK/2016'],
+      ['Nikola Jokić', '/jugador/jokicni01'], ['DEN', '/equipo/DEN/2016'],
+    ])
+    const note = screen.getByText(/El orden lo deciden los puntos/)
+    expect(note).toHaveTextContent('El orden lo deciden los puntos de toda la votación, no solo los votos al 1.º')
+    expect(note).toHaveTextContent('con dos ganadores no hay 2.º, y con dos 2.º no hay 3.º')
+    expect(note).toHaveTextContent('si no constan los demás votados o si nadie más recibió votos')
     expect(note).toHaveTextContent('Desde la temporada 1949-50.')
     expect(note).toHaveTextContent('La NBA entrega el ROY desde 1952-53')
     // el título dice qué lista se ve
@@ -830,24 +966,58 @@ describe('campeones y premios', () => {
     renderAt('/premios?ver=dpoy')
     const table = await screen.findByRole('table', { name: 'Ganadores: DPOY' })
     const [mutombo] = bodyRows(table)
-    expect(within(mutombo).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    expect(cells(mutombo).slice(0, 2)).toEqual(['2000-01', 'Dikembe Mutombo (ATL · PHI)'])
+    expect(within(mutombo).getAllByRole('link').slice(0, 4).map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['2000-01', '/temporada/2001'], ['Dikembe Mutombo', '/jugador/mutomdi01'],
       ['ATL', '/equipo/ATL/2001'], ['PHI', '/equipo/PHI/2001'],
     ])
-    expect(screen.getByText(/Cuota de voto/)).not.toHaveTextContent('La NBA entrega')
+    expect(screen.getByText(/El orden lo deciden los puntos/)).not.toHaveTextContent('La NBA entrega')
   })
 
-  it('votos repartidos, con su decimal; sin equipos en los datos, una raya', async () => {
+  it('votos repartidos, con su decimal; sin equipos ni votos en los datos, solo el nombre', async () => {
     const noTeams = { ...awardWinners.items[0], season: 1957, player_id: 'sinequi01', player_name: 'Sin Equipos',
-      teams: [], award_share: null, first_place_votes: null }
+      teams: [], award_share: null, first_place_votes: null,
+      runners_up: [{ rank: 2, player_id: 'otrovot01', player_name: 'Otro Votado', teams: [], first_place_votes: null }] }
     mockApi({ [WINNERS]: { ...awardWinners, items: [...awardWinners.items, noTeams] } })
     renderAt('/premios?ver=mvp')
     const table = await screen.findByRole('table', { name: 'Ganadores: MVP' })
     expect(bodyRows(table).map(cells)).toEqual([
-      ['2015-16', 'Stephen Curry', 'GSW', '131', '100,0'],
-      ['1988-89', 'Magic Johnson', 'LAL', '42,5', '78,2'],
-      ['1956-57', 'Sin Equipos', '—', '—', '—'],
+      ['2015-16', 'Stephen Curry (GSW)', '131', 'Kawhi Leonard (SAS)', '0', 'LeBron James (CLE)', '0'],
+      ['1988-89', 'Magic Johnson (LAL)', '42,5', 'Michael Jordan (CHI)', '27,5', 'Karl Malone (UTA)', '5'],
+      ['1956-57', 'Sin Equipos', '—', 'Otro Votado', '—', '—', '—'],
     ])
+  })
+
+  it('empatados en un puesto: todos, uno debajo de otro y cada uno con sus votos, y sin el puesto que se saltan', async () => {
+    // como en los datos: en el DPOY de 1983, cuatro 3.º; en el MIP de 2010, tres 2.º y ningún 3.º
+    const ru = (rank: number, player_id: string, player_name: string, team: string, first_place_votes: number) =>
+      ({ rank, player_id, player_name, teams: [team], first_place_votes })
+    const moncrief = { ...awardWinners.items[3], season: 1983, player_id: 'moncrsi01', player_name: 'Sidney Moncrief',
+      teams: ['MIL'], runners_up: [ru(2, 'rollitr01', 'Tree Rollins', 'ATL', 10),
+        ru(3, 'jonesbo01', 'Bobby Jones', 'PHI', 6), ru(3, 'birdla01', 'Larry Bird', 'BOS', 6),
+        ru(3, 'cheekma01', 'Maurice Cheeks', 'PHI', 6), ru(3, 'coopemi01', 'Michael Cooper', 'LAL', 6)] }
+    // empatados en puntos, no en votos al 1.º
+    const brooks = { ...awardWinners.items[3], award: 'mip' as const, season: 2010, player_id: 'brookaa01',
+      player_name: 'Aaron Brooks', teams: ['HOU'], runners_up: [ru(2, 'hillge01', 'George Hill', 'SAS', 7),
+        ru(2, 'duranke01', 'Kevin Durant', 'OKC', 17), ru(2, 'gasolma01', 'Marc Gasol', 'MEM', 9)] }
+    mockApi({ [WINNERS]: { ...awardWinners, items: [...awardWinners.items, moncrief, brooks] } })
+    renderAt('/premios?ver=dpoy')
+    const dpoy = await screen.findByRole('table', { name: 'Ganadores: DPOY' })
+    const stacked = (cell: Element) => [...cell.querySelectorAll('.stacked > li')].map((s) => s.textContent)
+    const [, moncriefRow] = bodyRows(dpoy)
+    // cada empatado en su línea (una lista), con su equipo, y sus votos en la columna de al lado, en el mismo
+    // orden
+    expect(stacked(moncriefRow.children[5]))
+      .toEqual(['Bobby Jones (PHI)', 'Larry Bird (BOS)', 'Maurice Cheeks (PHI)', 'Michael Cooper (LAL)'])
+    expect(stacked(moncriefRow.children[6])).toEqual(['6', '6', '6', '6'])
+    renderAt('/premios?ver=mip')
+    const mip = await screen.findByRole('table', { name: 'Ganadores: Jugador más mejorado' })
+    const [row] = bodyRows(mip)
+    expect(stacked(row.children[3])).toEqual(['George Hill (SAS)', 'Kevin Durant (OKC)', 'Marc Gasol (MEM)'])
+    expect(stacked(row.children[4])).toEqual(['7', '17', '9'])
+    // ningún 3.º: en esta lista, la única temporada es 2010, así que sus columnas ni salen (como las de votos sin votos)
+    expect(within(mip).getAllByRole('columnheader').map((h) => h.textContent))
+      .toEqual(['Temporada', 'Ganador', 'Votos al 1.º', '2.º', 'Votos al 1.º'])
   })
 
   it('campeones: la final de cada temporada terminada lleva a su cuadro, con el MVP de las Finales', async () => {
@@ -887,13 +1057,15 @@ describe('campeones y premios', () => {
     mockApi({ [WINNERS]: awardWinners })
     renderAt('/premios?ver=finals_mvp')
     const table = await screen.findByRole('table', { name: 'Ganadores: MVP de las Finales' })
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Temporada', 'Jugador', 'Equipo'])
-    expect(within(table).getByTitle('El equipo con el que jugó la final')).toHaveTextContent('Equipo')
-    expect(bodyRows(table).map(cells)).toEqual([['2015-16', 'LeBron James', 'CLE']])
+    // sin votación: ni votos ni 2.º y 3.º
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Temporada', 'Ganador'])
+    expect(within(table).getByTitle('Con el equipo con el que jugó la final')).toHaveTextContent('Ganador')
+    expect(bodyRows(table).map(cells)).toEqual([['2015-16', 'LeBron James (CLE)']])
     const note = screen.getByText(/Basketball-Reference no recoge su votación/)
     expect(note).toHaveTextContent('Desde la temporada 2015-16.')
+    expect(note).toHaveTextContent('Entre paréntesis, su equipo en la final')
     expect(note).toHaveTextContent('Jerry West')
-    expect(note).not.toHaveTextContent('Cuota de voto')
+    expect(note).not.toHaveTextContent('El orden lo deciden')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('MVP de las Finales')
   })
 
@@ -941,5 +1113,105 @@ describe('campeones y premios', () => {
     expect(within(nav).getByRole('link', { name: 'Premios' })).toHaveAttribute('href', '/premios')
     const quick = await screen.findByRole('complementary', { name: 'Accesos rápidos' })
     expect(within(quick).getByRole('link', { name: /Último draft/ })).toHaveAttribute('href', '/draft/2016')
+  })
+})
+
+describe('quintetos y All-Star', () => {
+  const cards = () => screen.getAllByRole('region').filter((r) => r.matches('.selection-card'))
+    .map((r) => [r.getAttribute('aria-label'), within(r).getAllByRole('listitem').map((li) => li.textContent)])
+
+  it('se eligen en el mismo selector que los premios: la última temporada, con un quinteto en cada tarjeta', async () => {
+    const fetchMock = mockApi({ [WINNERS]: awardWinners, '/selections/all_nba': allNba2016 })
+    renderAt('/premios?ver=mvp')
+    await screen.findByRole('table', { name: 'Ganadores: MVP' })
+    const view = screen.getByRole('combobox', { name: 'Ver' })
+    expect(within(within(view).getByRole('group', { name: 'Quintetos y All-Star' })).getAllByRole('option')
+      .map((o) => o.textContent)).toEqual(['All-NBA', 'All-Defensive', 'All-Rookie', 'All-Star'])
+    await userEvent.setup().selectOptions(view, 'all_nba')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2015-16' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All-NBA')
+    expect(document.title).toBe('All-NBA 2015-16 · NBA Cortex')
+    expect(cards()).toEqual([
+      ['Primer quinteto', ['G Stephen Curry (GSW)', 'F LeBron James (CLE)']], ['Segundo quinteto', ['F Kevin Durant (OKC)']],
+    ])
+    expect(screen.getAllByTitle('Alero o ala-pívot').map((a) => a.textContent)).toEqual(['F', 'F'])
+    expect(screen.getByRole('link', { name: 'Kevin Durant' })).toHaveAttribute('href', '/jugador/duranke01')
+    expect(screen.getByRole('link', { name: 'OKC' })).toHaveAttribute('href', '/equipo/OKC/2016')
+    expect(screen.getByText(/G: base o escolta/)).toHaveTextContent('Desde la temporada 1948-49.')
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).at(-1)).toBe('/api/v1/selections/all_nba')
+  })
+
+  it('se cambia de temporada con el selector y con las flechas, y se conserva al pasar a otra lista', async () => {
+    const season = (s: SeasonSelections, year: number, next: number) => ({ ...s, season: year, previous: null, next })
+    mockApi({
+      '/selections/all_nba': allNba2016, '/selections/all_nba?season=1949': season(allNba2016, 1949, 2015),
+      '/selections/all_nba?season=2015': season(allNba2016, 2015, 2016),
+      '/selections/all_star?season=2015': season(allStar2016, 2015, 2016),
+    })
+    renderAt('/premios?ver=all_nba')
+    const user = userEvent.setup()
+    const picker = await screen.findByRole('combobox', { name: 'Ir a otra temporada' })
+    expect(picker).toHaveValue('2016')
+    await user.selectOptions(picker, '1949')
+    await user.click(screen.getByRole('button', { name: 'Ir' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 1948-49' })).toBeInTheDocument()
+    expect(screen.getByText(/quintetos de la BAA/)).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: '2014-15 →' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2014-15' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2015')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Ver' }), 'all_star')
+    expect(await screen.findByRole('region', { name: 'Este' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Temporada 2014-15')
+    expect(cards()).toEqual([['Este', ['LeBron James (CLE)']], ['Oeste', ['Stephen Curry (GSW)']]])
+    expect(screen.getByText(/también los que causaron baja/)).not.toHaveTextContent('G: base')
+  })
+
+  it('equipos de capitanes, sin equipo en los datos y quintetos con empate', async () => {
+    const captains = { ...allStar2016, groups: [{ team_number: null, all_star_team: 'Team LeBron',
+      players: [{ player_id: 'johnsma02', player_name: 'Magic Johnson', position: null, teams: [] }] }] }
+    const six = Array.from({ length: 6 }, (_, i) => ({ player_id: `rookie0${i}`, player_name: `Rookie ${i}`, position: null,
+      teams: ['GSW'] }))
+    const rookies: SeasonSelections = { kind: 'all_rookie', season: 1989, previous: null, next: null, years: [1989],
+      groups: [{ team_number: 1, all_star_team: null, players: six }] }
+    mockApi({ '/selections/all_star': captains, '/selections/all_rookie?season=1989': rookies })
+    renderAt('/premios?ver=all_star')
+    expect(await screen.findByRole('region', { name: 'Team LeBron' })).toHaveTextContent(/Magic Johnson$/)
+    renderAt('/premios?ver=all_rookie&temporada=1989')
+    const note = await screen.findByText(/más de cinco en un quinteto por empate/)
+    // el único quinteto que falta en los datos
+    expect(note).toHaveTextContent('Falta el segundo quinteto de esta temporada')
+  })
+
+  it('sin elegir temporada, cada lista enseña su última, aunque no sea la misma', async () => {
+    mockApi({ '/selections/all_star': { ...allStar2016, season: 2017, years: [2017, 2016] }, '/selections/all_nba': allNba2016 })
+    renderAt('/premios?ver=all_star')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2016-17' })).toBeInTheDocument()
+    await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Ver' }), 'all_nba')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 2015-16' })).toBeInTheDocument()
+  })
+
+  it('una temporada sin esa lista y sin conexión para buscar las demás: el aviso y el error', async () => {
+    mockApi({ '/selections/all_star?season=1999': { status: 404, body: { detail: 'No hay All-Star de 1999' } },
+      '/selections/all_star': { status: 500, body: null } })
+    renderAt('/premios?ver=all_star&temporada=1999')
+    expect(await screen.findByText('No hay All-Star de 1998-99')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Error del servidor')
+  })
+
+  it('una temporada sin esa lista: lo dice, con las que hay antes y después; con una dirección no válida, la última', async () => {
+    const all = { ...allStar2016, years: [2016, 2000, 1998, 1997] }
+    mockApi({ '/selections/all_star?season=1999': { status: 404, body: { detail: 'No hay All-Star de 1999' } },
+      '/selections/all_star?season=2000': { ...all, season: 2000 }, '/selections/all_star': all })
+    renderAt('/premios?ver=all_star&temporada=1999')
+    expect(await screen.findByText('No hay All-Star de 1998-99')).toBeInTheDocument()
+    expect(document.title).toBe('All-Star 1998-99 · NBA Cortex')
+    expect(await screen.findByRole('link', { name: '← 1997-98' }))
+      .toHaveAttribute('href', '/premios?ver=all_star&temporada=1998')
+    // la que no hay no está en el selector: no enseña otra en su lugar
+    expect(screen.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveDisplayValue('Elegir…')
+    await userEvent.setup().click(screen.getByRole('link', { name: '1999-00 →' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Temporada 1999-00' })).toBeInTheDocument()
+    renderAt('/premios?ver=all_star&temporada=abc')
+    expect(await screen.findAllByRole('region', { name: 'Este' })).toHaveLength(2)
   })
 })

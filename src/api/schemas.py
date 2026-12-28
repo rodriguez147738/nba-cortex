@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Page[T](BaseModel):
@@ -187,13 +187,50 @@ class StatLine(BaseModel):
     ast_per_g: float | None
     stl_per_g: float | None
     blk_per_g: float | None
+    fg_per_g: float | None
+    fga_per_g: float | None
+    fg3_per_g: float | None
+    fg3a_per_g: float | None
+    ft_per_g: float | None
+    fta_per_g: float | None
     fg_pct: float | None
     fg3_pct: float | None
     ft_pct: float | None
-    ts_pct: float | None
+    # avanzadas de Basketball-Reference: tasas (los porcentajes, en escala decimal: 1 = 100 %, y algunos lo superan,
+    # como el eFG% de quien solo mete triples)...
     per: float | None
-    ws: float | None
+    ts_pct: float | None
+    efg_pct: float | None
+    fg3a_rate: float | None  # 3PAr: triples intentados por tiro de campo intentado
+    fta_rate: float | None  # FTr: tiros libres intentados por tiro de campo intentado
+    orb_pct: float | None
+    drb_pct: float | None
+    trb_pct: float | None
+    ast_pct: float | None
+    stl_pct: float | None
+    blk_pct: float | None
+    tov_pct: float | None
+    usg_pct: float | None
+    off_rtg: float | None
+    def_rtg: float | None
+    ws_per_48: float | None
+    obpm: float | None
+    dbpm: float | None
     bpm: float | None
+    on_court_plus_minus_per_100_poss: float | None = Field(
+        description="+/- en pista: puntos por 100 posesiones de su equipo menos los del rival con él en pista. Desde 1997; "
+                    "en temporada regular, de Basketball-Reference, y en playoffs, calculado con los quintetos. En la "
+                    "carrera de playoffs, media de sus años ponderada por sus posesiones en pista (la de temporada "
+                    "regular, por minutos)")
+    net_plus_minus_per_100_poss: float | None = Field(
+        description="On-Off: el +/- en pista menos lo mismo con su equipo sin él (positivo: el equipo va mejor con él). "
+                    "Mismas fuentes que on_court_plus_minus_per_100_poss. En la carrera de playoffs, media de sus años "
+                    "con peso n * m / (n + m), con n posesiones con él y m sin él (la de temporada regular, por "
+                    "minutos). En playoffs sale a menudo de muy pocas posesiones")
+    # ... y acumuladas, que se suman de temporada en temporada
+    ows: float | None
+    dws: float | None
+    ws: float | None
     vorp: float | None
 
 
@@ -206,14 +243,14 @@ class PlayerSeason(StatLine):
     stint: int  # orden de las filas de BBRef, cronológico: 0 en la fila "TOT", 1, 2… sus equipos (una fila por equipo)
     age: int | None
     pos: str | None
-    efg_pct: float | None
 
 
 class PlayerCareer(StatLine):
     """Carrera en un tipo de temporada: la suma de la fila total de cada temporada (de un traspasado, la TOT), también
     la de la temporada en curso tal y como esté. Cada dato cuenta solo las temporadas en las que se registró: el
-    promedio divide entre sus partidos y el porcentaje sale de sus tiros. PER y BPM: media de sus temporadas ponderada
-    por minutos; WS y VORP: la suma, a una décima."""
+    promedio divide entre sus partidos, y los porcentajes de tiro, eFG%, TS%, 3PAr, FTr y TOV% salen de los totales.
+    OWS, DWS, WS y VORP: la suma, a una décima. El resto de avanzadas: media de sus temporadas ponderada por minutos,
+    salvo el +/- en pista y el On-Off de playoffs, ponderados por posesiones (ver cada campo)."""
     season_type: str
     n_seasons: int
 
@@ -245,6 +282,15 @@ class Championship(BaseModel):
 AwardCode = Literal["mvp", "finals_mvp", "dpoy", "roy", "smoy", "mip", "clutch_poy"]
 
 
+class RunnerUp(BaseModel):
+    """El 2.º o el 3.º de una votación, con sus equipos de esa temporada regular."""
+    rank: int  # 2 o 3; los empatados comparten puesto y se saltan los siguientes (dos 2.º: no hay 3.º)
+    player_id: str
+    player_name: str
+    teams: list[str]
+    first_place_votes: float | None  # como los del ganador; null si no constan
+
+
 class AwardWinner(BaseModel):
     season: int
     award: AwardCode
@@ -257,6 +303,37 @@ class AwardWinner(BaseModel):
     # Basketball-Reference no recoge su votación
     award_share: float | None
     first_place_votes: float | None
+    # los siguientes de la votación de esa temporada, 2.º y 3.º (con empate en el 1.º, solo el 3.º), por puesto y
+    # nombre; vacía en el MVP de las Finales (sin votación), si solo consta el ganador (mejor novato hasta 1963, sexto
+    # hombre de 1983) y si fue unánime y nadie más recibió votos (mejor novato de 1970, 1984 y 1990)
+    runners_up: list[RunnerUp]
+
+
+# listas de /selections: quintetos All-NBA (y All-BAA, 1947-1949), All-Defensive y All-Rookie, y el All-Star
+SelectionKind = Literal["all_nba", "all_defense", "all_rookie", "all_star"]
+
+
+class SelectedPlayer(BaseModel):
+    player_id: str
+    player_name: str
+    position: str | None  # G, F o C según la fuente (desde 2024 se vota sin posiciones); null si no consta
+    teams: list[str]  # los de esa temporada regular, como en AwardWinner; vacía si no la jugó (Magic Johnson, 1992)
+
+
+class SelectionGroup(BaseModel):
+    """Un quinteto (`team_number`) o un equipo del All-Star (`all_star_team`): el otro campo es null."""
+    team_number: int | None  # 1, 2 o 3
+    all_star_team: str | None  # East, West o, algunos años, otros (Team LeBron en 2020, Team World en 2026)
+    players: list[SelectedPlayer]
+
+
+class SeasonSelections(BaseModel):
+    kind: SelectionKind
+    season: int
+    previous: int | None  # temporada anterior y siguiente con esa lista (en 1999 no hubo All-Star)
+    next: int | None
+    years: list[int]  # todas las que la tienen, de la más reciente a la primera
+    groups: list[SelectionGroup]
 
 
 # --- draft ----------------------------------------------------------------------------------------------------------
@@ -509,6 +586,13 @@ class LeadersPage(Page[Leader]):
     season: int
     season_type: str
     stat: str
-    per: str | None  # None en las avanzadas, que ya son una tasa o un acumulado de la temporada
-    min_games: int | None  # mínimo de partidos aplicado (None si no se aplica)
-    min_minutes: int | None  # mínimo de minutos de las tasas (per, bpm, ws_per_48); None en el resto
+    per: str | None = Field(description="game o total; null en las avanzadas, que ya son una tasa o un acumulado de la "
+                                        "temporada")
+    ascending: bool = Field(description="true si lidera el valor más bajo (def_rtg, tov_pct)")
+    min_games: int | None = Field(description="Mínimo de partidos aplicado; null si no se aplica")
+    min_minutes: int | None = Field(description="Mínimo de minutos de las tasas; null en el resto y hasta 1951, cuando "
+                                                "no se registraban")
+    min_off_minutes: int | None = Field(description="Mínimo de minutos de su equipo sin él, solo en el On-Off de "
+                                                    "playoffs (net_plus_minus_per_100_poss). En esa y en el +/- en pista "
+                                                    "de playoffs, los minutos son los de los quintetos, no el mp de la "
+                                                    "fila")

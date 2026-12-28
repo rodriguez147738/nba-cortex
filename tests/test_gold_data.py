@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from src.common import paths
+from src.gold.build import on_off_sql
 from src.ingestion.download_nba_pbp import GAMES as NBA_PBP_GAMES
 
 pytestmark = pytest.mark.data
@@ -41,6 +42,8 @@ def game_sums(gold):
         ("fact_lineup_stint", "game_id, stint_number"),
         ("fact_player_season", "season, season_type, player_id, team_abbr"),
         ("fact_player_season", "season, season_type, player_id, stint"),
+        ("fact_player_season_pbp", "season, player_id, team_abbr"),  # si se repitiera, la API sumaría dos veces la fila
+        ("fact_player_playoff_on_off", "season, player_id"),
         ("fact_team_season", "season, season_type, team_abbr"),
         ("fact_playoff_series", "series_id"),
         ("dim_player", "player_id"),
@@ -942,6 +945,47 @@ def test_every_completed_season_game_has_a_bbref_player(gold):
     assert all(r[2] == 1 and r[3] == 0 for r in rows)
     assert q(gold, "SELECT nba_person_id FROM dim_player WHERE player_id = 'obanned01'") == [(709,)]
     assert q(gold, "SELECT COUNT(*) = COUNT(DISTINCT player_id) FROM dim_player")[0][0]
+
+
+def test_playoff_on_off_matches_the_box_score(gold):
+    """+/- en pista y On-Off de playoffs (T-50): todos los que jugaron desde 1997 y solo ellos, con sus minutos y el +/-
+    de su box score. Medido: 6.078 de 6.098 con el mismo +/-, y el resto, a 1 o 2 puntos (partidos que no pasan las
+    validaciones de los quintetos y dos en los que la rotación oficial y el box score no dan el mismo). Los minutos, a 1,25 por partido como mucho: los de BBRef van redondeados (Travis
+    Knight, 2001: 1 minuto por unos segundos)."""
+    # Tyson Chandler, 2020: BBRef le da un partido de 0 minutos (dos tiros libres), sin ningún tramo en pista
+    missing = q(gold, """SELECT f.season, f.player_id, f.mp FROM fact_player_season f
+                         LEFT JOIN fact_player_playoff_on_off o USING (season, player_id, team_abbr)
+                         WHERE f.season_type = 'playoffs' AND f.season >= 1997 AND o.season IS NULL""")
+    assert missing == [(2020, "chandty01", 0.0)]
+    n, same, worst, minutes = q(gold, """
+        WITH box AS (SELECT season, player_id, SUM(plus_minus) AS pm FROM fact_player_game
+                     WHERE season_type = 'playoffs' GROUP BY ALL)
+        SELECT COUNT(*), AVG((pm = on_pts - on_opp_pts)::INT), MAX(ABS(pm - (on_pts - on_opp_pts))),
+               MAX(ABS(f.mp - on_minutes) / f.g)
+        FROM fact_player_playoff_on_off JOIN box USING (season, player_id)
+        JOIN fact_player_season f USING (season, player_id, team_abbr) WHERE f.season_type = 'playoffs'""")[0]
+    assert n == q(gold, "SELECT COUNT(*) FROM fact_player_playoff_on_off")[0][0]
+    assert same > 0.995 and worst <= 2 and minutes < 1.5
+    # con él y sin él suman lo de su equipo en esos playoffs
+    assert q(gold, """
+        WITH t AS (SELECT season, team_abbr, SUM(pts) AS pts, SUM(opp_pts) AS opp_pts FROM fact_team_game
+                   WHERE season_type = 'playoffs' GROUP BY ALL)
+        SELECT COUNT(*) FROM fact_player_playoff_on_off JOIN t USING (season, team_abbr)
+        WHERE on_pts + off_pts <> pts OR on_opp_pts + off_opp_pts <> opp_pts""") == [(0,)]
+
+
+def test_on_off_formula_matches_basketball_reference(gold):
+    """La misma cuenta en temporada regular da lo que publica Basketball-Reference (fact_player_season_pbp), con 500
+    minutos o más. Desde 2001: en 1997-2000 esa fuente es menos precisa (Andrew DeClercq, -9,8 en 2000: en su box score
+    suma -164 puntos, que en 3.637 posesiones de ataque son -3,1)."""
+    on, net, worst = q(gold, f"""
+        SELECT AVG(ABS(o.on_court_plus_minus_per_100_poss - b.on_court_plus_minus_per_100_poss)),
+               AVG(ABS(o.net_plus_minus_per_100_poss - b.net_plus_minus_per_100_poss)),
+               MAX(ABS(o.net_plus_minus_per_100_poss - b.net_plus_minus_per_100_poss))
+        FROM ({on_off_sql("regular")}) o JOIN fact_player_season_pbp b USING (season, player_id, team_abbr)
+        JOIN fact_player_season f USING (season, player_id, team_abbr)
+        WHERE f.season_type = 'regular' AND f.mp >= 500 AND season BETWEEN 2001 AND {paths.LAST_COMPLETE_SEASON}""")[0]
+    assert on < 0.25 and net < 0.3 and worst < 2.5, (on, net, worst)
 
 
 def test_lineup_stints(gold):

@@ -164,6 +164,82 @@ def test_award_winners(client):
     assert [(w["player_id"], w["teams"]) for w in mutombo] == [("mutomdi01", ["ATL", "PHI"])]
 
 
+def test_selections(client):
+    """Quintetos y All-Star de cada temporada: nadie se pierde ni se repite, y todos con sus equipos."""
+    def chosen(kind, season=None):
+        return get(client, f"/selections/{kind}" + (f"?season={season}" if season else ""))
+
+    def names(body):
+        return {g["team_number"] or g["all_star_team"]: [p["player_name"] for p in g["players"]] for g in body["groups"]}
+    first = {"all_nba": 1947, "all_defense": 1969, "all_rookie": 1963, "all_star": 1951}
+    for kind, since in first.items():
+        latest = chosen(kind)
+        assert latest["season"] == latest["years"][0] == paths.LAST_COMPLETE_SEASON and latest["next"] is None
+        # todas las temporadas desde la primera; en 1999 no hubo All-Star
+        expected = [y for y in range(paths.LAST_COMPLETE_SEASON, since - 1, -1) if (kind, y) != ("all_star", 1999)]
+        assert latest["years"] == expected
+        for season in latest["years"][::6] + [since]:
+            body = chosen(kind, season)
+            players = [p for g in body["groups"] for p in g["players"]]
+            assert len({p["player_id"] for p in players}) == len(players)
+            assert all(p["player_name"] == p["player_name"].strip() for p in players)
+            assert not any(t == "TOT" or t.endswith("TM") for p in players for t in p["teams"])
+            if kind != "all_star":
+                assert all(5 <= len(g["players"]) <= 7 for g in body["groups"])
+    nba = chosen("all_nba", 2016)
+    assert names(nba)[1] == ["Russell Westbrook", "Stephen Curry", "Kawhi Leonard", "LeBron James", "DeAndre Jordan"]
+    assert [p["position"] for p in nba["groups"][0]["players"]] == ["G", "G", "F", "F", "C"]
+    assert list(names(nba)) == [1, 2, 3] and list(names(chosen("all_nba", 1988))) == [1, 2]
+    assert "George Mikan" in names(chosen("all_nba", 1949))[1]  # quinteto de la BAA
+    assert len(names(chosen("all_rookie", 2012))[1]) == 7  # empate en la votación
+    # en fact_all_star, con un espacio al final
+    assert "Detlef Schrempf" in names(chosen("all_star", 1997))["West"]
+    # el fichero de Kaggle no trae el segundo quinteto de rookies de 1989 (la web lo avisa)
+    assert list(names(chosen("all_rookie", 1989))) == [1]
+    assert list(names(chosen("all_star", 2016))) == ["East", "West"]
+    assert list(names(chosen("all_star", 2023))) == ["Team Giannis", "Team LeBron"]
+    # formato de tres equipos
+    assert list(names(chosen("all_star", 2025))) == ["Team Chuck", "Team Kenny", "Team Shaq"]
+    assert list(names(chosen("all_star", 2026))) == ["Team Stars", "Team Stripes", "Team World"]
+    assert (chosen("all_star", 2000)["previous"], chosen("all_star", 1998)["next"]) == (1998, 2000)
+    # Magic Johnson, elegido en 1992 ya retirado: sin equipo
+    magic = [p for g in chosen("all_star", 1992)["groups"] for p in g["players"] if p["player_id"] == "johnsma02"]
+    assert [p["teams"] for p in magic] == [[]]
+
+
+def test_award_runners_up(client):
+    """El 2.º y el 3.º de cada votación, con sus equipos; los empatados comparten puesto como en BBRef."""
+    winners = get(client, "/award-winners?limit=500")["items"]
+    won = {(w["season"], w["award"], w["player_id"]) for w in winners}
+    for w in winners:
+        ranks = [(r["rank"], r["player_name"]) for r in w["runners_up"]]
+        assert ranks == sorted(ranks) and {r for r, _ in ranks} <= {2, 3}
+        assert not any((w["season"], w["award"], r["player_id"]) in won for r in w["runners_up"])
+        assert not any(t == "TOT" or t.endswith("TM") for r in w["runners_up"] for t in r["teams"])
+    # sin votación en el MVP de las Finales; hasta 1963 solo consta el ganador del mejor novato
+    assert not any(w["runners_up"] for w in winners if w["award"] == "finals_mvp")
+    assert not any(w["runners_up"] for w in winners if w["award"] == "roy" and w["season"] <= 1963)
+    # con más de dos votados (MVP desde 1956, DPOY desde 1983...), siempre hay alguno detrás del ganador
+    assert all(w["runners_up"] for w in winners if w["award"] == "mvp")
+
+    def podium(award, season):
+        items = get(client, f"/award-winners?award={award}&season={season}")["items"]
+        return [[(r["rank"], r["player_id"], r["teams"]) for r in w["runners_up"]] for w in items]
+    assert podium("mvp", 2016) == [[(2, "leonaka01", ["SAS"]), (3, "jamesle01", ["CLE"])]]
+    # con sus votos al 1.º, también repartidos (Jordan, 2.º en 1989: 27,5)
+    magic = get(client, "/award-winners?award=mvp&season=1989")["items"][0]
+    assert [(r["player_id"], r["first_place_votes"]) for r in magic["runners_up"]] == [
+        ("jordami01", 27.5), ("malonka01", 5.0)]
+    # empate en el 1.º (Brand y Francis): Lamar Odom es 3.º en los dos
+    assert podium("roy", 2000) == [[(3, "odomla01", ["LAC"])]] * 2
+    # cuatro empatados en el 3.º, por nombre; tres en el 2.º y ningún 3.º
+    assert podium("dpoy", 1983) == [[(2, "rollitr01", ["ATL"]), (3, "jonesbo01", ["PHI"]), (3, "birdla01", ["BOS"]),
+                                     (3, "cheekma01", ["PHI"]), (3, "coopemi01", ["LAL"])]]
+    assert [r[0] for r in podium("mip", 2010)[0]] == [2, 2, 2]
+    # ganador unánime (Kareem, 1970): nadie más recibió votos
+    assert podium("roy", 1970) == [[]]
+
+
 def test_player_championships(client):
     """Anillos: las temporadas en la plantilla del campeón en los playoffs, con su equipo. También sin jugarlos,
     inactivo (Looney, 2017; Anunoby, 2019)."""
@@ -231,6 +307,69 @@ def test_player_career(client):
     assert any(s["team_abbr"] == "TOT" for s in full)
     assert mutombo["regular"]["g"] == sum(s["g"] for s in full)
     assert mutombo["regular"]["n_seasons"] == len(full) == len({s["season"] for s in full})
+
+
+def test_player_advanced_career(client):
+    """Las avanzadas de una carrera, como en Basketball-Reference (Jordan y Kareem, en temporada regular)."""
+    def career(player_id):
+        return next(c for c in get(client, f"/players/{player_id}")["career"] if c["season_type"] == "regular")
+
+    jordan = career("jordami01")
+    percents = ["ts_pct", "efg_pct", "orb_pct", "drb_pct", "trb_pct", "ast_pct", "stl_pct", "blk_pct", "tov_pct",
+                "usg_pct"]
+    assert [round(100 * jordan[c], 1) for c in percents] == [56.9, 50.9, 4.7, 14.1, 9.4, 24.9, 3.1, 1.4, 9.3, 33.3]
+    assert [round(jordan[c], 3) for c in ("fg3a_rate", "fta_rate", "ws_per_48")] == [0.072, 0.358, 0.25]
+    assert [round(jordan[c]) for c in ("off_rtg", "def_rtg")] == [118, 103]
+    assert (round(jordan["obpm"], 1), round(jordan["bpm"], 1), jordan["ows"], jordan["dws"]) == (7.2, 9.2, 149.9, 64.2)
+    kareem = career("abdulka01")
+    assert (round(kareem["efg_pct"], 3), round(kareem["ws_per_48"], 3)) == (0.559, 0.228)  # eFG% también antes de 1980
+
+
+@pytest.mark.parametrize("player_id", ["abdelal01", "abdulka01", "abdulma01"])
+def test_player_career_survives_the_duckdb_sum_bug(client, player_id):
+    """Con ORDER BY en la consulta de la carrera, DuckDB 2.0.1 fallaba con estos jugadores (500)."""
+    assert [c["season_type"] for c in get(client, f"/players/{player_id}")["career"]] == ["regular", "playoffs"]
+
+
+def test_playoff_on_off(client):
+    """+/- en pista y On-Off de playoffs, desde 1997. En la carrera, cada año pesa por sus posesiones con él y sin él:
+    por minutos, Stephen Curry saldría en +11,8 y, sumándolas, T.J. Warren, positivo cada año, en -2,7."""
+    def lines(player_id):
+        body = get(client, f"/players/{player_id}")
+        seasons = {s["season"]: s for s in body["seasons"] if s["season_type"] == "playoffs"}
+        return seasons, next(c for c in body["career"] if c["season_type"] == "playoffs")
+
+    def values(line):
+        return tuple(None if line[c] is None else round(line[c], 1)
+                     for c in ("on_court_plus_minus_per_100_poss", "net_plus_minus_per_100_poss"))
+
+    lebron, _ = lines("jamesle01")
+    assert values(lebron[2016]) == (13.3, 19.0)
+    curry, career = lines("curryst01")
+    assert values(curry[2017]) == (18.5, 20.6) and values(career) == (7.4, 9.0)
+    warren, career = lines("warretj01")
+    years = [s["net_plus_minus_per_100_poss"] for s in warren.values()]
+    assert len(years) == 3 and 0 < min(years) <= career["net_plus_minus_per_100_poss"] <= max(years)
+    jordan, _ = lines("jordami01")
+    assert values(jordan[1998]) == (10.1, 15.6) and values(jordan[1996]) == (None, None)
+    assert values(lines("abdulka01")[1]) == (None, None)
+
+
+def test_playoff_on_off_leaders_need_minutes_without_the_player(client):
+    """2001: con 28 posesiones de Indiana sin Reggie Miller en toda la serie, su On-Off (+49,1) sería el mejor."""
+    url = "/leaders/2001?season_type=playoffs&limit=500&stat="
+    net = get(client, url + "net_plus_minus_per_100_poss")
+    assert (net["min_games"], net["min_minutes"], net["min_off_minutes"]) == (4, 60, 60)
+    assert net["items"][0]["player_id"] == "duncati01"
+    assert "millere01" not in {i["player_id"] for i in net["items"]}
+    on = get(client, url + "on_court_plus_minus_per_100_poss")
+    assert on["min_off_minutes"] is None and "millere01" in {i["player_id"] for i in on["items"]}
+    # 2002: Ansu Sesay tiene 60 minutos en Basketball-Reference, pero 59,3 en pista: no llega al mínimo
+    for stat in ("on_court_plus_minus_per_100_poss", "net_plus_minus_per_100_poss"):
+        first = get(client, f"/leaders/2002?season_type=playoffs&limit=1&stat={stat}")["items"][0]
+        assert first["player_id"] == "livinra01"
+    detail = get(client, "/leaders/1996?season_type=playoffs&stat=net_plus_minus_per_100_poss", 422)["detail"]
+    assert "no se registraba en esa época" in detail[0]["msg"]
 
 
 @pytest.mark.parametrize(("player_id", "draft"), [
@@ -441,6 +580,47 @@ def test_rate_leaders_need_minutes(client):
 def test_leaders_minimum_follows_the_season_length(client, season, minimum):
     """70 % de 82, de 50 (cierre patronal de 1999) y de 66 (2012), redondeado hacia arriba."""
     assert get(client, f"/leaders/{season}?stat=pts&limit=1")["min_games"] == minimum
+
+
+@pytest.mark.parametrize(("stat", "leader", "value"), [
+    ("usg_pct", "couside01", 0.354), ("ows", "curryst01", 13.8), ("dws", "millspa01", 6.0),
+    ("on_court_plus_minus_per_100_poss", "greendr01", 18.5), ("efg_pct", "jordade01", 0.703),
+    ("def_rtg", "whiteha01", 95.0), ("tov_pct", "morroan01", 0.046),  # aquí lidera el más bajo
+])
+def test_advanced_leaders_2016(client, stat, leader, value):
+    first = get(client, f"/leaders/2016?stat={stat}&limit=1")["items"][0]
+    assert (first["player_id"], first["value"]) == (leader, pytest.approx(value, abs=0.0005))
+
+
+@pytest.mark.parametrize(("url", "order"), [
+    ("/leaders/2023?stat=efg_pct&limit=2", ["poweldw01", "gaffoda01"]),                       # 73,23 % y 73,16 %
+    ("/leaders/2004?stat=tov_pct&season_type=playoffs&limit=2", ["hartja01", "nowitdi01"]),   # 4,76 % y 4,82 %
+])
+def test_rounded_ties_do_not_change_the_leader(client, url, order):
+    assert [(i["rank"], i["player_id"]) for i in get(client, url)["items"]] == list(enumerate(order, 1))
+
+
+def test_no_bpm_without_minutes(client):
+    """Nemanja Nedović, un partido y 0 minutos en los playoffs de 2014 (BPM de -1000 en la fuente); de Tyson Chandler en
+    2020 sí vale el TS% de sus dos tiros libres."""
+    def playoffs(player_id, season):
+        return next(s for s in get(client, f"/players/{player_id}")["seasons"]
+                    if (s["season"], s["season_type"]) == (season, "playoffs"))
+
+    assert [playoffs("nedovne01", 2014)[c] for c in ("mp", "obpm", "dbpm", "bpm")] == [0, None, None, None]
+    assert [playoffs("chandty01", 2020)[c] for c in ("mp", "bpm", "ts_pct")] == [0, None, 0]
+
+
+@pytest.mark.parametrize("season", [1956, 1957])
+def test_no_leaders_from_a_single_team(client, season):
+    """Del TRB% de esos playoffs, la fuente solo trae a Minneapolis: Walter Dukes habría liderado a Bill Russell."""
+    detail = get(client, f"/leaders/{season}?stat=trb_pct&season_type=playoffs", 422)["detail"]
+    assert "de todos los jugadores" in detail[0]["msg"]
+
+
+def test_rate_leaders_before_minutes_were_recorded(client):
+    body = get(client, "/leaders/1950?stat=ts_pct&limit=1")
+    assert body["total"] > 0 and body["min_minutes"] is None and body["min_games"] > 0
 
 
 def test_health(client):

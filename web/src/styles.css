@@ -640,6 +640,31 @@ main.container {
   background: var(--accent-soft);
 }
 
+/* tablas con muchas columnas (las avanzadas de un jugador): más juntas y con la letra algo menor, para que quepan */
+.stat-table.dense {
+  font-size: 0.8rem;
+}
+
+.stat-table.dense thead th {
+  font-size: 0.66rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.stat-table.dense th,
+.stat-table.dense td {
+  padding-left: 5px;
+  padding-right: 5px;
+}
+
+.stat-table.dense tr > :first-child {
+  padding-left: 10px;
+}
+
+.stat-table.dense tr > :last-child {
+  padding-right: 10px;
+}
+
 /* la primera columna (jugador, equipo, temporada) se queda fija al desplazar la tabla en horizontal */
 .stat-table tr > :first-child {
   position: sticky;
@@ -682,6 +707,10 @@ main.container {
 .stat-table .sub-row {
   color: var(--muted);
   font-size: 0.82rem;
+}
+
+.stat-table.dense .sub-row {
+  font-size: 0.76rem;
 }
 
 .stat-table .sub-row > :nth-child(2) {
@@ -785,6 +814,64 @@ main.container {
 .pager a:hover {
   border-color: var(--accent);
   text-decoration: none;
+}
+
+/* --- premios: cada jugador con su equipo entre paréntesis; los empatados de un puesto, uno debajo de otro y sin partir
+   la línea, para que cada uno quede a la altura de sus votos ------------------------------------------------------- */
+.player-teams {
+  font-size: 0.85em;
+}
+
+.stacked {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stacked li {
+  white-space: nowrap;
+}
+
+/* --- quintetos y All-Star de una temporada: una tarjeta por quinteto o por equipo ------------------------------ */
+.selection-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+/* un solo quinteto (All-Rookie hasta 1988-89): del ancho de una tarjeta, no de toda la página */
+.selection-card:only-child {
+  max-width: 372px;
+}
+
+.selection-card h3 {
+  font-size: 1rem;
+}
+
+.selection-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.selection-card li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 0;
+}
+
+.selection-card li + li {
+  border-top: 1px solid var(--line);
+}
+
+/* la posición, siempre del mismo ancho para que los nombres empiecen alineados */
+.selection-position {
+  flex: 0 0 1.2em;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: center;
 }
 
 /* --- día y partido ------------------------------------------------------------------------------------------- */
@@ -1277,12 +1364,14 @@ main.container {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  /* día: anterior y siguiente arriba, el selector de fecha en su propia fila */
-  .day-nav {
+  /* día, temporada y draft: anterior y siguiente arriba, el selector en su propia fila */
+  .day-nav,
+  .pager {
     flex-wrap: wrap;
   }
 
-  .day-nav .date-picker {
+  .day-nav .date-picker,
+  .pager .date-picker {
     order: 3;
     flex-basis: 100%;
     justify-content: center;

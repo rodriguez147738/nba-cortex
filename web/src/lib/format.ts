@@ -36,9 +36,12 @@ export function votes(x: Maybe): string {
   return isNumber(x) && !Number.isInteger(x) ? num(x, 1) : int(x)
 }
 
+/** De 0-1 a 0-100 sin el error de la coma flotante: 0,5175 * 100 da 51,74999… y se redondearía a 51,7 en vez de a 51,8. */
+export const toPercent = (x: number) => Number((x * 100).toPrecision(12))
+
 /** Porcentaje de 0-1 a 0-100 con un decimal, sin el signo (45,3): la cabecera de la columna ya dice que es un %. */
 export function pct(x: Maybe): string {
-  return isNumber(x) ? num(x * 100, 1) : DASH
+  return isNumber(x) ? num(toPercent(x), 1) : DASH
 }
 
 const ALMOST_NEVER = '<0,1\u00a0%'
@@ -53,7 +56,7 @@ export function prob(x: Maybe, open = false): string {
   if (!isNumber(x)) return DASH
   if (x < 0.0005 && (x > 0 || open)) return ALMOST_NEVER
   if (x >= 0.9995 && (x < 1 || open)) return ALMOST_SURE
-  return `${num(x * 100, x === 0 || x === 1 ? 0 : 1)}\u00a0%`
+  return `${num(toPercent(x), x === 0 || x === 1 ? 0 : 1)}\u00a0%`
 }
 
 /** Con signo: +10,7 / −3,2 (diferencial, SRS, +/-). */

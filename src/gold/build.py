@@ -2,7 +2,7 @@
 
 - Dimensiones: dim_season, dim_franchise, dim_team_season, dim_player.
 - Hechos: fact_game, fact_team_game, fact_player_game, fact_player_game_absence, fact_lineup_stint,
-  fact_player_season(+_shooting, +_pbp), fact_team_season,
+  fact_player_season(+_shooting, +_pbp), fact_player_playoff_on_off, fact_team_season,
   fact_playoff_series, fact_award_vote, fact_finals_mvp, fact_all_league, fact_all_star, fact_draft_pick, fact_salary,
   fact_payroll.
 - OBT listas para ML y la web: obt_player_season (una fila por jugador y temporada regular) y
@@ -124,6 +124,49 @@ LEFT JOIN silver('playoff_series') s
  AND g.game_date BETWEEN s.start_date AND s.end_date
  AND (s.stage = 'round_robin') = (SUBSTR(g.game_id, 8, 1) = '9')
 """
+
+
+SEASON_TYPES = ("regular", "playoffs", "play_in")
+
+
+def on_off_sql(season_type: str) -> str:
+    """+/- en pista y On-Off por 100 posesiones de cada jugador y equipo en un tipo de temporada, con los quintetos
+    (fact_lineup_stint) y las fórmulas de Basketball-Reference: el rating ofensivo de su equipo menos el del rival con él
+    en pista, y esa diferencia menos la misma sin él. Sin él cuentan todos los partidos de su equipo, también los que no
+    jugó. En temporada regular da casi lo mismo que fact_player_season_pbp (desde 2001, 0,2 puntos de diferencia media con
+    500 minutos o más y 0,6 con menos; en 1997-2000 esa fuente es menos precisa): así se comprueba en los tests. Gold
+    solo guarda los playoffs, que esa fuente no trae."""
+    if season_type not in SEASON_TYPES:  # va escrito en el SQL: solo los de esta lista
+        raise ValueError(f"season_type desconocido: {season_type!r}")
+
+    def side(own: str, opp: str) -> str:
+        five = ", ".join(f"{own}_player_{k}" for k in range(1, 6))
+        return f"""SELECT season, {own}_team_abbr AS team_abbr, [{five}] AS five, duration_seconds AS seconds,
+                          {own}_pts AS pts, {opp}_pts AS opp_pts, {own}_poss AS poss, {opp}_poss AS opp_poss
+                   FROM fact_lineup_stint WHERE season_type = '{season_type}'"""
+
+    counts = ("pts", "opp_pts", "poss", "opp_poss")
+    sums = ", ".join(["SUM(seconds) AS seconds", *(f"SUM({c})::BIGINT AS {c}" for c in counts)])
+    on = ", ".join(f"p.{c} AS on_{c}" for c in counts)
+    off = ", ".join(f"t.{c} - p.{c} AS off_{c}" for c in counts)
+
+    def margin(where: str) -> str:
+        return (f"(100.0 * {where}_pts / NULLIF({where}_poss, 0) "
+                f"- 100.0 * {where}_opp_pts / NULLIF({where}_opp_poss, 0))")
+
+    return f"""
+        WITH side AS ({side("home", "away")} UNION ALL {side("away", "home")}),
+             team AS (SELECT season, team_abbr, {sums} FROM side GROUP BY season, team_abbr),
+             player AS (SELECT season, team_abbr, player_id, {sums}
+                        FROM (SELECT * EXCLUDE (five), UNNEST(five) AS player_id FROM side)
+                        WHERE player_id IS NOT NULL GROUP BY season, team_abbr, player_id),
+             split AS (SELECT season, player_id, team_abbr, p.seconds / 60 AS on_minutes, {on},
+                              (t.seconds - p.seconds) / 60 AS off_minutes, {off}
+                       FROM player p JOIN team t USING (season, team_abbr))
+        SELECT *, {margin("on")} AS on_court_plus_minus_per_100_poss,
+               {margin("on")} - {margin("off")} AS net_plus_minus_per_100_poss
+        FROM split ORDER BY season, player_id, team_abbr"""
+
 
 OBT_TEAM_SEASON = """
 WITH rs AS (SELECT * FROM fact_team_season WHERE season_type = 'regular'),
@@ -285,6 +328,7 @@ def build_gold() -> dict:
     create("fact_game", FACT_GAME)
     for name, table in FACTS_FROM_SILVER.items():
         create(name, f"SELECT * FROM silver('{table}')")
+    create("fact_player_playoff_on_off", on_off_sql("playoffs"))
     create("obt_team_season", OBT_TEAM_SEASON)
     create("obt_player_season", OBT_PLAYER_SEASON)
 

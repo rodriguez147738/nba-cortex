@@ -21,7 +21,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.api import db
-from src.api.routes import Db, award_winners, draft, games, leaders, odds, players, playoffs, seasons, teams
+from src.api.routes import Db, award_winners, draft, games, leaders, odds, players, playoffs, seasons, selections, teams
 from src.common import paths
 
 PREFIX = "/api/v1"
@@ -46,7 +46,8 @@ def create_app(gold_db: Path | None = None, ml_dir: Path | None = None) -> FastA
                   description="API de solo lectura sobre Gold. Contrato: docs/contratos_api.md")
     origins = [o.strip() for o in os.environ.get("NBA_CORTEX_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET"], allow_headers=["*"])
-    for module in (seasons, games, players, teams, playoffs, odds, leaders, draft, award_winners):
+    for module in (seasons, games, players, teams, playoffs, odds, leaders, draft, award_winners,
+                   selections):
         app.include_router(module.router, prefix=PREFIX)
 
     @app.get("/health", tags=["estado"])

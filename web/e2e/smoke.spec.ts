@@ -44,7 +44,7 @@ test('partido: séptimo de la final de 2016', async ({ page }) => {
 test('jugador traspasado: Durant 2023 con su total y sus dos equipos', async ({ page }) => {
   await page.goto('/jugador/duranke01')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Kevin Durant')
-  const table = page.getByRole('table', { name: 'Temporada regular' })
+  const table = page.getByRole('table', { name: 'Temporada regular', exact: true })
   const season = table.getByRole('row').filter({ has: page.getByRole('link', { name: '2022-23' }) })
   await expect(season).toContainText('Total (2 eq.)')
   await expect(table.locator('a[href="/equipo/BRK/2023"]')).toHaveText('BRK')
@@ -54,17 +54,59 @@ test('jugador traspasado: Durant 2023 con su total y sus dos equipos', async ({ 
 test('jugador: la carrera de Jordan al pie, en promedios y en totales', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/jugador/jordami01')
-  const perGame = page.getByRole('table', { name: 'Temporada regular' }).locator('tfoot tr')
+  const basic = page.getByRole('region', { name: 'Temporadas', exact: true })
+  const perGame = basic.locator('tfoot tr')
   await expect(perGame).toContainText('Carrera15 temporadas')
   await expect(perGame).toContainText('30,1')  // puntos por partido
   // se pulsa la etiqueta, como una persona: el círculo de la opción está oculto
-  await page.getByRole('radiogroup', { name: 'Estadísticas' }).getByText('Totales').click()
-  await expect(page.getByRole('table', { name: 'Temporada regular, totales' }).locator('tfoot tr')).toContainText('32.292')
-  await page.getByRole('radiogroup', { name: 'Tipo de temporada' }).getByText('Playoffs').click()
-  const playoffs = page.getByRole('table', { name: 'Playoffs, totales' }).locator('tfoot tr')
+  await basic.getByText('Totales', { exact: true }).click()
+  await expect(basic.getByRole('table', { name: 'Temporada regular, totales' }).locator('tfoot tr')).toContainText('32.292')
+  await basic.getByText('Playoffs', { exact: true }).click()
+  const playoffs = basic.getByRole('table', { name: 'Playoffs, totales' }).locator('tfoot tr')
   await expect(playoffs).toContainText('13 temporadas')
   await expect(playoffs).toContainText('5987')
   expect(errors).toEqual([])
+})
+
+test('jugador: las avanzadas de Kareem en su tabla, sin desplazarla, en promedios y en totales', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/jugador/abdulka01')
+  const advanced = page.getByRole('region', { name: 'Estadísticas avanzadas', exact: true })
+  const career = advanced.locator('tfoot tr')
+  await expect(career).toContainText('Carrera20 temporadas')
+  await expect(career).toContainText('24,6')  // PER
+  await expect(career).toContainText('0,228')  // WS/48
+  expect(await advanced.locator('.table-scroll').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0)
+  await advanced.getByText('Totales', { exact: true }).click()
+  await expect(advanced.getByRole('columnheader')).toHaveText(['Temporada', 'Equipo', 'PJ', 'MIN', 'OWS', 'DWS', 'WS', 'VORP'])
+  expect(errors).toEqual([])
+})
+
+test('el +/- y el On-Off de los playoffs, en la ficha y en los líderes', async ({ page }) => {
+  await page.goto('/jugador/jamesle01')
+  const advanced = page.getByRole('region', { name: 'Estadísticas avanzadas', exact: true })
+  await advanced.getByText('Playoffs', { exact: true }).click()
+  const row2016 = advanced.getByRole('row', { name: /^2015-16/ })
+  await expect(row2016.getByRole('cell').nth(-2)).toHaveText('13,3')
+  await expect(row2016.getByRole('cell').last()).toHaveText('19,0')
+  await expect(advanced.getByText(/calculados con los quintetos/)).toBeVisible()
+  await page.goto('/lideres/2016?stat=net_plus_minus_per_100_poss&tipo=playoffs')
+  await expect(page.getByText(/y otros 60 de su equipo sin él/)).toBeVisible()
+  await expect(page.getByRole('row').nth(1)).toContainText('Paul George')
+})
+
+test('líderes: una avanzada de promedio, otra de total y una que lidera el valor más bajo', async ({ page }) => {
+  await page.goto('/lideres/2016')
+  const stat = page.getByRole('combobox', { name: 'Estadística' })
+  const first = page.getByRole('table').locator('tbody tr').first()
+  await stat.selectOption('usg_pct')
+  await expect(first).toContainText('DeMarcus Cousins')
+  await expect(first).toContainText('35,4')
+  await stat.selectOption('ows')
+  await expect(first).toContainText('Stephen Curry')
+  await stat.selectOption('def_rtg')
+  await expect(first).toContainText('Hassan Whiteside')
+  await expect(page.getByText(/De menor a mayor/)).toBeVisible()
 })
 
 test('equipo: los Warriors del 73-9', async ({ page }) => {
@@ -105,6 +147,72 @@ test('temporada 1954-55: divisiones y Baltimore sin balance', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Cuadro de playoffs' })).toBeVisible()
 })
 
+test('quintetos y All-Star: desde el selector de premios, el último año y luego otro', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/premios')
+  await page.getByRole('combobox', { name: 'Ver' }).selectOption('all_nba')
+  await expect(page.getByRole('region', { name: 'Tercer quinteto' }).getByRole('listitem')).toHaveCount(5)
+  await page.getByRole('combobox', { name: 'Ir a otra temporada' }).selectOption('2016')
+  await page.getByRole('button', { name: 'Ir', exact: true }).click()
+  await expect(page).toHaveURL('/premios?ver=all_nba&temporada=2016')
+  await expect(page.getByRole('region', { name: 'Primer quinteto' }).getByRole('listitem'))
+    .toHaveText([/Russell Westbrook \(OKC\)/, /Stephen Curry/, /Kawhi Leonard/, /LeBron James/, /DeAndre Jordan/])
+  await page.getByRole('combobox', { name: 'Ver' }).selectOption('all_star')
+  await expect(page.getByRole('region', { name: 'Este', exact: true })).toContainText('LeBron James (CLE)')
+  await expect(page.getByRole('region', { name: 'Oeste' })).toContainText('Kobe Bryant (LAL)')
+  // «Atrás»: primero la lista de antes y luego la temporada de antes
+  await page.goBack()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('All-NBA')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2016')
+  await page.goBack()
+  await expect(page).toHaveURL('/premios?ver=all_nba')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).not.toHaveValue('2016')
+  expect(errors).toEqual([])
+})
+
+test('quintetos: al cambiar de lista, el selector enseña la temporada que se ve, aunque se eligiera otra sin ir', async ({ page }) => {
+  await page.goto('/premios?ver=all_nba&temporada=2016')
+  const view = page.getByRole('combobox', { name: 'Ver' })
+  const picker = page.getByRole('combobox', { name: 'Ir a otra temporada' })
+  const shows = (name: string) => expect(page.getByRole('region', { name, exact: true })).toBeVisible()
+  await shows('Primer quinteto')
+  // las dos listas, ya en la caché: al cambiar no se pasa por «Cargando…» y el selector no se vuelve a crear solo
+  await view.selectOption('all_star')
+  await shows('Este')
+  await view.selectOption('all_nba')
+  await shows('Primer quinteto')
+  await picker.selectOption('1948') // de la BAA: el All-Star no la tiene
+  await view.selectOption('all_star')
+  await shows('Este')
+  await expect(picker).toHaveValue('2016')
+})
+
+test('móvil estrecho: con las flechas y el selector, la página no se desborda a lo ancho', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  for (const path of ['/lideres/2016', '/temporada/2016', '/draft/2003', '/premios?ver=all_star&temporada=2016']) {
+    await page.goto(path)
+    await expect(page.getByRole('button', { name: 'Ir', exact: true })).toBeVisible()
+    await expect(page.locator('table, .selection-card').first()).toBeVisible()
+    expect(await page.evaluate<number>('document.documentElement.scrollWidth'), path).toBeLessThanOrEqual(360)
+  }
+})
+
+test('líderes: de 2025-26 a 1985-86 con el selector, sin perder la estadística', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/lideres/2026?stat=fg3&per=total')
+  await page.getByRole('combobox', { name: 'Ir a otra temporada' }).selectOption('1986')
+  await page.getByRole('button', { name: 'Ir' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Líderes 1985-86')
+  await expect(page).toHaveURL('/lideres/1986?stat=fg3&per=total')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('1986')
+  // «Atrás» vuelve a la temporada de antes, con su selector y sus filtros
+  await page.goBack()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Líderes 2025-26')
+  await expect(page.getByRole('combobox', { name: 'Ir a otra temporada' })).toHaveValue('2026')
+  await expect(page.getByRole('combobox', { name: 'Estadística' })).toHaveValue('fg3')
+  expect(errors).toEqual([])
+})
+
 test('draft de 2003: por orden, con su equipo de la temporada siguiente', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/draft/2003')
@@ -138,7 +246,7 @@ test('palmarés: los cuatro anillos de Robert Parish, tres con BOS y uno con CHI
   expect(errors).toEqual([])
 })
 
-test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', async ({ page }) => {
+test('premios: el MVP unánime de Curry con el 2.º y el 3.º, y el empate del mejor novato de 2000', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/premios')
   const all = page.getByRole('table', { name: 'Campeón y premios de cada temporada' })
@@ -153,7 +261,13 @@ test('premios: el MVP unánime de Curry y el empate del mejor novato de 2000', a
   const curry = page.getByRole('table', { name: 'Ganadores: MVP' }).getByRole('row')
     .filter({ has: page.getByRole('link', { name: '2015-16' }) })
   await expect(curry).toContainText('131')
-  await expect(curry).toContainText('100,0')
+  // el 2.º y el 3.º, con su equipo y, al lado, sus votos al 1.º
+  const cellsOf = async (row: typeof curry) => row.locator('td, th').allTextContents()
+  expect((await cellsOf(curry)).slice(3)).toEqual(['Kawhi Leonard (SAS)', '0', 'LeBron James (CLE)', '0'])
+  const magic = page.getByRole('table', { name: 'Ganadores: MVP' }).getByRole('row')
+    .filter({ has: page.getByRole('link', { name: '1988-89' }) })
+  expect((await cellsOf(magic)).slice(1)).toEqual(['Magic Johnson (LAL)', '42,5', 'Michael Jordan (CHI)', '27,5',
+    'Karl Malone (UTA)', '5'])
   expect(errors).toEqual([])
 })
 

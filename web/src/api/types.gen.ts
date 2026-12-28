@@ -33,6 +33,7 @@ export interface AwardWinner {
   teams: string[];
   award_share: number | null;
   first_place_votes: number | null;
+  runners_up: RunnerUp[];
 }
 
 export interface Championship {
@@ -113,8 +114,10 @@ export interface LeadersPage {
   season_type: string;
   stat: string;
   per: string | null;
+  ascending: boolean;
   min_games: number | null;
   min_minutes: number | null;
+  min_off_minutes: number | null;
 }
 
 export interface OddsCutoff {
@@ -177,13 +180,39 @@ export interface PlayerCareer {
   ast_per_g: number | null;
   stl_per_g: number | null;
   blk_per_g: number | null;
+  fg_per_g: number | null;
+  fga_per_g: number | null;
+  fg3_per_g: number | null;
+  fg3a_per_g: number | null;
+  ft_per_g: number | null;
+  fta_per_g: number | null;
   fg_pct: number | null;
   fg3_pct: number | null;
   ft_pct: number | null;
-  ts_pct: number | null;
   per: number | null;
-  ws: number | null;
+  ts_pct: number | null;
+  efg_pct: number | null;
+  fg3a_rate: number | null;
+  fta_rate: number | null;
+  orb_pct: number | null;
+  drb_pct: number | null;
+  trb_pct: number | null;
+  ast_pct: number | null;
+  stl_pct: number | null;
+  blk_pct: number | null;
+  tov_pct: number | null;
+  usg_pct: number | null;
+  off_rtg: number | null;
+  def_rtg: number | null;
+  ws_per_48: number | null;
+  obpm: number | null;
+  dbpm: number | null;
   bpm: number | null;
+  on_court_plus_minus_per_100_poss: number | null;
+  net_plus_minus_per_100_poss: number | null;
+  ows: number | null;
+  dws: number | null;
+  ws: number | null;
   vorp: number | null;
   season_type: string;
   n_seasons: number;
@@ -246,13 +275,39 @@ export interface PlayerSeason {
   ast_per_g: number | null;
   stl_per_g: number | null;
   blk_per_g: number | null;
+  fg_per_g: number | null;
+  fga_per_g: number | null;
+  fg3_per_g: number | null;
+  fg3a_per_g: number | null;
+  ft_per_g: number | null;
+  fta_per_g: number | null;
   fg_pct: number | null;
   fg3_pct: number | null;
   ft_pct: number | null;
-  ts_pct: number | null;
   per: number | null;
-  ws: number | null;
+  ts_pct: number | null;
+  efg_pct: number | null;
+  fg3a_rate: number | null;
+  fta_rate: number | null;
+  orb_pct: number | null;
+  drb_pct: number | null;
+  trb_pct: number | null;
+  ast_pct: number | null;
+  stl_pct: number | null;
+  blk_pct: number | null;
+  tov_pct: number | null;
+  usg_pct: number | null;
+  off_rtg: number | null;
+  def_rtg: number | null;
+  ws_per_48: number | null;
+  obpm: number | null;
+  dbpm: number | null;
   bpm: number | null;
+  on_court_plus_minus_per_100_poss: number | null;
+  net_plus_minus_per_100_poss: number | null;
+  ows: number | null;
+  dws: number | null;
+  ws: number | null;
   vorp: number | null;
   season: number;
   season_type: string;
@@ -262,7 +317,6 @@ export interface PlayerSeason {
   stint: number;
   age: number | null;
   pos: string | null;
-  efg_pct: number | null;
 }
 
 export interface PlayoffBracket {
@@ -300,6 +354,14 @@ export interface RosterPlayer {
   ws: number | null;
 }
 
+export interface RunnerUp {
+  rank: number;
+  player_id: string;
+  player_name: string;
+  teams: string[];
+  first_place_votes: number | null;
+}
+
 export interface Season {
   season: number;
   league: string;
@@ -325,10 +387,32 @@ export interface SeasonDetail {
   standings: Standing[];
 }
 
+export interface SeasonSelections {
+  kind: "all_nba" | "all_defense" | "all_rookie" | "all_star";
+  season: number;
+  previous: number | null;
+  next: number | null;
+  years: number[];
+  groups: SelectionGroup[];
+}
+
+export interface SelectedPlayer {
+  player_id: string;
+  player_name: string;
+  position: string | null;
+  teams: string[];
+}
+
 export interface Selection {
   season: number;
   selection_type: string;
   team_number: number | null;
+}
+
+export interface SelectionGroup {
+  team_number: number | null;
+  all_star_team: string | null;
+  players: SelectedPlayer[];
 }
 
 export interface Series {
@@ -431,7 +515,7 @@ export interface Standing {
   played_play_in: boolean | null;
 }
 
-export type Stat = "ast" | "blk" | "bpm" | "drb" | "fg" | "fg3" | "ft" | "mp" | "orb" | "per" | "pts" | "stl" | "tov" | "trb" | "vorp" | "ws" | "ws_per_48";
+export type Stat = "ast" | "ast_pct" | "blk" | "blk_pct" | "bpm" | "dbpm" | "def_rtg" | "drb" | "drb_pct" | "dws" | "efg_pct" | "fg" | "fg3" | "fg3a_rate" | "ft" | "fta_rate" | "mp" | "net_plus_minus_per_100_poss" | "obpm" | "off_rtg" | "on_court_plus_minus_per_100_poss" | "orb" | "orb_pct" | "ows" | "per" | "pts" | "stl" | "stl_pct" | "tov" | "tov_pct" | "trb" | "trb_pct" | "ts_pct" | "usg_pct" | "vorp" | "ws" | "ws_per_48";
 
 export interface TeamBox {
   team_abbr: string | null;

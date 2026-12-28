@@ -85,6 +85,17 @@ export function selectionLabel(code: string, team: number | null): string {
   return team !== null ? `${base} (${team}.º)` : base
 }
 
+/** "Segundo quinteto", sin decir de qué: el nombre de la lista ya está en el título de la página. */
+export const lineupLabel = (team: number): string =>
+  NTH_TEAM[team - 1] ? `${NTH_TEAM[team - 1]} quinteto` : `${team}.º quinteto`
+
+/** Las posiciones de los quintetos, por su letra. */
+export const POSITION_NAMES: Record<string, string> = { G: 'Base o escolta', F: 'Alero o ala-pívot', C: 'Pívot' }
+
+/** Los equipos del All-Star: las conferencias, en español; los de los capitanes (Team LeBron), tal cual. */
+export const allStarTeamLabel = (team: string): string =>
+  team === 'East' ? 'Este' : team === 'West' ? 'Oeste' : team
+
 const ABSENCE_STATUS: Record<string, string> = {
   dnp: 'No jugó',
   dnd: 'No se vistió',
@@ -107,11 +118,15 @@ const ABSENCE_CATEGORY: Record<string, string> = {
 }
 export const absenceCategoryLabel = (code: string) => lookup(ABSENCE_CATEGORY, code)
 
+export type StatKind = 'count' | 'rate' | 'cumulative'
+
 export interface StatInfo {
   label: string
   /** game/total: estadísticas de conteo, que admiten promedio o total; rate/cumulative: avanzadas */
-  kind: 'count' | 'rate' | 'cumulative'
+  kind: StatKind
   digits: number
+  /** De 0 a 1 en la API: se muestra como porcentaje */
+  percent?: boolean
 }
 
 export const STATS: Record<Stat, StatInfo> = {
@@ -127,10 +142,31 @@ export const STATS: Record<Stat, StatInfo> = {
   fg3: { label: 'Triples anotados', kind: 'count', digits: 1 },
   ft: { label: 'Tiros libres anotados', kind: 'count', digits: 1 },
   mp: { label: 'Minutos', kind: 'count', digits: 1 },
+  // las avanzadas, con las siglas y el orden de la ficha de cada jugador
   per: { label: 'PER (eficiencia)', kind: 'rate', digits: 1 },
-  bpm: { label: 'BPM (+/- por 100 posesiones)', kind: 'rate', digits: 1 },
-  ws_per_48: { label: 'Win Shares por 48 minutos', kind: 'rate', digits: 3 },
-  ws: { label: 'Win Shares', kind: 'cumulative', digits: 1 },
+  ts_pct: { label: 'TS% (tiro verdadero)', kind: 'rate', digits: 1, percent: true },
+  efg_pct: { label: 'eFG% (tiro efectivo)', kind: 'rate', digits: 1, percent: true },
+  fg3a_rate: { label: '3PAr (triples por cada tiro de campo)', kind: 'rate', digits: 3 },
+  fta_rate: { label: 'FTr (tiros libres por cada tiro de campo)', kind: 'rate', digits: 3 },
+  orb_pct: { label: 'ORB% (rebote ofensivo)', kind: 'rate', digits: 1, percent: true },
+  drb_pct: { label: 'DRB% (rebote defensivo)', kind: 'rate', digits: 1, percent: true },
+  trb_pct: { label: 'TRB% (rebote)', kind: 'rate', digits: 1, percent: true },
+  ast_pct: { label: 'AST% (asistencias)', kind: 'rate', digits: 1, percent: true },
+  stl_pct: { label: 'STL% (robos)', kind: 'rate', digits: 1, percent: true },
+  blk_pct: { label: 'BLK% (tapones)', kind: 'rate', digits: 1, percent: true },
+  tov_pct: { label: 'TOV% (pérdidas)', kind: 'rate', digits: 1, percent: true },
+  usg_pct: { label: 'USG% (uso)', kind: 'rate', digits: 1, percent: true },
+  off_rtg: { label: 'ORtg (rating ofensivo)', kind: 'rate', digits: 0 },
+  def_rtg: { label: 'DRtg (rating defensivo)', kind: 'rate', digits: 0 },
+  ws_per_48: { label: 'WS/48 (Win Shares por 48 minutos)', kind: 'rate', digits: 3 },
+  obpm: { label: 'OBPM (BPM ofensivo)', kind: 'rate', digits: 1 },
+  dbpm: { label: 'DBPM (BPM defensivo)', kind: 'rate', digits: 1 },
+  bpm: { label: 'BPM (estimado por 100 posesiones)', kind: 'rate', digits: 1 },
+  on_court_plus_minus_per_100_poss: { label: '+/- (su equipo con él en pista)', kind: 'rate', digits: 1 },
+  net_plus_minus_per_100_poss: { label: 'On-Off (su equipo con él menos sin él)', kind: 'rate', digits: 1 },
+  ows: { label: 'OWS (Win Shares ofensivos)', kind: 'cumulative', digits: 1 },
+  dws: { label: 'DWS (Win Shares defensivos)', kind: 'cumulative', digits: 1 },
+  ws: { label: 'WS (Win Shares)', kind: 'cumulative', digits: 1 },
   vorp: { label: 'VORP (valor sobre un reemplazo)', kind: 'cumulative', digits: 1 },
 }
 

@@ -2,18 +2,19 @@ import { Fragment, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { endpoints } from '../api/client'
-import type { AwardWinner, Page, Season } from '../api/types.gen'
+import type { AwardWinner, Page, RunnerUp, Season } from '../api/types.gen'
 import { useApi, type ApiState } from '../api/useApi'
 import { Async, ErrorView, Loading } from '../components/Async'
-import { PlayerLink, SeasonLink, TeamLink } from '../components/links'
+import { PlayerLink, PlayerWithTeams, SeasonLink, TeamLink } from '../components/links'
+import { Selections } from '../components/Selections'
 import { StatTable, type Column } from '../components/StatTable'
 import {
-  AWARD_CODES, AWARD_SHORT, readAwardsView, ROY_NOTE, ROY_OFFICIAL_SINCE, winnersBySeason, type AwardCode,
-  type AwardsView,
+  AWARD_CODES, AWARD_SHORT, isSelectionKind, readAwardsView, ROY_NOTE, ROY_OFFICIAL_SINCE, SELECTION_KINDS,
+  SELECTION_NAMES, winnersBySeason, type AwardCode, type AwardsView,
 } from '../lib/awards'
-import { DASH, pct, seasonLabel, votes } from '../lib/format'
+import { DASH, seasonLabel, votes } from '../lib/format'
 import { awardLabel } from '../lib/labels'
-import { to } from '../lib/routes'
+import { parseSeason, to } from '../lib/routes'
 import { useTitle } from '../lib/useTitle'
 
 /** Si la lista tiene mejores novatos de antes de que la NBA entregara el premio. */
@@ -109,21 +110,48 @@ function Champions({ seasons, winners }: { seasons: Season[]; winners: AwardWinn
   )
 }
 
-/** Las columnas de la lista de un premio. Las de la votación se ocultan si no hay ninguna (MVP de las Finales). */
+const ORDINAL = { 2: 'Segundo', 3: 'Tercero' } as const
+
+const tiedAt = (w: AwardWinner, rank: number) => w.runners_up.filter((r) => r.rank === rank)
+
+/** El de un puesto o, con empate, todos, uno debajo de otro; sin ninguno, una raya. */
+function Stacked({ tied, render }: { tied: RunnerUp[]; render: (r: RunnerUp) => ReactNode }) {
+  if (tied.length <= 1) return <>{tied[0] ? render(tied[0]) : DASH}</>
+  return <ul className="stacked">{tied.map((r) => <li key={r.player_id}>{render(r)}</li>)}</ul>
+}
+
+/**
+ * El 2.º o el 3.º de la votación y, al lado, sus votos al 1.º: los empatados, uno debajo de otro, cada uno a la altura
+ * de sus votos.
+ */
+const podiumColumns = (rank: 2 | 3): Column<AwardWinner>[] => [
+  { key: `rank${rank}`, label: `${rank}.º`, title: `${ORDINAL[rank]} en la votación (los empatados, todos)`,
+    value: (w) => tiedAt(w, rank).map((r) => r.player_name).join(', ') || null,
+    render: (w) => <Stacked tied={tiedAt(w, rank)} render={(r) => <PlayerWithTeams player={r} season={w.season} />} /> },
+  { key: `first${rank}`, label: 'Votos al 1.º', title: `Votos al primer puesto del ${rank}.º`, numeric: true,
+    // para ordenar, el mayor de los empatados
+    value: (w) => {
+      const all = tiedAt(w, rank).map((r) => r.first_place_votes).filter((v) => v !== null)
+      return all.length ? Math.max(...all) : null
+    },
+    render: (w) => <Stacked tied={tiedAt(w, rank)} render={(r) => votes(r.first_place_votes)} /> },
+]
+
+/**
+ * Las columnas de la lista de un premio: cada jugador con su equipo entre paréntesis, para que quepan el 2.º y el 3.º.
+ * Las de la votación se ocultan si no hay ninguna (MVP de las Finales).
+ */
 const awardColumns = (award: AwardCode): Column<AwardWinner>[] => [
   { key: 'season', label: 'Temporada', value: (w) => w.season, render: (w) => <SeasonLink season={w.season} /> },
-  { key: 'player', label: 'Jugador', value: (w) => w.player_name,
-    render: (w) => <PlayerLink id={w.player_id} name={w.player_name} /> },
-  { key: 'teams', label: 'Equipo',
-    title: award === 'finals_mvp' ? 'El equipo con el que jugó la final' : 'Sus equipos de esa temporada (los traspasados, todos)',
-    value: (w) => w.teams.join(' '),
-    render: (w) => (w.teams.length === 0 ? DASH
-      : w.teams.map((t, i) => <span key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={w.season} /></span>)) },
+  { key: 'player', label: 'Ganador',
+    title: award === 'finals_mvp' ? 'Con el equipo con el que jugó la final'
+      : 'Con sus equipos de esa temporada (los traspasados, todos)',
+    value: (w) => w.player_name, render: (w) => <PlayerWithTeams player={w} season={w.season} /> },
   // votos repartidos en fracciones (Magic Johnson, MVP de 1989: 42,5): con su decimal, sin redondear
   { key: 'first', label: 'Votos al 1.º', title: 'Votos al primer puesto', numeric: true, value: (w) => w.first_place_votes,
     render: (w) => votes(w.first_place_votes) },
-  { key: 'share', label: 'Cuota', title: 'Cuota de voto: puntos obtenidos sobre el máximo posible (%)', numeric: true,
-    value: (w) => w.award_share, render: (w) => pct(w.award_share) },
+  ...podiumColumns(2),
+  ...podiumColumns(3),
 ]
 
 function AwardList({ award, winners }: { award: AwardCode; winners: AwardWinner[] }) {
@@ -134,9 +162,11 @@ function AwardList({ award, winners }: { award: AwardCode; winners: AwardWinner[
       <p className="section-note">
         {first !== undefined && `Desde la temporada ${seasonLabel(first)}. `}
         {award === 'finals_mvp'
-          ? 'En «Equipo», el suyo en la final: siempre el campeón, salvo Jerry West en 1968-69, que la perdió con los '
-            + 'Lakers. Basketball-Reference no recoge su votación.'
-          : 'Cuota de voto: los puntos que obtuvo sobre el máximo posible; una raya si no consta la votación.'}
+          ? 'Entre paréntesis, su equipo en la final: siempre el campeón, salvo Jerry West en 1968-69, que la perdió '
+            + 'con los Lakers. Basketball-Reference no recoge su votación.'
+          : 'El orden lo deciden los puntos de toda la votación, no solo los votos al 1.º: por eso a veces uno con '
+            + 'menos queda por delante. Los empatados comparten puesto: con dos ganadores no hay 2.º, y con dos 2.º no '
+            + 'hay 3.º. Una raya, también, si no constan los demás votados o si nadie más recibió votos.'}
         {hasUnofficialRoy(rows) && ` ${ROY_NOTE}`}
       </p>
       <StatTable caption={`Ganadores: ${awardLabel(award)}`} hideCaption columns={awardColumns(award)} rows={rows}
@@ -156,24 +186,32 @@ function Both<A, B>({ a, b, children }: { a: ApiState<A>; b: ApiState<B>; childr
 /** Título de la página: el de la lista que se ve. */
 function heading(view: AwardsView): string {
   if (view === 'todos') return 'Campeones y premios'
+  if (isSelectionKind(view)) return SELECTION_NAMES[view]
   return view === 'campeones' ? 'Campeones' : awardLabel(view)
 }
 
-/** Título de la pestaña. */
-function title(view: AwardsView): string {
+/** Título de la pestaña; el de los quintetos y el All-Star lo pone `Selections`, con su temporada. */
+function title(view: AwardsView): string | undefined {
   if (view === 'todos') return 'Campeones y premios'
+  if (isSelectionKind(view)) return undefined
   return view === 'campeones' ? 'Campeones de la NBA' : `${awardLabel(view)}: ganadores`
 }
 
 export function AwardsPage() {
   const [params, setParams] = useSearchParams()
   const view = readAwardsView(params.get('ver'))
-  // las temporadas, solo en las listas por temporada; los ganadores, en todas (en la de campeones, el MVP de las Finales)
+  const selection = isSelectionKind(view) ? view : null
+  const season = selection ? parseSeason(params.get('temporada') ?? undefined) : null
+  // las temporadas, solo en las listas por temporada; los ganadores, en todas menos los quintetos y el All-Star (en la
+  // de campeones, el MVP de las Finales)
   const seasons = useApi<Page<Season>>(view === 'todos' || view === 'campeones' ? endpoints.seasons() : null)
-  const winners = useApi<Page<AwardWinner>>(endpoints.awardWinners())
+  const winners = useApi<Page<AwardWinner>>(selection ? null : endpoints.awardWinners())
   useTitle(title(view))
 
-  const choose = (next: AwardsView) => setParams(next === 'todos' ? {} : { ver: next })
+  // de unos quintetos a otros (o al All-Star) se sigue en la temporada elegida; sin elegir ninguna, cada lista enseña su
+  // última, que puede no ser la misma (el All-Star se juega en febrero y los quintetos se votan al acabar)
+  const choose = (next: AwardsView) => setParams(next === 'todos' ? {}
+    : { ver: next, ...(isSelectionKind(next) && season !== null && { temporada: String(season) }) })
 
   return (
     <>
@@ -193,6 +231,9 @@ export function AwardsPage() {
             <optgroup label="Premios individuales">
               {AWARD_CODES.map((c) => <option key={c} value={c}>{awardLabel(c)}</option>)}
             </optgroup>
+            <optgroup label="Quintetos y All-Star">
+              {SELECTION_KINDS.map((k) => <option key={k} value={k}>{SELECTION_NAMES[k]}</option>)}
+            </optgroup>
           </select>
         </label>
       </div>
@@ -200,6 +241,8 @@ export function AwardsPage() {
         <Both a={seasons} b={winners}>{(s, w) => <AllBySeason seasons={s.items} winners={w.items} />}</Both>
       ) : view === 'campeones' ? (
         <Both a={seasons} b={winners}>{(s, w) => <Champions seasons={s.items} winners={w.items} />}</Both>
+      ) : isSelectionKind(view) ? (
+        <Selections kind={view} season={season} />
       ) : (
         <Async state={winners}>{(w) => <AwardList award={view} winners={w.items} />}</Async>
       )}

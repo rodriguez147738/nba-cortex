@@ -1,5 +1,5 @@
 // Campeones y premios (página /premios y la de cada temporada): qué lista se ve y cómo se agrupan los ganadores.
-import type { AwardWinner } from '../api/types.gen'
+import type { AwardWinner, SeasonSelections } from '../api/types.gen'
 
 /** Los premios de /award-winners: la lista cerrada del contrato (types.gen.ts). */
 export type AwardCode = AwardWinner['award']
@@ -21,15 +21,29 @@ export const ROY_OFFICIAL_SINCE = 1953
 export const ROY_NOTE = 'La NBA entrega el ROY desde 1952-53: los de antes son los que recoge '
   + 'Basketball-Reference.'
 
-/** `todos`: una fila por temporada con su campeón y sus premios; `campeones`: las finales; o un solo premio. */
-export type AwardsView = 'todos' | 'campeones' | AwardCode
+/** Las listas de /selections, que se ven temporada a temporada: los quintetos y el All-Star. */
+export type SelectionKind = SeasonSelections['kind']
+
+/** Sus nombres, en el orden del selector. Como AWARD_SHORT, una lista nueva en la API no compila hasta tenerlo aquí. */
+export const SELECTION_NAMES: Record<SelectionKind, string> = {
+  all_nba: 'All-NBA', all_defense: 'All-Defensive', all_rookie: 'All-Rookie', all_star: 'All-Star',
+}
+export const SELECTION_KINDS = Object.keys(SELECTION_NAMES) as SelectionKind[]
+
+/**
+ * `todos`: una fila por temporada con su campeón y sus premios; `campeones`: las finales; un solo premio; o los
+ * quintetos o el All-Star de una temporada.
+ */
+export type AwardsView = 'todos' | 'campeones' | AwardCode | SelectionKind
 
 export const isAwardCode = (code: string | null): code is AwardCode =>
   code !== null && Object.hasOwn(AWARD_SHORT, code)
+export const isSelectionKind = (code: string | null): code is SelectionKind =>
+  code !== null && Object.hasOwn(SELECTION_NAMES, code)
 
 /** Lista de `?ver=`; cualquier otro valor (o ninguno), todos. */
 export function readAwardsView(param: string | null): AwardsView {
-  return param === 'campeones' || isAwardCode(param) ? param : 'todos'
+  return param === 'campeones' || isAwardCode(param) || isSelectionKind(param) ? param : 'todos'
 }
 
 /** Ganadores por temporada y premio. Con empate (mejor novato de 2000) hay dos en el mismo premio. */

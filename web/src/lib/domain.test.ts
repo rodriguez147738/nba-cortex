@@ -4,7 +4,7 @@ import {
   awardWinners, durant, finals2016, g7, g7Detail, gsw2016, odds2016, oldGame, playoffs1954, playoffs2016, regularGame,
   season1955, season2016, undrafted,
 } from '../test/fixtures'
-import { AWARD_CODES, AWARD_SHORT, readAwardsView, winnersBySeason } from './awards'
+import { AWARD_CODES, AWARD_SHORT, readAwardsView, SELECTION_KINDS, winnersBySeason } from './awards'
 import { filledStats, gameTag, ratio, shots, shotsPerGame, winnerSide } from './games'
 import { awardLabel, isStat, selectionLabel } from './labels'
 import { leadersQueryString, leaderValue, readLeadersQuery } from './leaders'
@@ -242,12 +242,18 @@ describe('líderes', () => {
   it('la dirección se puede volver a leer', () => {
     const q = { stat: 'blk' as const, per: 'total' as const, type: 'playoffs' as const, offset: 50 }
     expect(readLeadersQuery(new URLSearchParams(leadersQueryString(q)))).toEqual(q)
+    // al pasar de un total a una avanzada, la dirección no arrastra un «total» que no se aplica
+    expect(leadersQueryString({ stat: 'usg_pct', per: 'total', type: 'regular', offset: 0 })).toBe('?stat=usg_pct')
   })
 
   it('decimales según la estadística', () => {
     expect(leaderValue(30.06, 'pts', 'game')).toBe('30,1')
     expect(leaderValue(2375, 'pts', 'total')).toBe('2375')
     expect(leaderValue(0.3176, 'ws_per_48', 'game')).toBe('0,318')
+    expect(leaderValue(0.669, 'ts_pct', 'game')).toBe('66,9\u00a0%')  // de 0 a 1 en la API
+    expect(leaderValue(0.819, 'fg3a_rate', 'game')).toBe('0,819')  // una proporción, como en Basketball-Reference
+    expect(leaderValue(95, 'def_rtg', 'game')).toBe('95')
+    expect(leaderValue(13.8, 'ows', 'game')).toBe('13,8')
   })
 
   it('solo estadísticas de la lista cerrada', () => {
@@ -293,6 +299,7 @@ describe('premios', () => {
     expect(readAwardsView('campeones')).toBe('campeones')
     expect(readAwardsView('clutch_poy')).toBe('clutch_poy')
     expect(readAwardsView('finals_mvp')).toBe('finals_mvp')
+    for (const kind of SELECTION_KINDS) expect(readAwardsView(kind)).toBe(kind)
     for (const other of [null, '', 'todos', 'finals', 'MVP', 'toString']) expect(readAwardsView(other)).toBe('todos')
   })
 

@@ -18,6 +18,7 @@ describe('números', () => {
     expect(num(0.2357, 3)).toBe('0,236')
     expect(int(19596)).toBe('19.596')
     expect(pct(0.4531)).toBe('45,3')
+    expect(pct(207 / 400)).toBe('51,8')  // 0,5175 * 100 es 51,74999… en coma flotante
     expect(signed(10.76)).toBe('+10,8')
     expect(signed(-3.2)).toBe('−3,2')
     expect(signed(0)).toBe('0,0')
