@@ -43,7 +43,7 @@ Estadísticas históricas de la NBA y la BAA desde la temporada 1946-47 (sin la 
 """
 
 # Salvedades que van en la respuesta (`note`), solo cuando se aplican: el modelo las tiene delante al redactar.
-# En el box score de un partido la fuente pone 0 en parte de lo que no se registró (T-51; playoff_series ya da null).
+# En el box score de un partido la fuente pone 0 en parte de lo que no se registró (T-54; playoff_series ya da null).
 # Última temporada en la que pasa: en los minutos, 1996; en una estadística de todo un equipo, 1983 (desde 1984 no hay
 # equipos a 0, salvo casos sueltos que son reales: Indiana, 0 robos en un partido de los playoffs de 1995)
 NO_MINUTES_UNTIL, TEAM_ZEROS_UNTIL = 1996, 1983

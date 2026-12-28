@@ -106,7 +106,7 @@ validación, su SQL parametrizado y Gold en solo lectura: no hay SQL en el servi
 | `player_career(player_id, season_type)` | `/players/{player_id}` | la carrera y una línea por temporada con 16 datos; `season_complete` de la última |
 | `player_season_stats(player_id, season, season_type)` | `/players/{player_id}` | todas las estadísticas de una temporada, con `season_complete` |
 | `games_on_date(date)` | `/games` | sin partidos ese día, los días más cercanos con partidos; después del último día cargado, error (no se sabe si los hubo) |
-| `game_box_score(game_id)` | `/games/{game_id}` | hasta 1996, un aviso (`note`): los minutos a 0 de quien tiene puntos no se registraron y, hasta 1983, tampoco lo que tiene a 0 todo un equipo (T-51) |
+| `game_box_score(game_id)` | `/games/{game_id}` | hasta 1996, un aviso (`note`): los minutos a 0 de quien tiene puntos no se registraron y, hasta 1983, tampoco lo que tiene a 0 todo un equipo (T-54) |
 | `champions()` | `/seasons` | campeón y final de cada temporada |
 | `season_standings(season)` | `/seasons/{season}` | |
 | `team_season(team_abbr, season)` | `/teams/{team_abbr}/{season}` | |
