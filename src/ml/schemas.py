@@ -60,7 +60,9 @@ PLAYOFF_ODDS = pa.DataFrameSchema(
     ordered=True,
 )
 
-RAPM_VERSION = "rapm-ridge-v1"
+RAPM_VERSION = "rapm-ridge-v1.1"
+# Filtro de presentación fijado antes de comparar los rankings de las temporadas.
+RAPM_RANKING_SHARE = 0.60
 
 
 def _rapm_schema(columns, unique, checks=None):
@@ -85,16 +87,17 @@ RAPM = _rapm_schema(
         "rapm": pa.Column(float),
         "off_poss": pa.Column(int, pa.Check.ge(0)),
         "def_poss": pa.Column(int, pa.Check.ge(0)),
-        "rapm_se": pa.Column(float, pa.Check.ge(0)),
+        "estimator_variability": pa.Column(float, pa.Check.ge(0)),
+        "rapm_posterior_sd": pa.Column(float, pa.Check.ge(0)),
         "alpha": pa.Column(int, pa.Check.gt(0)),
-        "min_poss": pa.Column(int, pa.Check.gt(0)),
-        "reliable": pa.Column(bool),
+        "team_poss": pa.Column(float, pa.Check.gt(0)),
+        "ranking_eligible": pa.Column(bool),
     },
     ["season", "player_id"],
     [
         pa.Check(lambda df: (df.off_rapm + df.def_rapm - df.rapm).abs().lt(1e-9)),
-        pa.Check(lambda df: df.alpha.nunique() == 1 and df.min_poss.nunique() == 1),
-        pa.Check(lambda df: df.reliable == ((df.off_poss + df.def_poss) >= 2 * df.min_poss)),
+        pa.Check(lambda df: df.alpha.nunique() == 1 and df.groupby("season").team_poss.nunique().eq(1).all()),
+        pa.Check(lambda df: df.ranking_eligible == ((df.off_poss + df.def_poss) / 2 >= RAPM_RANKING_SHARE * df.team_poss)),
         pa.Check(lambda df: _centered(df, "off") and _centered(df, "def")),
     ],
 )

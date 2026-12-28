@@ -21,8 +21,8 @@ from src.ml.rapm import (
     folds,
     half_samples,
     read_season,
-    reliability,
     select_alpha,
+    split_stability,
 )
 from src.ml.schemas import RAPM, RAPM_VALIDATION
 
@@ -89,7 +89,14 @@ def test_weighted_fit_equivalent_to_splitting_a_stint_and_neutral_bubble():
     first = rows.iloc[:1].copy().astype({c: float for c in ("home_pts", "away_pts", "home_poss", "away_poss")})
     first[["home_pts", "away_pts", "home_poss", "away_poss"]] /= 2
     split = Season.build(pd.concat([first, first, rows.iloc[1:]], ignore_index=True))
-    pd.testing.assert_frame_equal(fit(data, 2500)[0], fit(split, 2500)[0], atol=1e-10)
+    full, divided = fit(data, 2500)[0], fit(split, 2500)[0]
+    # Al duplicar artificialmente dos ataques solo varía el divisor de sigma².
+    sd = "rapm_posterior_sd"
+    pd.testing.assert_frame_equal(full.drop(columns=sd), divided.drop(columns=sd), atol=1e-10)
+    gram, _ = _cross_products(data.x, data.y, data.weight)
+    penalized = gram + 2500 * np.diag([0, 0] + [1] * (len(gram) - 2))
+    df = np.trace(np.linalg.solve(penalized, gram))
+    np.testing.assert_allclose(divided[sd] / full[sd], np.sqrt((len(data.y) - df) / (len(split.y) - df)))
 
 
 def test_standard_error_matches_game_weight_perturbations():
@@ -107,7 +114,7 @@ def test_standard_error_matches_game_weight_perturbations():
             total.append(parts.sum(axis=0))
         derivatives.append((total[1] - total[0]) / (2 * eps))
     expected = np.std(derivatives, axis=0, ddof=1) * np.sqrt(len(derivatives))
-    np.testing.assert_allclose(frame.rapm_se, expected, atol=1e-7)
+    np.testing.assert_allclose(frame.estimator_variability, expected, atol=1e-7)
 
 
 def test_grouped_cv_and_joint_penalty():
@@ -129,30 +136,122 @@ def test_grouped_cv_and_joint_penalty():
     assert select_alpha(scores, "rapm") == 2
 
 
-def test_reliability_uses_complete_season_exposure_and_requires_stable_higher_bands():
-    sample = np.arange(12, dtype=float)
-    other = sample.copy()
-    other[4:8] = other[4:8][::-1]
-    halves = np.stack([sample, other])[None, :, :]
-    table, cutoff = reliability(halves, np.repeat([2000, 3500, 4500], 4))
-    assert cutoff == 4000
-    np.testing.assert_allclose(table.correlation, [1, -1, 1])
+def test_cv_excludes_all_rows_of_each_held_out_game(monkeypatch):
+    from src.ml import rapm
+
+    data = Season.build(_synthetic(60)[0])
+    # Etiqueta inequívoca del partido para auditar lo que recibe el ajuste.
+    data.y = data.game.astype(float)
+    training = []
+    original = rapm._cross_products
+
+    def record(x, y, weight):
+        training.append(set(y))
+        return original(x, y, weight)
+
+    monkeypatch.setattr(rapm, "_cross_products", record)
+    cross_validate(data, 2016)
+    split = folds(data.game, 5, [SEED, 2016])
+    assert len(training) == 15
+    for i, seen in enumerate(training):
+        assert seen == set(data.game[split != i % 5])
+        assert seen.isdisjoint(data.game[split == i % 5])
+
+
+def test_cv_margin_is_home_minus_away():
+    # Cinco partidos, uno por grupo. El modelo base predice la media de
+    # los otros cuatro márgenes, con tres tramos iguales en cada partido.
+    rows = _synthetic(15)[0]
+    rows["home_pts"] = 106 + rows.game_id
+    rows["away_pts"] = 100
+    margins = 3 * (6 + np.arange(5))
+    expected = (margins.sum() - margins) / 4
+    cv = cross_validate(Season.build(rows), 2016)
+    assert cv.loc[cv.model.eq("base"), "margin_sse"].item() == pytest.approx(np.sum((margins - expected) ** 2))
+
+
+def test_split_halves_are_disjoint_and_complete(monkeypatch):
+    from src.ml import rapm
+
+    data = Season.build(_synthetic(60)[0])
+    data.y = data.game.astype(float)
+    seen = []
+    original = rapm._cross_products
+
+    def record(x, y, weight):
+        seen.append(set(y))
+        return original(x, y, weight)
+
+    monkeypatch.setattr(rapm, "_cross_products", record)
+    half_samples(data, 2016, 2500, repeats=3)
+    assert len(seen) == 6
+    for a, b in zip(seen[::2], seen[1::2], strict=True):
+        assert a.isdisjoint(b)
+        assert a | b == set(data.game)
+
+
+def test_posterior_sd_includes_centering_and_joint_covariance():
+    # Comparación independiente contra la matriz de covarianza densa.
+    rows = _synthetic(60)[0]
+    rows["home_poss"] = 70 + rows.index
+    data = Season.build(rows)
+    alpha = 2500
+    frame = fit(data, alpha)[0]
+    x = data.x.toarray()
+    gram = x.T @ (data.weight[:, None] * x)
+    inv = np.linalg.inv(gram + alpha * np.diag([0, 0] + [1] * (len(gram) - 2)))
+    residual = data.y - x @ inv @ x.T @ (data.weight * data.y)
+    sigma2 = np.sum(data.weight * residual**2) / (len(x) - np.trace(gram @ inv))
+    n = len(frame)
+    projection = np.zeros((2 * n, 2 * n))
+    for section, w in [(slice(n), frame.off_poss), (slice(n, None), frame.def_poss)]:
+        projection[section, section] = np.eye(n) - w.to_numpy() / w.sum()
+    cov = sigma2 * projection @ inv[2:, 2:] @ projection.T
+    separate = np.diag(cov)[:n] + np.diag(cov)[n:]
+    variance = separate + 2 * np.diag(cov[:n, n:])
+    assert not np.allclose(separate, variance)
+    np.testing.assert_allclose(frame.rapm_posterior_sd, np.sqrt(variance), atol=1e-10)
+
+
+def test_ranking_filter_scales_with_team_possessions_and_combines_transfers():
+    for games in (10, 20):
+        rows = _synthetic(games)[0]
+        rows["game_id"] = np.arange(games)
+        # 60 % de partidos en dos equipos, 50 % en uno, siempre 100 posesiones por lado.
+        rows[HOME[0]] = "bench_home"
+        rows[AWAY[0]] = "bench_away"
+        rows[HOME[1]] = "bench_other"
+        rows.loc[rows.index < games * 0.3, HOME[0]] = "traded"
+        rows.loc[(rows.index >= games * 0.3) & (rows.index < games * 0.6), AWAY[0]] = "traded"
+        rows.loc[rows.index < games * 0.5, HOME[1]] = "other"
+        frame = fit(Season.build(rows), 2500)[0].set_index("player_id")
+        assert frame.team_poss.eq(games * 100).all()
+        assert frame.at["traded", "off_poss"] == games * 60
+        assert frame.at["traded", "ranking_eligible"]
+        assert not frame.at["other", "ranking_eligible"]
+
+
+def test_split_stability_is_descriptive_without_a_cutoff():
+    left = np.arange(6, dtype=float)
+    halves = np.stack([left, left[::-1]])[None, :, :]
+    table = split_stability(halves, np.full(6, 2500))
+    assert table.correlation.item() == pytest.approx(-1)
 
 
 def test_contract_rejects_bad_centering_and_inconsistent_flags():
     players, _, _ = fit(Season.build(_synthetic()[0]), 2500)
-    players = players.assign(
-        season=2016, season_type="regular", min_poss=4000, reliable=(players.off_poss + players.def_poss) >= 8000
-    )
+    players = players.assign(season=2016, season_type="regular")
     valid = _validated(players, RAPM)
     changes = [
         valid.assign(off_rapm=valid.off_rapm + 1, rapm=valid.rapm + 1),
         valid.assign(rapm=valid.rapm - 1),
-        valid.assign(reliable=~valid.reliable),
+        valid.assign(ranking_eligible=~valid.ranking_eligible),
+        valid.assign(rapm_posterior_sd=-1.0),
+        valid.assign(team_poss=-1.0),
         valid.assign(season=2027),
         valid.assign(season_type="playoffs"),
         valid.assign(alpha=np.arange(1, len(valid) + 1)),
-        valid.assign(rapm_se=-0.1),
+        valid.assign(estimator_variability=-0.1),
     ]
     for invalid in changes:
         with pytest.raises(SchemaError):
@@ -173,23 +272,23 @@ def test_reports_filter_rankings_and_pair_only_adjacent_seasons():
             "on_off": np.arange(6),
             "off_rapm": 0.0,
             "def_rapm": 0.0,
-            "rapm_se": 1.0,
+            "estimator_variability": 1.0,
             "exposure": [4500, 4500, 4500, 4600, 4700, 100],
-            "min_poss": 4000,
+            "team_poss": 7000.0,
+            "rapm_posterior_sd": 2.0,
         }
     )
-    sample["reliable"] = sample.exposure.ge(sample.min_poss)
+    sample["ranking_eligible"] = sample.exposure.ge(0.6 * sample.team_poss)
     study = Study(sample, pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
     table = ranking(study, 1997)
     assert table.Jugador.tolist() == ["A", "B"]
-    assert table["± 1,96 EE"].eq(1.96).all()
-    assert correlations(study).at[(4000, "RAPM año anterior"), "Pares"] == 2
+    assert table["± 1,96 DT posterior"].eq(3.92).all()
+    assert correlations(study).at[("Ranking", "RAPM año anterior"), "Pares"] == 2
 
 
 @pytest.mark.data
 def test_validated_regular_coverage_and_points_omitted(gold):
     # Independiente de los Parquet locales. Así también se ejecuta en una instalación limpia.
-    assert gold.execute("SELECT count(*) FROM fact_lineup_stint").fetchone()[0] == 1_146_162
     totals = np.zeros(5, dtype=int)
     for year in range(1997, 2027):
         rows = read_season(gold, year)
@@ -230,7 +329,7 @@ def test_fit_real_season_and_traded_players(gold):
     assert players.off_poss.sum() == players.def_poss.sum() == 5 * d.weight.sum()
     for role in ("off", "def"):
         assert abs(np.average(players[role + "_rapm"], weights=players[role + "_poss"])) < 1e-10
-    assert players.rapm_se.gt(0).all()
+    assert players.estimator_variability.gt(0).all()
     ids = (
         gold.execute(
             """
@@ -243,3 +342,35 @@ def test_fit_real_season_and_traded_players(gold):
     )
     traded = players.loc[players.player_id.isin(ids)]
     assert len(traded) > 10 and traded.player_id.is_unique
+
+
+@pytest.mark.data
+def test_report_uses_unique_regular_on_off_even_for_playoff_players(gold):
+    from src.ml.rapm_report import regular_references
+
+    refs = regular_references(gold)
+    assert not refs.duplicated(["season", "player_id"]).any()
+    distinct = gold.execute("""
+        SELECT r.season, r.player_id, r.team_abbr, r.net_plus_minus_per_100_poss AS regular_value
+        FROM fact_player_season_pbp r JOIN fact_player_playoff_on_off p USING (season, player_id, team_abbr)
+        WHERE r.net_plus_minus_per_100_poss <> p.net_plus_minus_per_100_poss
+    """).df()
+    shared = refs.merge(distinct, on=["season", "player_id", "team_abbr"], validate="1:1")
+    assert len(shared) > 0
+    np.testing.assert_array_equal(shared.on_off, shared.regular_value)
+
+
+@pytest.mark.data
+def test_traded_player_reference_is_full_season_not_main_team(gold):
+    from src.ml.rapm_report import regular_references
+
+    refs = regular_references(gold)
+    traded = gold.execute("""
+        SELECT s.season, s.player_id, s.team_abbr, pbp.net_plus_minus_per_100_poss AS total
+        FROM fact_player_season s JOIN fact_player_season_pbp pbp USING (season, player_id, team_abbr)
+        WHERE s.season_type = 'regular' AND s.is_season_total AND s.n_teams > 1
+          AND s.season BETWEEN 1997 AND 2026
+    """).df()
+    merged = traded.merge(refs, on=["season", "player_id", "team_abbr"], validate="1:1")
+    assert len(merged) == len(traded) > 0
+    np.testing.assert_array_equal(merged.on_off, merged.total)

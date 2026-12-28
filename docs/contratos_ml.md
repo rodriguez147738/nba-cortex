@@ -249,7 +249,7 @@ simular (Lillard por Curry en 2020 y 2021: GSW no jugó los playoffs; ver docs/p
 ### `data/ml/rapm/` · RAPM de temporada regular (T-39)
 
 Regeneración con `python -m src.ml.rapm` y semilla 42. Las tres salidas llevan
-`model_version = rapm-ridge-v1` y contratos Pandera en `src/ml/schemas.py`. El notebook
+`model_version = rapm-ridge-v1.1` y contratos Pandera en `src/ml/schemas.py`. El notebook
 `notebooks/ml_rapm.ipynb` lee esos resultados y contrasta las estimaciones con Gold.
 
 #### Muestra y escala
@@ -274,12 +274,13 @@ julio de 2020. Se minimiza la suma de residuos cuadrados ponderados por posesion
 `α × suma de cuadrados de los coeficientes de jugadores`. Ni la constante ni la localía
 se penalizan. Los indicadores conservan su escala original.
 
-La ridge contrae los efectos hacia el cero del ajuste, especialmente con pocos minutos.
-Tras el ajuste se resta por separado la media de ataque ponderada por posesiones ofensivas
-y la de defensa ponderada por posesiones defensivas. El cero publicado representa al
-jugador medio **en pista en esa temporada**. Una cifra pequeña con pocas posesiones
-puede deberse a la penalización y no demuestra un nivel medio. No se comparan directamente
-los niveles absolutos de dos ligas de épocas distintas.
+La ridge comprime las magnitudes hacia cero antes de centrar. Se resta por separado
+la media de ataque ponderada por posesiones ofensivas y la de defensa ponderada por
+posesiones defensivas. El cero publicado representa al jugador medio **en pista en esa
+temporada**. Con poca exposición el ajuste aproxima al jugador a la media de la liga,
+que es distinta del nivel de reemplazo. El RAPM está en la escala de puntos por 100
+posesiones. No mide directamente los puntos que se perderían por una baja ni permite
+comparar el nivel absoluto de ligas distintas.
 
 #### `rapm.parquet` · una fila por `season, player_id`
 
@@ -288,19 +289,37 @@ los niveles absolutos de dos ligas de épocas distintas.
 | `season`, `season_type`, `player_id` | Año de cierre, siempre `regular`, ID de Basketball-Reference. Un traspasado comparte coeficientes entre sus equipos. Solo figuran jugadores con tramos validados. |
 | `off_rapm`, `def_rapm`, `rapm` | Puntos por 100 posesiones en ataque, defensa y suma. Defensa positiva significa que el rival anota menos. |
 | `off_poss`, `def_poss` | Exposición acumulada en cada lado del campo. |
-| `rapm_se` | Error estándar aproximado del total centrado, en las mismas unidades. |
+| `rapm_posterior_sd` | Desviación típica posterior del RAPM total centrado. Cuanto mayor sea, mayor es la incertidumbre bajo el modelo. |
+| `estimator_variability` | Variabilidad del estimador contraído por ridge, antes denominada `rapm_se`. Solo para diagnóstico. |
 | `alpha` | Penalización común elegida por validación cruzada. |
-| `min_poss`, `reliable` | Umbral y marca de exposición suficiente, cuando `(off_poss + def_poss) / 2 ≥ min_poss`. |
+| `team_poss` | Media de posesiones por equipo de la liga regular validada de ese año. |
+| `ranking_eligible` | Filtro de presentación que sustituye a `min_poss` y `reliable`. Se alcanza si `(off_poss + def_poss) / 2 ≥ 0,60 × team_poss`. |
 
-El error estándar usa un **bootstrap linealizado de partidos**. Para cada uno se deriva la
-solución ridge respecto a su peso, manteniendo α fija. Se resuelve el sistema penalizado
-con el vector de residuos ponderados multiplicados por los indicadores de ese partido.
-Se derivan también las dos medias de centrado, incluido el cambio de exposición. Si hay G
-partidos, el error estándar es la desviación típica muestral de las G derivadas del total
-multiplicada por √G. Se comprueba frente a perturbaciones numéricas de los pesos. El margen
-±1,96 errores estándar estima la variación del ajuste. No corrige el sesgo de contracción
-ni la incertidumbre de elegir α o de atribuir efectos a compañeros que casi siempre
-juegan juntos. Un error pequeño con muy poca exposición tampoco garantiza fiabilidad.
+**Incertidumbre posterior.** Sea `G = XᵀWX` la matriz de productos con pesos de posesiones y
+`A = G + αP`, con P diagonal, ceros para constante y campo y unos para los jugadores.
+Se supone ruido normal independiente con varianza `σ² / posesiones` y una previa normal
+independiente `N(0, σ²/α)` para cada efecto individual antes de centrar. Con residuos e
+y n ataques válidos, se estima `σ² = eᵀWe / (n − tr(A⁻¹G))`. La covarianza posterior es
+`σ²A⁻¹`. Cada fila de T selecciona el ataque y la defensa de un jugador y resta los dos
+vectores de pesos normalizados de centrado. La diagonal de `σ² T A⁻¹ Tᵀ` incorpora la
+covarianza entre ataque y defensa. Su raíz da `rapm_posterior_sd`. El notebook muestra
+±1,96 veces esa desviación como margen de credibilidad aproximado del 95 %, condicionado
+a la previa, la α y la varianza estimadas. No se garantiza esa cobertura en datos reales.
+
+**Diagnóstico.** El bootstrap linealizado estima cuánto se mueve el ajuste al variar el
+peso de cada partido completo, incluidas las dos medias de centrado. Con M partidos,
+`estimator_variability` es la desviación típica muestral de las M derivadas del total
+multiplicada por √M. Puede ser pequeña con muy pocas posesiones porque la penalización
+apenas deja moverse al estimador. En la franja de menos de 500 posesiones la media es
+0,668 frente a 3,106 de desviación posterior. Desde 5.000, las medias son 1,310 y 2,342.
+
+**Presentación.** Fijamos el 60 % antes de mirar los nuevos rankings. A ritmo uniforme supone
+jugar unos 29 minutos de 48 durante toda la regular. La referencia anual suma las posesiones
+de ataque de todas las franquicias en la muestra y divide por el número de franquicias.
+La exposición del jugador suma sus posesiones de todos sus
+equipos. El denominador se aplica una sola vez aunque haya un traspaso. La regla adapta
+el filtro al ritmo y a la duración de cada temporada. La precisión individual se consulta
+en la desviación posterior, sin clasificar a los jugadores como fiables o poco fiables.
 
 #### `validation.parquet` · una fila por `season, model, alpha`
 
@@ -329,9 +348,9 @@ se ajusta y centra de nuevo el RAPM con la misma α. Se agrupan las jugador-temp
 por exposición de la liga completa en franjas de 1.000 y una última de 5.000 en adelante.
 `n` cuenta las filas de la franja. `both` es la media de las presentes en ambas mitades.
 Sobre esos pares se calcula la correlación de Pearson en cada repetición y se guardan
-su media (`correlation`) y desviación típica (`sd`). El corte operativo es la primera
-franja con media ≥ 0,50 en ella y en todas las superiores. La correlación interanual
-se informa aparte porque también recoge cambios de edad, compañeros y rendimiento.
+su media (`correlation`) y desviación típica (`sd`). Este diagnóstico mide la estabilidad
+de dos estimaciones de media temporada. La correlación interanual se informa aparte
+porque también recoge cambios de edad, compañeros y rendimiento.
 
 #### Resultados de referencia
 
@@ -341,12 +360,16 @@ va de +0,309 a +0,521. Con α = 2.500 para jugadores y 1.000 para equipos, la re
 del ECM frente a la base es 0,709 % y 0,384 %, respectivamente. El RMSE del margen
 es 12,474 y 12,476 puntos frente a 13,854 de la base. Hay empate práctico por partido.
 
-El umbral empírico es de **5.000 posesiones** (1.084 filas). La correlación entre mitades
-es 0,470 entre 4.000 y menos de 5.000 y 0,536 desde 5.000. Es un filtro de exposición,
-no una garantía de precisión individual. Nadie lo alcanza en 1999 ni en 2012. A partir de
-ese umbral, las correlaciones son 0,632 con BPM y 0,857 con on/off. La interanual es 0,516
-en 468 pares de años consecutivos que pasan el corte en ambos. El notebook recoge
-los óptimos anuales y las diferencias con el prototipo de nueve temporadas.
+Entran en los rankings 1.860 filas, incluidas 79 de 1999 y 60 de 2012. En esta muestra
+las correlaciones son 0,617 con BPM y 0,851 con on/off. La interanual es 0,478 en 1.021
+pares de años consecutivos que cumplen el filtro en ambos.
+
+El on/off comparte marcadores y rotaciones con RAPM, por lo que su correlación no es
+validación externa. Con el antiguo mínimo de 5.000 posesiones la correlación publicada
+era 0,857 y pasa a 0,859 al corregir el cruce de traspasados. En lugar de la abreviatura
+del equipo principal del OBT, se usa la fila de `fact_player_season` con `is_season_total`
+de regular para enlazar `fact_player_season_pbp`. El on/off de playoffs está separado
+en `fact_player_playoff_on_off` y queda fuera de esta comparación.
 
 ### `data/ml/awards/mvp.parquet` y `dpoy.parquet` (F2, F3)
 `season, player_id, team_abbr, weight_stats, weight_standings, individual_score, standings_score, combined_score, rank, model_version`

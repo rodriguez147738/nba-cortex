@@ -8,7 +8,7 @@ import pandas as pd
 
 from src.common import paths
 from src.ml.rapm import OUTPUT, select_alpha
-from src.ml.schemas import RAPM, RAPM_STABILITY, RAPM_VALIDATION
+from src.ml.schemas import RAPM, RAPM_RANKING_SHARE, RAPM_STABILITY, RAPM_VALIDATION
 
 
 @dataclass
@@ -19,20 +19,31 @@ class Study:
     omitted: pd.DataFrame
 
 
+def regular_references(con):
+    """El on/off de playoffs está en otra tabla y no interviene en la comparación."""
+    return con.execute(
+        """
+        SELECT o.season, o.player_id, o.player_name, s.team_abbr, o.mp, o.bpm,
+               p.net_plus_minus_per_100_poss AS on_off
+        FROM obt_player_season o
+        -- El OBT etiqueta la fila con el equipo principal. El on/off anual del
+        -- traspasado está en la fila total, con una abreviatura distinta.
+        JOIN fact_player_season s USING (season, player_id)
+        LEFT JOIN fact_player_season_pbp p
+          ON (s.season, s.player_id, s.team_abbr) = (p.season, p.player_id, p.team_abbr)
+        WHERE o.season BETWEEN ? AND ? AND o.season_complete
+          AND s.season_type = 'regular' AND s.is_season_total
+        """,
+        [1997, 2026],
+    ).df()
+
+
 def load():
     players = RAPM.validate(pd.read_parquet(OUTPUT))
     cv = RAPM_VALIDATION.validate(pd.read_parquet(OUTPUT.with_name("validation.parquet")))
     bands = RAPM_STABILITY.validate(pd.read_parquet(OUTPUT.with_name("stability.parquet")))
     with duckdb.connect(str(paths.GOLD_DB), read_only=True) as con:
-        refs = con.execute(
-            """
-            SELECT o.season, o.player_id, o.player_name, o.team_abbr, o.mp, o.bpm,
-                   p.net_plus_minus_per_100_poss AS on_off
-            FROM obt_player_season o LEFT JOIN fact_player_season_pbp p USING (season, player_id, team_abbr)
-            WHERE o.season BETWEEN ? AND ? AND o.season_complete
-        """,
-            [1997, 2026],
-        ).df()
+        refs = regular_references(con)
     paired = players.merge(refs, on=["season", "player_id"], how="outer", validate="1:1", indicator=True)
     paired["exposure"] = (paired.off_poss + paired.def_poss) / 2
     omitted = paired.loc[paired._merge.eq("right_only"), ["season", "player_id", "player_name", "mp"]]
@@ -130,8 +141,12 @@ def stability(study):
 def correlations(study):
     players = study.players
     rows = []
-    for threshold in sorted({2000, int(players.min_poss.iloc[0])}):
-        sample = players.loc[players.exposure.ge(threshold)]
+    for threshold, mask in (
+        ("≥ 2.000", players.exposure.ge(2000)),
+        ("≥ 5.000", players.exposure.ge(5000)),
+        ("Ranking", players.ranking_eligible),
+    ):
+        sample = players.loc[mask]
         previous = sample[["season", "player_id", "rapm"]].copy()
         previous["season"] += 1
         years = sample.merge(previous, on=["season", "player_id"], suffixes=("", "_prev"))
@@ -143,22 +158,22 @@ def correlations(study):
             pairs = frame.dropna(subset=[column])
             rows.append((threshold, label, len(pairs), pairs.rapm.corr(pairs[column])))
     return (
-        pd.DataFrame(rows, columns=["Posesiones mín.", "Referencia", "Pares", "r"])
-        .set_index(["Posesiones mín.", "Referencia"])
+        pd.DataFrame(rows, columns=["Muestra", "Referencia", "Pares", "r"])
+        .set_index(["Muestra", "Referencia"])
         .round(3)
     )
 
 
 def _display(frame):
     result = frame[["season", "player_name", "team_abbr", "exposure", "off_rapm", "def_rapm", "rapm"]].copy()
-    result["± 1,96 EE"] = 1.96 * frame.rapm_se
-    result.columns = ["Año", "Jugador", "Equipo", "Posesiones", "Ataque", "Defensa", "RAPM", "± 1,96 EE"]
+    result["± 1,96 DT posterior"] = 1.96 * frame.rapm_posterior_sd
+    result.columns = ["Año", "Jugador", "Equipo", "Posesiones", "Ataque", "Defensa", "RAPM", "± 1,96 DT posterior"]
     return result.round(2).reset_index(drop=True)
 
 
 def ranking(study, year):
     players = study.players
-    result = _display(players.loc[players.reliable & players.season.eq(year)].nlargest(10, "rapm"))
+    result = _display(players.loc[players.ranking_eligible & players.season.eq(year)].nlargest(10, "rapm"))
     result.index = np.arange(1, len(result) + 1)
     return result
 
@@ -177,7 +192,7 @@ def examples(study):
         ]
     )
     result = _display(rows)
-    result["Supera el corte"] = rows.reliable.to_numpy()
+    result["Incluido en ranking"] = rows.ranking_eligible.to_numpy()
     return result
 
 
@@ -212,7 +227,47 @@ def audit(study):
             "Puntos excluidos del ajuste": base.lost_points.sum(),
             "Jugador-temporadas con tramos": len(study.players),
             "Sin tramos válidos": len(study.omitted),
-            "Superan el umbral": study.players.reliable.sum(),
+            "Cumplen el filtro del ranking": study.players.ranking_eligible.sum(),
         },
         name="Casos",
     ).to_frame()
+
+
+def uncertainty(study):
+    """La variación del estimador y la incertidumbre posterior son magnitudes distintas."""
+    labels = ["<500", "500–999", "1.000–1.999", "2.000–2.999", "3.000–3.999", "4.000–4.999", "≥5.000"]
+    band = pd.cut(
+        study.players.exposure, [0, 500, 1000, 2000, 3000, 4000, 5000, np.inf], labels=labels, right=False
+    ).rename("Posesiones")
+    return (
+        study.players.groupby(band, observed=True)
+        .agg(
+            N=("rapm", "size"),
+            **{
+                "Variabilidad del estimador": ("estimator_variability", "mean"),
+                "DT posterior": ("rapm_posterior_sd", "mean"),
+            },
+        )
+        .round(3)
+    )
+
+
+def coverage(study):
+    table = study.players.groupby("season").agg(
+        media=("team_poss", "first"),
+        actuales=("ranking_eligible", "sum"),
+        anteriores=("exposure", lambda values: values.ge(5000).sum()),
+    )
+    table["corte"] = table.media * RAPM_RANKING_SHARE
+    return (
+        table.loc[[1997, 1999, 2012, 2016, 2020, 2021, 2023, 2026], ["media", "corte", "anteriores", "actuales"]]
+        .rename(
+            columns={
+                "media": "Posesiones por equipo",
+                "corte": "Corte del ranking",
+                "anteriores": "Con 5.000 o más",
+                "actuales": "Con el filtro proporcional",
+            }
+        )
+        .round(1)
+    )

@@ -10,7 +10,7 @@ from scipy.linalg import cho_factor, cho_solve
 from threadpoolctl import threadpool_limits
 
 from src.common import paths
-from src.ml.schemas import RAPM, RAPM_STABILITY, RAPM_VALIDATION, RAPM_VERSION
+from src.ml.schemas import RAPM, RAPM_RANKING_SHARE, RAPM_STABILITY, RAPM_VALIDATION, RAPM_VERSION
 
 OUTPUT = paths.DATA_DIR / "ml" / "rapm" / "rapm.parquet"
 SEED = 42
@@ -184,6 +184,29 @@ def _standard_errors(data, factor, beta, exposure, centered):
     return np.std(attack + defense - shift, axis=1, ddof=1) * np.sqrt(size)
 
 
+def _posterior_sd(data, gram, factor, beta, exposure):
+    """DT del total centrado con previa normal e intercepto y localía libres."""
+    inverse = cho_solve(factor, np.eye(len(gram)), check_finite=False)
+    effective_df = np.einsum("ij,ji->", inverse, gram)
+    residual = data.y - data.x @ beta
+    sigma2 = (data.weight @ residual**2) / (len(data.y) - effective_df)
+
+    # Cada fila suma ataque y defensa del jugador y resta ambas medias.
+    # Proyectar conjuntamente conserva la covarianza entre los dos efectos.
+    n = exposure.shape[1]
+    shares = exposure / exposure.sum(axis=1, keepdims=True)
+    total = np.tile(np.eye(n), (1, 2)) - shares.ravel()
+    variance = np.einsum("ij,ij->i", total @ inverse[2:, 2:], total)
+    return np.sqrt(sigma2 * variance)
+
+
+def _mean_team_possessions(data):
+    """Promedio anual de posesiones por franquicia, común también a traspasados."""
+    # Dos columnas sin penalizar y un par ataque/defensa por equipo.
+    n_teams = (data.teams.shape[1] - 2) // 2
+    return data.weight.sum() / n_teams
+
+
 def fit(data, alpha):
     gram, rhs = _cross_products(data.x, data.y, data.weight)
     factor = _factor(gram, alpha)
@@ -191,6 +214,7 @@ def fit(data, alpha):
     exposure = _exposure(data.x, data.weight)
     centered, means = _center(beta, exposure)
     se = _standard_errors(data, factor, beta, exposure, centered)
+    team_poss = _mean_team_possessions(data)
     frame = pd.DataFrame(
         {
             "player_id": data.players,
@@ -199,7 +223,10 @@ def fit(data, alpha):
             "rapm": centered.sum(axis=0),
             "off_poss": exposure[0].astype(int),
             "def_poss": exposure[1].astype(int),
-            "rapm_se": se,
+            "estimator_variability": se,
+            "rapm_posterior_sd": _posterior_sd(data, gram, factor, beta, exposure),
+            "team_poss": team_poss,
+            "ranking_eligible": exposure.mean(axis=0) >= RAPM_RANKING_SHARE * team_poss,
             "alpha": alpha,
         }
     )
@@ -226,7 +253,7 @@ def half_samples(data, year, alpha, repeats=REPEATS):
     return values
 
 
-def reliability(halves, possessions):
+def split_stability(halves, possessions):
     """Correlación de Pearson entre mitades por franja de exposición completa."""
     rows = []
     bins = np.digitize(possessions, BINS) - 1
@@ -240,12 +267,7 @@ def reliability(halves, possessions):
                 counts.append(valid.sum())
         if estimates:
             rows.append((lower, sample.shape[2], np.mean(counts), np.mean(estimates), np.std(estimates)))
-    result = pd.DataFrame(rows, columns=["minimum", "n", "both", "correlation", "sd"])
-    # Criterio previo a consultar los rankings. Exigirlo también en las franjas superiores.
-    qualified = result.correlation.ge(0.5)[::-1].cummin()[::-1]
-    if not qualified.any():
-        raise ValueError("Ninguna franja alcanza una correlación de 0,50 entre mitades")
-    return result, int(result.minimum[qualified].min())
+    return pd.DataFrame(rows, columns=["minimum", "n", "both", "correlation", "sd"])
 
 
 def measure(con, cv):
@@ -265,9 +287,7 @@ def measure(con, cv):
         )
     results = pd.concat(frames, ignore_index=True)
     exposure = (results.off_poss + results.def_poss) / 2
-    stability, threshold = reliability(np.concatenate(samples, axis=2), exposure)
-    results["min_poss"] = threshold
-    results["reliable"] = exposure >= threshold
+    stability = split_stability(np.concatenate(samples, axis=2), exposure)
     return results, pd.concat(validation, ignore_index=True), stability
 
 
