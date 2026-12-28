@@ -109,6 +109,13 @@ describe('históricos: los empates que no caben', () => {
 describe('históricos: sin datos', () => {
   const empty: GameHighsPage = { ...gamePage, total: 0, items: [] }
 
+  it('la portada, también si solo hay récords de estadísticas que no enseña', async () => {
+    mockApi({ '/game-highs/regular': { season_type: 'regular', stats: [empty, { ...gamePage, stat: 'fga' }] } })
+    renderAt('/historicos?en=partido')
+    const regular = screen.getByRole('region', { name: 'Récords en temporada regular' })
+    expect(await within(regular).findByText('Aún no hay récords en temporada regular.')).toBeInTheDocument()
+  })
+
   it('la portada, cada tarjeta y la lista lo dicen', async () => {
     mockApi({ '/game-highs/regular': { season_type: 'regular', stats: [empty] }, '/game-highs/regular/pts': empty })
     renderAt('/historicos?en=partido')

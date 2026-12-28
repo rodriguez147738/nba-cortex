@@ -17,17 +17,20 @@ function PhaseColumn({ phase, scope }: { phase: Phase; scope: Scope }) {
     <section className="card records-column" aria-labelledby={`records-${phase}`}>
       <h2 id={`records-${phase}`}><Link to={to.history(phase, { scope })}>Récords en {phaseLabel(phase)}</Link></h2>
       <Async state={state}>
-        {(summary) => (summary.stats.every((s) => s.items.length === 0) ? (
-          <p className="status empty">Aún no hay récords en {phaseLabel(phase)}.</p>
-        ) : (
-          <ul className="records">
-            {SCOPE_STATS[scope].headline.map((stat) => {
-              const page = summary.stats.find((s) => s.stat === stat)
-              const items: HistoryRecord[] = page?.items ?? []
-              const first = items.filter((r) => r.rank === 1)
-              // si empatan todos los del resumen, puede haber más
-              const more = first.length === items.length ? page?.tied_after ?? 0 : 0
-              return first.length > 0 && (
+        {(summary) => {
+          const records = SCOPE_STATS[scope].headline.flatMap((stat) => {
+            const page = summary.stats.find((s) => s.stat === stat)
+            const items: HistoryRecord[] = page?.items ?? []
+            const first = items.filter((r) => r.rank === 1)
+            // si empatan todos los del resumen, puede haber más
+            const more = first.length === items.length ? page?.tied_after ?? 0 : 0
+            return first.length > 0 ? [{ stat, first, more }] : []
+          })
+          return records.length === 0 ? (
+            <p className="status empty">Aún no hay récords en {phaseLabel(phase)}.</p>
+          ) : (
+            <ul className="records">
+              {records.map(({ stat, first, more }) => (
                 <li key={stat}>
                   <Link className="record-stat" to={to.history(phase, { scope, stat })}>{HISTORY_STATS[stat]}</Link>
                   <span className="record-holders">
@@ -36,10 +39,10 @@ function PhaseColumn({ phase, scope }: { phase: Phase; scope: Scope }) {
                   </span>
                   <strong className="record-value">{recordValue(scope, stat, first[0].value)}</strong>
                 </li>
-              )
-            })}
-          </ul>
-        ))}
+              ))}
+            </ul>
+          )
+        }}
       </Async>
       <p className="actions">
         <Link className="button" to={to.history(phase, { scope })}>Ver todos los de {phaseLabel(phase)}</Link>

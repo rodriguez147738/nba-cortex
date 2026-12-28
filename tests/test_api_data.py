@@ -684,25 +684,90 @@ def test_career_wins_never_exceed_the_games_with_box_score(client, season_type):
     assert [i["games_missing"] for i in first["items"][:3]] == [0, 0, 0]
     if season_type == "regular":
         # Dwight Jones y Ollie Johnson: una línea copiada que cabía en sus partidos; Don Henriksen: los 14 partidos anulados
-        # de Baltimore en 1955, que tapaban los que sobran de Rochester
-        known = {"hendece01": (8, 0), "johnsma01": (372, 12), "jonesdw01": (343, 3), "johnsol01": (287, 1),
-                 "henrido01": (24, 82)}
+        # de Baltimore en 1955, que tapaban los que sobran de Rochester. Clemon Johnson: la copia era la de George. Mychal y
+        # Bernard Thompson, Ozell Jones: partidos apuntados a un compañero (y uno de Dwight Jones, al rival)
+        known = {"hendece01": (8, 0), "johnsma01": (372, 12), "jonesdw01": (344, 2), "johnsol01": (287, 1),
+                 "henrido01": (25, 82), "johnscl01": (415, 1), "thompmy01": (562, 0), "thompbe01": (100, 0),
+                 "jonesoz01": (24, 13)}
         assert {p: (wins[p]["value"], wins[p]["games_missing"]) for p in known} == known
 
 
 def test_copied_lines(client, gold):
-    """Líneas copiadas a un compañero con el mismo apellido: ninguna de quien sí jugó, y ninguna en las listas de partidos."""
-    from src.api.routes.career_leaders import COPIED_LINES
+    """Líneas copiadas a un compañero con el mismo apellido, o apuntadas a otro jugador: ninguna en las listas de partidos."""
+    from src.api.routes.career_leaders import COPIED_LINES, OTHER_TEAM_LINES, TEAMMATE_LINES
 
     copied = {tuple(r) for t in PHASES for r in gold.execute(COPIED_LINES, [t]).fetchall()}
     assert len(copied) == 215
-    # Clay Johnson (la segunda, también con los minutos de Magic), Dwight Jones (dos) y Ollie Johnson
+    # Clay Johnson (la segunda, también con los minutos de Magic), Dwight Jones (dos), Ollie Johnson y George Johnson (y no
+    # Clemon, que cogió 12 rebotes en ese partido)
     assert {("0028200159", "johnscl02"), ("0028200213", "johnscl02"), ("0027900252", "jonesdw01"),
-            ("0027900268", "jonesdw01"), ("0027800044", "johnsol01")} <= copied
+            ("0027900268", "jonesdw01"), ("0027800044", "johnsol01"), ("0028100882", "johnsge03")} <= copied
+    rebounds, last = gold.execute(
+        "SELECT max(coalesce(b.trb, 0)), max(b.season) FROM fact_player_game b "
+        "WHERE list_contains(?, b.game_id || b.player_id)", [[g + p for g, p in copied]]).fetchone()
+    assert (rebounds, last) == (0, 1984)
+    moved = {(g, wrong) for (wrong, _), games in TEAMMATE_LINES.items() for g in games.split()} | set(OTHER_TEAM_LINES)
+    assert len(moved) == 55
     for season_type in PHASES:
-        for stat in ("pts", "fg", "fg2", "ft", "fta", "fga", "ast"):
-            page = get(client, f"/game-highs/{season_type}/{stat}?limit=500")
-            assert not copied & {(i["game_id"], i["player_id"]) for i in page["items"]}
+        for page in get(client, f"/game-highs/{season_type}")["stats"]:
+            page = get(client, f"/game-highs/{season_type}/{page['stat']}?limit=500")
+            assert not (copied | moved) & {(i["game_id"], i["player_id"]) for i in page["items"]}, page["stat"]
+
+
+def test_moved_lines_square_the_season_totals(gold):
+    """Partidos apuntados a un compañero: sumados, son justo lo que le sobra a ese jugador sobre sus totales oficiales, y lo
+    que le falta al otro (a tres de ellos les faltan más partidos, que no están). Al equipo rival: a uno le sobran justo
+    esos puntos en el marcador y al otro le faltan, y al jugador igual con cada equipo."""
+    from src.api.routes.career_leaders import COPIED_LINES, OTHER_TEAM_LINES, TEAMMATE_LINES, TIEBREAKERS
+
+    stats = ("pts", "fg", "ft", "fta")  # los tiros de campo intentados no constan siempre
+    copied = {tuple(r) for t in PHASES for r in gold.execute(COPIED_LINES, [t]).fetchall()}
+
+    def left_over(player_id, season, season_type, team_abbr):
+        """Partidos y estadísticas que le sobran en los box scores sobre su total con ese equipo."""
+        boxes = gold.execute(f"SELECT game_id, {', '.join(stats)} FROM fact_player_game WHERE player_id = ? AND season = ? "
+                             "AND season_type = ? AND team_abbr = ?", [player_id, season, season_type, team_abbr]).fetchall()
+        boxes = [b[1:] for b in boxes if (b[0], player_id) not in copied]
+        total = gold.execute(f"SELECT g, {', '.join(stats)} FROM fact_player_season WHERE player_id = ? AND season = ? AND "
+                             "season_type = ? AND team_abbr = ? AND stint > 0", [player_id, season, season_type, team_abbr]).fetchone()
+        return [a - b for a, b in zip([len(boxes), *map(sum, zip(*boxes, strict=True))], total, strict=True)]
+
+    def box(game_id, player_id):
+        return gold.execute(f"SELECT season, season_type, team_abbr, 1, {', '.join(stats)} FROM fact_player_game "
+                            "WHERE game_id = ? AND player_id = ?", [game_id, player_id]).fetchone()
+
+    some_missing = set()
+    for (wrong, real), games in TEAMMATE_LINES.items():
+        boxes = [box(g, wrong) for g in games.split()]
+        assert not any(box(g, real) for g in games.split()) and len({b[:3] for b in boxes}) == 1
+        moved = [sum(v) for v in zip(*(b[3:] for b in boxes), strict=True)]
+        assert left_over(wrong, *boxes[0][:3]) == moved, wrong
+        missing = [-v for v in left_over(real, *boxes[0][:3])]
+        if missing[0] > moved[0]:
+            some_missing.add(real)
+            assert all(a >= b for a, b in zip(missing, moved, strict=True)), real
+        else:
+            assert missing == moved, real
+    assert some_missing == {"jonesoz01", "jonesca01", "johnsge03"}
+
+    for (game_id, player_id), team in OTHER_TEAM_LINES.items():
+        season, season_type, listed, *line = box(game_id, player_id)
+        assert left_over(player_id, season, season_type, listed) == line
+        assert left_over(player_id, season, season_type, team) == [-v for v in line]
+        extra = dict(gold.execute(
+            "SELECT b.team_abbr, sum(b.pts) - any_value(CASE WHEN b.is_home THEN g.home_pts ELSE g.away_pts END) "
+            "FROM fact_player_game b JOIN fact_game g USING (game_id) WHERE game_id = ? GROUP BY b.team_abbr", [game_id]).fetchall())
+        assert extra == {listed: line[1], team: -line[1]}
+
+    # con los desempates, sus equipos jugaron más partidos de los que cuentan los totales de sus jugadores
+    for season, team, games, most in gold.execute(f"""
+            WITH teams AS (SELECT season, game_id, unnest([home_team_abbr, away_team_abbr]) AS team FROM fact_game
+                           WHERE season_type = 'regular')
+            SELECT t.season, t.team, count(*) - count(*) FILTER (WHERE t.game_id IN ({TIEBREAKERS})),
+                   (SELECT max(s.g) FROM fact_player_season s WHERE s.season = t.season AND s.team_abbr = t.team
+                    AND s.season_type = 'regular' AND s.stint > 0)
+            FROM teams t GROUP BY t.season, t.team HAVING bool_or(t.game_id IN ({TIEBREAKERS}))""").fetchall():
+        assert games == most, (season, team)
 
 
 def test_the_aba_does_not_count(client):
@@ -812,13 +877,14 @@ def test_no_wrong_marks_in_the_game_highs(client, gold):
 
 
 def test_game_highs_complete_since(gold):
-    """`complete_since` es la primera temporada de cada fase desde la que, todos los años, faltan como mucho dos partidos sin
-    la estadística (de los que hay en Gold, tengan o no box score) y los box scores suman entre el 97 y el 102 % de los
-    totales."""
+    """`complete_since` es la primera temporada de cada fase desde la que todos los años hay como mucho dos partidos sin la
+    estadística (de los que hay en Gold, tengan o no box score) y los box scores suman entre el 97 y el 102 % de los totales.
+    Los tiros de dos intentados, además, desde 1980 solo se saben si constan los triples intentados."""
     from src.api.routes.career_leaders import TOTALS
     from src.api.routes.game_highs import STATS
 
     can_be_zero = {"blk", "fg3", "fg3a"}  # hay partidos sin un solo tapón o, al principio, sin triples
+    threes_since = dict(zip(PHASES, STATS["fg3a"][1:], strict=True))
     for stat, (value, *expected) in STATS.items():
         for season_type, since in zip(PHASES, expected, strict=True):
             empty = dict(gold.execute(f"""
@@ -837,4 +903,6 @@ def test_game_highs_complete_since(gold):
                 if (stat not in can_be_zero and empty[season] > 2) or not 0.97 <= (shares.get(season) or 0) <= 1.02:
                     break
                 first = season
+            if stat == "fg2a" and threes_since[season_type] > 1980:
+                first = max(first, threes_since[season_type])
             assert first == since, (stat, season_type)

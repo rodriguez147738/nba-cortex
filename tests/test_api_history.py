@@ -148,7 +148,7 @@ def test_career_wins_never_count_more_games_than_played(tmp_path):
     assert lines(page, "player_name", "value", "g", "games_missing") == [("Ana", 2, 5, 3), ("Bea", 1, 1, 0)]
 
 
-def _copied_client(tmp_path, clay_minutes, clay_points=2, magic_minutes=40.0, home_pts=104, season=1983):
+def _copied_client(tmp_path, clay_minutes, clay_points=2, magic_minutes=40.0, home_pts=104, season=1983, clay_rebounds=0):
     """Un partido ganado en el que Clay Johnson lleva los 13 puntos de Magic, y otro perdido en el que jugó de verdad. Los
     totales de Clay: un partido y `clay_points` puntos."""
     copied = _game("0028200213", season, home_pts=home_pts, away_pts=90, day=1)
@@ -165,7 +165,7 @@ def _copied_client(tmp_path, clay_minutes, clay_points=2, magic_minutes=40.0, ho
     data = {"dim_season": [_season(season)], "dim_player": [{"player_id": i, "player_name": n} for i, n in names.items()],
             "fact_game": [copied, real],
             "fact_player_season": [season_row("clay01", 2, clay_points), season_row("magic01", 1, 13), season_row("kareem01", 1, 91)],
-            "fact_player_game": [box(copied, "clay01", minutes=clay_minutes, **line),
+            "fact_player_game": [box(copied, "clay01", minutes=clay_minutes, trb=clay_rebounds, **line),
                                  box(copied, "magic01", minutes=magic_minutes, **line),
                                  box(copied, "kareem01", minutes=40.0, pts=91, fg=40, ft=11),
                                  box(real, "clay01", minutes=15.0, pts=clay_points, fg=1, ft=0)]}
@@ -187,6 +187,56 @@ def test_the_same_line_is_not_a_copy_if_the_score_adds_up(tmp_path, game):
     with _copied_client(tmp_path, 12.0, **game) as c:
         page = get(c, "/career-leaders/regular/wins")
     assert ("Clay Johnson", 1) in lines(page, "player_name", "value")
+
+
+def test_the_copy_is_the_line_without_rebounds(tmp_path):
+    """George y Clemon Johnson, 1982: los dos con minutos, pero la fuente no copia los rebotes. La buena es la que los tiene,
+    aunque a ese jugador le sobren más puntos (tiene otra copia)."""
+    with _copied_client(tmp_path, 40.0, clay_rebounds=12) as c:
+        page = get(c, "/career-leaders/regular/wins")
+    assert lines(page, "player_name", "value", "games_missing") == [("Clay Johnson", 1, 0), ("Kareem Abdul-Jabbar", 1, 0)]
+
+
+def test_games_given_to_the_wrong_player_or_team(tmp_path):
+    """Un partido de Buck Williams apuntado a Ray, y uno de Dwight Jones con Chicago apuntado a Houston, que perdió: cuentan
+    para quien los jugó y con el resultado de su equipo. Y un desempate no está en los totales."""
+    nets = _game("0028500372", 1986)
+    rockets = _game("0027900365", 1980, home_pts=102, away_pts=108) | {"home_team_abbr": "HOU", "away_team_abbr": "CHI"}
+    tiebreaker, last = _game("0025500290", 1956), _game("0025500200", 1956, day=20)
+    names = {"willira01": "Ray Williams", "willibu01": "Buck Williams", "jonesdw01": "Dwight Jones", "ana01": "Ana"}
+
+    def season_row(player_id, season, team, g, **kw):
+        return _season_row(player_id, names[player_id], team, g, 10, season=season, **kw)
+
+    data = {"dim_season": [_season(s) for s in (1956, 1980, 1986)],
+            "dim_player": [{"player_id": i, "player_name": n} for i, n in names.items()],
+            "fact_game": [nets, rockets, tiebreaker, last],
+            "fact_player_season": [
+                season_row("willira01", 1986, "HOM", 1), season_row("willibu01", 1986, "HOM", 1),
+                season_row("jonesdw01", 1980, "TOT", 2, n_teams=2),
+                season_row("jonesdw01", 1980, "HOU", 1, total=False, stint=1),
+                season_row("jonesdw01", 1980, "CHI", 1, total=False, stint=2), season_row("ana01", 1956, "HOM", 1)],
+            "fact_player_game": [_box(nets, "willira01", pts=19, minutes=0.0),
+                                 _box(rockets, "jonesdw01", pts=17) | {"team_abbr": "HOU"},
+                                 _box(tiebreaker, "ana01", pts=30), _box(last, "ana01", pts=10)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        page = get(c, "/career-leaders/regular/wins")
+    assert lines(page, "player_name", "value", "g", "games_missing") == [
+        ("Ana", 1, 1, 0), ("Buck Williams", 1, 1, 0), ("Dwight Jones", 1, 2, 1)]
+
+
+def test_the_game_left_over_is_the_one_that_fits_the_season_total(tmp_path):
+    """Ana jugó dos partidos y sumó 25 puntos: de los tres que trae la fuente, sobra el de 12, y no el último ni el que no
+    tiene minutos."""
+    games = [_game("0021500401", 2016, day=1), _game("0021500402", 2016, home_pts=90, away_pts=95, day=2),
+             _game("0021500403", 2016, home_pts=90, away_pts=95, day=3)]
+    data = {"dim_season": DATA["dim_season"], "dim_player": DATA["dim_player"], "fact_game": games,
+            "fact_player_season": [_row("ana01", 2016, "HOM", 2, 25, fg=10, ft=5)],
+            "fact_player_game": [_box(games[0], "ana01", pts=12, fg=5, ft=2, minutes=20.0),
+                                 _box(games[1], "ana01", pts=10, fg=4, ft=2, minutes=0.0),
+                                 _box(games[2], "ana01", pts=15, fg=6, ft=3, minutes=30.0)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        assert get(c, "/career-leaders/regular/wins")["items"] == []  # la única victoria era la que sobra
 
 
 def test_career_wins_are_counted_team_by_team(tmp_path):
@@ -303,6 +353,16 @@ def test_game_highs_only_list_positive_marks(client):
     assert lines(get(client, "/game-highs/regular/plus_minus"), "player_name", "value") == [("Ana", 12)]
     assert lines(get(client, "/game-highs/regular/stl"), "player_name", "value") == [("Ana", 3), ("Ana", 1)]
     assert lines(get(client, "/game-highs/regular/fg2"), "player_name", "value") == [("Bea", 20), ("Ana", 18), ("Ana", 10)]
+
+
+def test_two_point_attempts_need_the_three_point_attempts(tmp_path):
+    """Ricky Sobers, 1983: 18 tiros y 2 triples, sin los triples que intentó. No fueron 18 tiros de dos."""
+    data = {**DATA, "fact_player_game": [_box(WON, "ana01", pts=30, fg=9, fg3=2, fga=18),
+                                         _box(LOST, "ana01", pts=30, fg=9, fg3=2, fga=18, fg3a=5)]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        page = get(c, "/game-highs/regular/fg2a")
+        assert lines(page, "value", "game_id") == [(13, "0021500002")]
+        assert lines(get(c, "/game-highs/regular/fga"), "value") == [(18,), (18,)]
 
 
 def test_game_highs_leave_out_the_wrong_marks(client, monkeypatch):

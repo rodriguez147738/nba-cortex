@@ -3,9 +3,11 @@ playoffs. El play-in no cuenta en ninguna de las dos, como en las listas oficial
 
 Salen de los box scores de cada partido (NBA.com). Cada marca es de un jugador en un partido, así que un jugador puede
 repetir. De los partidos antiguos no están todos, ni con todos los datos: `complete_since` es la primera temporada, de esa
-fase, desde la que cada año faltan como mucho dos partidos sin la estadística y los box scores suman al menos el 97 % de
-los totales. Antes puede faltar alguna marca: los 63 puntos de Joe Fulks en 1949 no están. Después solo faltan datos
-sueltos de algún jugador (en 1985, Eddie Johnson, de Kansas City, no tiene ningún robo).
+fase, desde la que todos los años hay como mucho dos partidos sin la estadística y los box scores suman entre el 97 y el
+102 % de los totales oficiales. En los tapones y los triples solo cuenta lo segundo (hay partidos sin ninguno); en el +/-,
+que no tiene total oficial, lo primero; y los tiros de dos intentados piden también, desde 1980, los triples intentados.
+Antes puede faltar alguna marca: los 63 puntos de Joe Fulks en 1949 no están. Después solo faltan datos sueltos de algún
+jugador (en 1985, Eddie Johnson, de Kansas City, no tiene ningún robo).
 
 La fuente tiene además alguna marca falsa, que no sale (`WRONG_MARKS`).
 
@@ -28,11 +30,12 @@ from src.api.schemas import GameHighsPage, GameHighsSummary
 router = APIRouter(tags=["históricos"])
 
 # Lista cerrada: la expresión SQL sale de aquí, nunca del cliente. Con cada una, su `complete_since` en temporada regular
-# y en playoffs (tests/test_api_data.py los vuelve a calcular con los datos reales)
+# y en playoffs (tests/test_api_data.py los vuelve a calcular con los datos reales). Los tiros de dos son los de campo menos
+# los triples, que antes de 1980 son 0; si después no constan (57 triples de 1983, sin sus intentos), tampoco los de dos
 STATS = {
     "pts": ("b.pts", 1955, 1954), "mp": ("b.minutes", 1983, 1975), "plus_minus": ("b.plus_minus", 1997, 1997),
     "fg": ("b.fg", 1955, 1954), "fga": ("b.fga", 1983, 1962),
-    "fg2": ("b.fg - coalesce(b.fg3, 0)", 1955, 1954), "fg2a": ("b.fga - coalesce(b.fg3a, 0)", 1983, 1962),
+    "fg2": ("b.fg - b.fg3", 1955, 1954), "fg2a": ("b.fga - b.fg3a", 1984, 1962),
     "fg3": ("b.fg3", 1980, 1980), "fg3a": ("b.fg3a", 1984, 1980), "ft": ("b.ft", 1955, 1954),
     "fta": ("b.fta", 1955, 1956), "trb": ("b.trb", 1978, 1962), "orb": ("b.orb", 1984, 1984),
     "drb": ("b.drb", 1984, 1984), "ast": ("b.ast", 1981, 1965), "stl": ("b.stl", 1984, 1983),
