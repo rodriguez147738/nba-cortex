@@ -473,7 +473,7 @@ describe('líderes', () => {
     const fetchMock = mockApi({ '/leaders/2016': ptsLeaders2016, '/seasons?limit=500': seasons })
     renderAt('/lideres/2016')
     expect(await screen.findByRole('link', { name: 'Stephen Curry' })).toBeInTheDocument()
-    expect(screen.getByText(/Mínimo para entrar: 58 partidos\./)).toBeInTheDocument()
+    expect(screen.getByText(/Mínimo para entrar: 55 partidos\./)).toBeInTheDocument()
     expect(screen.getByText('30,1')).toBeInTheDocument()
     await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Estadística' }), 'stl')
     const urls = fetchMock.mock.calls.map(([url]) => String(url))
@@ -528,7 +528,7 @@ describe('líderes', () => {
   })
 
   it('todas las avanzadas, en grupos: las que son un promedio y las que son un total', async () => {
-    const usage = { ...ptsLeaders2016, stat: 'usg_pct', per: null, min_minutes: 870,
+    const usage = { ...ptsLeaders2016, stat: 'usg_pct', per: null, min_minutes: 825,
       items: [{ ...ptsLeaders2016.items[0], value: 0.326 }] }
     const fetchMock = mockApi({ '/leaders/2016': usage, '/seasons?limit=500': seasons })
     renderAt('/lideres/2016')

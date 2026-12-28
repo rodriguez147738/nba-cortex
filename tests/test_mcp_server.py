@@ -303,7 +303,7 @@ def test_seasons_and_teams(server):
 def test_leaders_with_their_minimums_and_the_reason_when_there_are_none(server):
     leaders = ask(server, "season_leaders", season=2016, stat="pts", limit=1)
     assert [(p["rank"], p["player_name"], p["value"]) for p in leaders["items"]] == [(1, "Stephen Curry", 30.0633)]
-    assert (leaders["min_games"], leaders["total"], leaders["season_complete"]) == (58, 3, True)
+    assert (leaders["min_games"], leaders["total"], leaders["season_complete"]) == (55, 3, True)
     # el motivo de la API llega entero: el modelo sabe que no se registraba
     assert fails(server, "season_leaders", season=2027, stat="pts", season_type="playoffs") == (
         "Los playoffs de 2027 aún no se han jugado")

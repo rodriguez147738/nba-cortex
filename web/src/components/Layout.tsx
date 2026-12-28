@@ -40,6 +40,7 @@ export function Layout() {
             <NavLink to="/lideres">Líderes</NavLink>
             <NavLink to="/draft">Draft</NavLink>
             <NavLink to={to.awards()}>Premios</NavLink>
+            <NavLink to={to.history()}>Históricos</NavLink>
           </nav>
           <SearchBox />
         </div>
