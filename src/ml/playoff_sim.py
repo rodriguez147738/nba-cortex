@@ -126,7 +126,7 @@ def _round_robin(group, games, state, priority, rng):
     ids = [state.teams.index(team) for team in sorted(group)]
     results = np.zeros((3, N_SIMS), dtype=int)
     played = {(g.home, g.away): g for g in games if g.day < state.date}
-    p = expit(state.logits(rest=False))
+    p = expit(state.without_previous().logits(rest=False))
     for a, b in permutations(range(3), 2):
         home, away = state.teams[ids[a]], state.teams[ids[b]]
         game = played.get((home, away))
@@ -170,7 +170,8 @@ def _play(slot, left, right, state, priority, first, later, rng, *, known, legac
         at_home = schedule[0]
         initial = later
     probabilities = game_probabilities(schedule, home, away, initial, later, wins + losses, at_home)
-    return np.where(draw_series(probabilities, rng, wins, losses), home, away), False
+    won = draw_series(probabilities, rng, wins, losses, rebound=state.simulated_rebound)
+    return np.where(won, home, away), False
 
 
 def simulate(cut: PlayoffCut, series: list[Series], priority: np.ndarray, *, legacy=False) -> pd.DataFrame:
@@ -180,7 +181,7 @@ def simulate(cut: PlayoffCut, series: list[Series], priority: np.ndarray, *, leg
     values = {}
     decided = set()
     first = expit(state.logits())
-    later = expit((state if legacy else cut.expected).logits(rest=False))
+    later = expit((state.without_previous() if legacy else cut.expected).logits(rest=False))
     rounds = np.zeros((4, len(state.teams)))
     entry = {}
     knockout = series
