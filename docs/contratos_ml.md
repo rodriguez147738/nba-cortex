@@ -246,6 +246,131 @@ se fijan al superar sus fechas.
 `cp3_2018_wcf`, `lillard_for_curry_2016`. `available = false` cuando el escenario no tiene cuadro real sobre el que
 simular (Lillard por Curry en 2020 y 2021: GSW no jugó los playoffs; ver docs/producto.md F6).
 
+### `data/ml/rapm/` · RAPM de temporada regular (T-39)
+
+Regeneración con `python -m src.ml.rapm` y semilla 42. Las tres salidas llevan
+`model_version = rapm-ridge-v1.1` y contratos Pandera en `src/ml/schemas.py`. El notebook
+`notebooks/ml_rapm.ipynb` lee esos resultados y contrasta las estimaciones con Gold.
+
+#### Muestra y escala
+
+Se ajustan por separado las ligas regulares completas de 1997–2026. De `fact_lineup_stint`
+se toman únicamente tramos con `game_validated AND possessions_validated`. Este filtro
+es propio del RAPM. T-22 conserva todos los partidos y tramos de cada serie. La estimación
+de la liga completa solo está disponible al terminarla. La selección de la penalización y
+el estudio de estabilidad son retrospectivos. Para una evaluación predictiva histórica
+habrá que fijar los hiperparámetros sin consultar campañas posteriores al corte.
+
+Los 1.052.121 tramos de 35.379 partidos dan 2.104.242 observaciones potenciales de ataque.
+Se excluye **solo el ataque sin posesiones**. Son 181.950 observaciones, 4.661 con anotación,
+que suman 5.474 puntos (aprox. 0,08 % del total). El otro ataque se mantiene si tiene
+posesiones. La duración en segundos no determina la inclusión. Se conservan 1.922.292
+observaciones. El margen real del partido sí incluye todos los puntos.
+
+Para cada ataque se predice `100 × puntos / posesiones`. El modelo suma a una constante el
+efecto de campo, los cinco coeficientes ofensivos y el **negativo** de los cinco defensivos.
+El campo vale +1 en ataque local, −1 en ataque visitante y 0 en la burbuja desde el 30 de
+julio de 2020. Se minimiza la suma de residuos cuadrados ponderados por posesiones más
+`α × suma de cuadrados de los coeficientes de jugadores`. Ni la constante ni la localía
+se penalizan. Los indicadores conservan su escala original.
+
+La ridge comprime las magnitudes hacia cero antes de centrar. Se resta por separado
+la media de ataque ponderada por posesiones ofensivas y la de defensa ponderada por
+posesiones defensivas. El cero publicado representa al jugador medio **en pista en esa
+temporada**. Con poca exposición el ajuste aproxima al jugador a la media de la liga,
+que es distinta del nivel de reemplazo. El RAPM está en la escala de puntos por 100
+posesiones. No mide directamente los puntos que se perderían por una baja ni permite
+comparar el nivel absoluto de ligas distintas.
+
+#### `rapm.parquet` · una fila por `season, player_id`
+
+| Campos | Interpretación |
+|---|---|
+| `season`, `season_type`, `player_id` | Año de cierre, siempre `regular`, ID de Basketball-Reference. Un traspasado comparte coeficientes entre sus equipos. Solo figuran jugadores con tramos validados. |
+| `off_rapm`, `def_rapm`, `rapm` | Puntos por 100 posesiones en ataque, defensa y suma. Defensa positiva significa que el rival anota menos. |
+| `off_poss`, `def_poss` | Exposición acumulada en cada lado del campo. |
+| `rapm_posterior_sd` | Desviación típica posterior del RAPM total centrado. Cuanto mayor sea, mayor es la incertidumbre bajo el modelo. |
+| `estimator_variability` | Variabilidad del estimador contraído por ridge, antes denominada `rapm_se`. Solo para diagnóstico. |
+| `alpha` | Penalización común elegida por validación cruzada. |
+| `team_poss` | Media de posesiones por equipo de la liga regular validada de ese año. |
+| `ranking_eligible` | Filtro de presentación que sustituye a `min_poss` y `reliable`. Se alcanza si `(off_poss + def_poss) / 2 ≥ 0,60 × team_poss`. |
+
+**Incertidumbre posterior.** Sea `G = XᵀWX` la matriz de productos con pesos de posesiones y
+`A = G + αP`, con P diagonal, ceros para constante y campo y unos para los jugadores.
+Se supone ruido normal independiente con varianza `σ² / posesiones` y una previa normal
+independiente `N(0, σ²/α)` para cada efecto individual antes de centrar. Con residuos e
+y n ataques válidos, se estima `σ² = eᵀWe / (n − tr(A⁻¹G))`. La covarianza posterior es
+`σ²A⁻¹`. Cada fila de T selecciona el ataque y la defensa de un jugador y resta los dos
+vectores de pesos normalizados de centrado. La diagonal de `σ² T A⁻¹ Tᵀ` incorpora la
+covarianza entre ataque y defensa. Su raíz da `rapm_posterior_sd`. El notebook muestra
+±1,96 veces esa desviación como margen de credibilidad aproximado del 95 %, condicionado
+a la previa, la α y la varianza estimadas. No se garantiza esa cobertura en datos reales.
+
+**Diagnóstico.** El bootstrap linealizado estima cuánto se mueve el ajuste al variar el
+peso de cada partido completo, incluidas las dos medias de centrado. Con M partidos,
+`estimator_variability` es la desviación típica muestral de las M derivadas del total
+multiplicada por √M. Puede ser pequeña con muy pocas posesiones porque la penalización
+apenas deja moverse al estimador. En la franja de menos de 500 posesiones la media es
+0,668 frente a 3,106 de desviación posterior. Desde 5.000, las medias son 1,310 y 2,342.
+
+**Presentación.** Fijamos el 60 % antes de mirar los nuevos rankings. A ritmo uniforme supone
+jugar unos 29 minutos de 48 durante toda la regular. La referencia anual suma las posesiones
+de ataque de todas las franquicias en la muestra y divide por el número de franquicias.
+La exposición del jugador suma sus posesiones de todos sus
+equipos. El denominador se aplica una sola vez aunque haya un traspaso. La regla adapta
+el filtro al ritmo y a la duración de cada temporada. La precisión individual se consulta
+en la desviación posterior, sin clasificar a los jugadores como fiables o poco fiables.
+
+#### `validation.parquet` · una fila por `season, model, alpha`
+
+Se sortean cinco grupos de partidos por temporada, idénticos para los tres modelos y para
+cada penalización. Todos los ataques y tramos de un partido quedan en el mismo grupo.
+`base` utiliza la constante y la ventaja de campo. `teams` añade un coeficiente ofensivo
+y otro defensivo por franquicia. `rapm` utiliza los jugadores. Cada modelo ridge elige
+una única α minimizando la suma de errores cuadrados ponderados de validación en los 30
+años. Los mínimos anuales son diagnósticos. Al dejar fuera de la selección cada temporada
+por turno, las mismas penalizaciones ganan en los 30 casos.
+
+- `sse / poss` es el error cuadrático medio del ataque de un tramo. `sqrt(margin_sse / games)`
+  es el RMSE en puntos del margen local menos visitante al agregar predicciones por partido
+  con los quintetos y posesiones observados. Se evalúa el ajuste fuera de muestra, con
+  información de alineaciones que aún no se conocería antes del partido.
+- `excluded`, `scoring_excluded` y `lost_points` son recuentos por temporada repetidos para
+  cada modelo y α. Se suman usando únicamente las filas de `base`.
+- `raw_mean` recoge la suma de las dos medias restadas al RAPM para la α común. `spread`
+  recoge la desviación típica poblacional del total entre jugadores para cinco valores de α.
+  En el resto de configuraciones son nulos.
+
+#### `stability.parquet` · una fila por límite inferior de posesiones (`minimum`)
+
+Se reparten al azar los partidos de cada año en dos mitades 20 veces. En cada mitad
+se ajusta y centra de nuevo el RAPM con la misma α. Se agrupan las jugador-temporadas
+por exposición de la liga completa en franjas de 1.000 y una última de 5.000 en adelante.
+`n` cuenta las filas de la franja. `both` es la media de las presentes en ambas mitades.
+Sobre esos pares se calcula la correlación de Pearson en cada repetición y se guardan
+su media (`correlation`) y desviación típica (`sd`). Este diagnóstico mide la estabilidad
+de dos estimaciones de media temporada. La correlación interanual se informa aparte
+porque también recoge cambios de edad, compañeros y rendimiento.
+
+#### Resultados de referencia
+
+Se obtienen 14.568 filas de jugador y temporada. Rodrick Rhodes (DAL, 2000, ocho minutos
+en Gold) carece de tramos válidos y queda fuera. La suma de medias antes del centrado
+va de +0,309 a +0,521. Con α = 2.500 para jugadores y 1.000 para equipos, la reducción
+del ECM frente a la base es 0,709 % y 0,384 %, respectivamente. El RMSE del margen
+es 12,474 y 12,476 puntos frente a 13,854 de la base. Hay empate práctico por partido.
+
+Entran en los rankings 1.860 filas, incluidas 79 de 1999 y 60 de 2012. En esta muestra
+las correlaciones son 0,617 con BPM y 0,851 con on/off. La interanual es 0,478 en 1.021
+pares de años consecutivos que cumplen el filtro en ambos.
+
+El on/off comparte marcadores y rotaciones con RAPM, por lo que su correlación no es
+validación externa. Con el antiguo mínimo de 5.000 posesiones la correlación publicada
+era 0,857 y pasa a 0,859 al corregir el cruce de traspasados. En lugar de la abreviatura
+del equipo principal del OBT, se usa la fila de `fact_player_season` con `is_season_total`
+de regular para enlazar `fact_player_season_pbp`. El on/off de playoffs está separado
+en `fact_player_playoff_on_off` y queda fuera de esta comparación.
+
 ### `data/ml/awards/mvp.parquet` y `dpoy.parquet` (F2, F3)
 `season, player_id, team_abbr, weight_stats, weight_standings, individual_score, standings_score, combined_score, rank, model_version`
 — `weight_stats ∈ {1.0, 0.9, …, 0.0}`, `weight_standings = 1 - weight_stats`; `season ≥ 1974`; top 25 por
