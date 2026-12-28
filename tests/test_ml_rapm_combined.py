@@ -1,4 +1,4 @@
-"""T-55. Identidad, corte temporal, penalización y rankings del RAPM combinado."""
+"""T-56. Identidad, corte temporal, penalización y rankings del RAPM combinado."""
 
 from types import SimpleNamespace
 
@@ -42,9 +42,8 @@ def test_rankings_filter_before_ranking_and_handle_transfers_and_ties():
             "season": [2001, 2002, 2002, 2001],
             "player_id": ["a", "a", "b", "b"],
             "rapm": [12.0, 10.0, 10.0, 8.0],
-            "ranking_eligible": [False, True, True, True],
-            "off_poss": [59, 61, 60, 70],
-            "def_poss": [59, 59, 60, 70],
+            "off_poss": [45, 46, 45, 70],
+            "def_poss": [44, 44, 46, 70],
             "team_poss": 100.0,
             "rapm_posterior_sd": 1.0,
             "player_name": ["A", "A", "B", "B"],
@@ -54,13 +53,42 @@ def test_rankings_filter_before_ranking_and_handle_transfers_and_ties():
             "mp": 100.0,
         }
     )
+    sample["ranking_eligible"] = model.ranking_eligible(sample.off_poss, sample.def_poss, sample.team_poss)
+    assert sample.ranking_eligible.tolist() == [False, True, True, True]
     ordered = report.ranked(sample)
-    assert ordered.all_rank.tolist() == [1, 2, 2, 4]
-    assert pd.isna(ordered.rank60.iloc[0])
-    assert ordered.rank60.iloc[1:].tolist() == [1, 1, 3]
-    assert ordered.share.iloc[1] == pytest.approx(0.60)
+    assert ordered.extended_rank.tolist() == [1, 2, 2, 4]
+    assert pd.isna(ordered.eligible_rank.iloc[0])
+    assert ordered.eligible_rank.iloc[1:].tolist() == [1, 1, 3]
+    np.testing.assert_allclose(ordered.share.iloc[:3], [0.445, 0.45, 0.455])
+    np.testing.assert_allclose(ordered.margin, 1.96)
     assert report.ranking(ordered, unique=True)["Total"].tolist() == [10.0, 10.0]
     assert report.ranking(ordered, eligible=False, unique=True)["Total"].tolist() == [12.0, 10.0]
+    sample.loc[0, ["off_poss", "def_poss"]] = [20, 19]
+    sample.loc[1, ["off_poss", "def_poss", "ranking_eligible"]] = [20, 20, False]
+    ordered = report.ranked(sample)
+    assert pd.isna(ordered.extended_rank.iloc[0]) and pd.isna(ordered.year_rank.iloc[0])
+    assert report.ranking(ordered, eligible=False)["Total"].tolist() == [10.0, 10.0, 8.0]
+    assert report.additional_seasons(ordered)["Total"].tolist() == [10.0]
+    assert report.annual_leaders(ordered, 2001, 2002).loc[2001, ("20 %", "Jugador")] == "B"
+
+
+@pytest.mark.data
+def test_playoffs_1998_match_independent_transfer_errors(gold, monkeypatch):
+    """Réplica de Claude con el ajuste congelado al cierre de la regular de 1998."""
+    monkeypatch.setattr(rapm, "YEARS", range(1997, 1999))
+    with threadpool_limits(1, user_api="blas"):
+        _, scores = model.measure(gold)
+    expected = {
+        "pure": [46121651.151942104, 44296245.96425073, 11514.292411847473],
+        "blend": [46103755.56861456, 44277178.70902366, 11312.54032836182],
+        "closing": [46099072.37112185, 44279341.89460142, 11354.895155487198],
+        "previous": [46099783.25725191, 44234441.77807295, 11985.380494475288],
+        "combined": [46106415.4884878, 44255634.393412486, 11632.756155641368],
+    }
+    assert scores.season.eq(1998).all() and scores.target.eq("playoffs").all()
+    errors = scores.set_index("model", verify_integrity=True)[["sse", "within_sse", "margin_sse"]]
+    assert set(errors.index) == set(expected)
+    np.testing.assert_allclose(errors.loc[list(expected)], list(expected.values()), rtol=1e-9)
 
 
 @pytest.mark.data
@@ -106,5 +134,5 @@ def test_combined_2023_matches_independent_reference_and_defensive_sign(gold):
     assert row.off_rapm == pytest.approx(8.398588, abs=1e-6)
     assert row.def_rapm == pytest.approx(3.794724, abs=1e-6)
     assert row.rapm_posterior_sd == pytest.approx(1.7249184, abs=1e-6)
-    assert not row.ranking_eligible
+    assert row.ranking_eligible
     assert row.off_poss == 4809 and row.def_poss == 4766

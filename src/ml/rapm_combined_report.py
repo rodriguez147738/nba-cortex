@@ -7,8 +7,11 @@ import pandas as pd
 from src.common import paths
 from src.ml.rapm import SEED
 from src.ml.rapm_combined import OUTPUT
-from src.ml.schemas import COMBINED, COMBINED_METRICS
+from src.ml.schemas import COMBINED, COMBINED_METRICS, COMBINED_RANKING_SHARE
 
+EXTENDED_SHARE = 0.20
+MAIN_LABEL = f"{COMBINED_RANKING_SHARE * 100:.0f} %"
+EXTENDED_LABEL = f"{EXTENDED_SHARE * 100:.0f} %"
 PLAYERS = ("jamesle01", "jordami01", "onealsh01", "curryst01", "jokicni01", "antetgi01")
 LABELS = {
     "pure": "Puro",
@@ -25,10 +28,11 @@ def ranked(players):
     data["exposure"] = (data.off_poss + data.def_poss) / 2
     data["share"] = data.exposure / data.team_poss
     data["margin"] = 1.96 * data.rapm_posterior_sd
-    data["all_rank"] = data.rapm.rank(method="min", ascending=False).astype(int)
+    extended = data.rapm.where(data.share >= EXTENDED_SHARE)
+    data["extended_rank"] = extended.rank(method="min", ascending=False).astype("Int64")
     eligible = data.rapm.where(data.ranking_eligible)
-    data["rank60"] = eligible.rank(method="min", ascending=False).astype("Int64")
-    data["year_rank"] = data.groupby("season").rapm.rank(method="min", ascending=False).astype(int)
+    data["eligible_rank"] = eligible.rank(method="min", ascending=False).astype("Int64")
+    data["year_rank"] = extended.groupby(data.season).rank(method="min", ascending=False).astype("Int64")
     return data
 
 
@@ -46,8 +50,8 @@ def load():
 def table(rows):
     sample = rows.assign(percentage=100 * rows.share)
     columns = {
-        "rank60": "Puesto ≥60 %",
-        "all_rank": "Sin filtro",
+        "eligible_rank": f"Puesto ≥{MAIN_LABEL}",
+        "extended_rank": f"Puesto ≥{EXTENDED_LABEL}",
         "player_name": "Jugador",
         "season": "Año",
         "main_team_abbr": "Equipo",
@@ -56,33 +60,37 @@ def table(rows):
         "rapm": "Total",
         "margin": "± 95 %",
         "percentage": "Exp. (%)",
-        "year_rank": "Anual sin filtro",
+        "year_rank": f"Anual ≥{EXTENDED_LABEL}",
     }
     return sample[list(columns)].rename(columns=columns).round(2).reset_index(drop=True)
 
 
 def ranking(data, *, eligible=True, unique=False, n=15):
-    rows = data.loc[data.ranking_eligible] if eligible else data
+    rows = data.loc[data.ranking_eligible if eligible else data.extended_rank.notna()]
     if unique:
         rows = rows.drop_duplicates("player_id")
     return table(rows.head(n))
 
 
-def peaks(data, eligible=False):
+def additional_seasons(data, n=10):
+    """Temporadas que solo aparecen al ampliar el ranking."""
+    return ranking(data.loc[~data.ranking_eligible], eligible=False, n=n)
+
+
+def peaks(data, eligible=True):
     selected = data.loc[data.player_id.isin(PLAYERS)]
-    if eligible:
-        selected = selected.loc[selected.ranking_eligible]
+    selected = selected.loc[selected.ranking_eligible if eligible else selected.extended_rank.notna()]
     return table(selected.drop_duplicates("player_id"))
 
 
 def annual_leaders(data, start, end):
-    sample = data.loc[data.season.between(start, end)]
+    sample = data.loc[data.season.between(start, end) & data.extended_rank.notna()]
 
     def leaders(rows):
         return rows.drop_duplicates("season").set_index("season")[["player_name", "rapm", "mp"]]
 
     return (
-        pd.concat({"Mínimo 60 %": leaders(sample[sample.ranking_eligible]), "Sin filtro": leaders(sample)}, axis=1)
+        pd.concat({MAIN_LABEL: leaders(sample[sample.ranking_eligible]), EXTENDED_LABEL: leaders(sample)}, axis=1)
         .sort_index()
         .rename(columns={"player_name": "Jugador", "rapm": "Total", "mp": "Minutos"})
         .round(2)
@@ -98,7 +106,7 @@ def careers(data):
     fig.suptitle("Impacto por 100 posesiones frente a la media de cada liga", fontsize=16)
     for ax, player in zip(axes.flat, PLAYERS, strict=True):
         frame = data.loc[data.player_id.eq(player)].set_index("season")
-        best = frame.rapm.idxmax()
+        best = frame.loc[frame.ranking_eligible, "rapm"].idxmax()
         annual = frame.reindex(range(1997, 2027))
         ax.fill_between(
             annual.index, annual.rapm - annual.margin, annual.rapm + annual.margin, color="#99c8ee", alpha=0.38
@@ -118,7 +126,7 @@ def careers(data):
         ax.tick_params(labelbottom=True, labelsize=9)
     handles = [
         Line2D([], [], marker="o", mfc=color, mec="#146487", linestyle="none", label=label)
-        for color, label in [("#146487", "Alcanza el 60 %"), ("white", "Por debajo del 60 %")]
+        for color, label in [("#146487", f"Alcanza el {MAIN_LABEL}"), ("white", f"Por debajo del {MAIN_LABEL}")]
     ]
     fig.legend(handles=handles, ncol=2, loc="outside lower center", frameon=False)
     return fig

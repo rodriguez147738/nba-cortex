@@ -443,7 +443,7 @@ son [−0,126, −0,065] y [−0,111, −0,067] % (2.000 remuestreos, semilla 42
 El menor RMSE del margen en playoffs corresponde a la mezcla simple (13,337 puntos).
 Véase `notebooks/ml_rapm_informed.ipynb`.
 
-### T-55 · RAPM combinado de cierre
+### T-56 · RAPM combinado de cierre
 
 `python -m src.ml.rapm_combined` genera dos Parquet en `data/ml/rapm_combined/` a partir
 de Gold en solo lectura. Los dos llevan `model_version = rapm-combined-v1`. T-39 y T-51
@@ -474,12 +474,25 @@ Se excluyen los playoffs y el play-in del ajuste.
 - `rapm_posterior_sd` propaga el centrado y la covarianza entre ataque y defensa
   como en T-39. El margen de 1,96 veces esa desviación es condicional a la previa
   y a α. Omite la incertidumbre del BPM, que comparte partidos con el ajuste.
-  Con pocos minutos, un BPM extremo puede dominar la estimación.
+  La auditoría independiente estima que la varianza real es unas 1,20 veces la
+  declarada. El margen del 95 % resulta optimista, especialmente con pocos minutos.
 - `team_poss` es la media de posesiones por equipo en los partidos admitidos.
-  `ranking_eligible` indica si `(off_poss + def_poss) / 2 >= 0.60 * team_poss`.
-  El mínimo solo filtra la presentación. Se conservan las 14.568 filas y se
-  muestran también los puestos sin mínimo. Hay 1.860 filas por encima del corte
-  o justo en él.
+  `ranking_eligible` indica si `(off_poss + def_poss) / 2 >= 0.45 * team_poss`.
+  El mínimo solo filtra la presentación. Se conservan las 14.568 filas. El ranking
+  principal incluye 4.344 temporadas individuales y la vista ampliada exige al
+  menos un 20 % (8.809 filas). El RAPM puro de T-39 mantiene el 60 %.
+
+El 45 % equivale aproximadamente a incluir a los cinco jugadores con mayor
+participación por equipo. En la auditoría con mitades aleatorias y BPM estimado
+por mitad, la correlación fue 0,88 al exigir el 45 % y 0,89 al exigir el 60 %.
+Entre los 20 primeros de cada año de la vista ampliada, el corte del 60 %
+excluía al 25 % en 1997–2005 y al 53 % en 2016–2026.
+
+Los puestos entre épocas son orientativos. Al contrastar con la otra mitad de
+la temporada, la pendiente fue 1,24 en 1997–2005 y 0,95 en 2016–2026. La escala
+comprime las diferencias en el primer periodo y las amplía ligeramente en el
+último. Se mantiene la escala original porque normalizar el BPM por temporada
+no mejoró la predicción en la auditoría.
 
 #### Validación · `validation.parquet` (Pandera `COMBINED_METRICS`)
 

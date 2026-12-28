@@ -184,6 +184,7 @@ INFORMED_METRICS = pa.DataFrameSchema(
 
 COMBINED_VERSION = "rapm-combined-v1"
 COMBINED_ALPHA = 7000
+COMBINED_RANKING_SHARE = 0.45
 
 COMBINED = pa.DataFrameSchema(
     {
@@ -209,7 +210,7 @@ COMBINED = pa.DataFrameSchema(
         pa.Check(lambda d: (d.off_rapm + d.def_rapm - d.rapm).abs().lt(1e-9)),
         pa.Check(lambda d: _centered(d, "off") and _centered(d, "def")),
         pa.Check(lambda d: d.groupby("season").team_poss.nunique().eq(1).all()),
-        pa.Check(lambda d: d.ranking_eligible == ((d.off_poss + d.def_poss) / 2 >= RAPM_RANKING_SHARE * d.team_poss)),
+        pa.Check(lambda d: d.ranking_eligible == ((d.off_poss + d.def_poss) / 2 >= COMBINED_RANKING_SHARE * d.team_poss)),
     ],
     unique=["season", "player_id"], strict=True, ordered=True,
 )

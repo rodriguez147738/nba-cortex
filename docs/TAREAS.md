@@ -57,9 +57,9 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-47 | Quintetos de los once partidos de 2019-20 que `PlayByPlay.parquet` de Eoin no trae bien (nueve cortados a medias, entre ellos el quinto Boston-Miami de la final del Este, `0041900305`; uno con los cambios mal anotados, y el play-in Portland-Memphis, que no está): `src/ingestion/download_nba_pbp.py` baja su jugada a jugada de stats.nba.com y `lineup_stints` lo usa en lugar del de Eoin. Los once pasan las dos validaciones, y ya hay quintetos de los 2.440 partidos de playoffs desde 1997. Además, queda escrito que para comparar series (F8) se usan todos los partidos de playoffs, también los 8 que no pasan las validaciones | F8 | Claude | Codex | hecha (PR #21) |
 | T-39 | RAPM por temporada desde 1997: regresión ridge sobre `fact_lineup_stint`, en `data/ml/rapm/`; señal adicional para la importancia por serie y los jugadores similares | F7, F8 | Codex | Claude | hecha (PR #26) |
 | T-51 | Estimar el RAPM con información previa de BPM y de la temporada anterior. Conservar el RAPM puro de T-39 como referencia | F7, F8 | Codex | Claude | hecha (PR #28) |
-| T-55 | RAPM combinado de cierre con BPM actual, BPM y RAPM puro anteriores. Validación y clasificación histórica desde 1997 | F7, F8 | Codex | Claude | en revisión (Claude) |
+| T-56 | RAPM combinado de cierre con BPM actual, BPM y RAPM puro anteriores. Validación y clasificación histórica desde 1997 | F7, F8 | Codex | Claude | en revisión (Claude) |
 | T-52 | Evaluar la señal de ausencias en el simulador y compararla con v5.1 y con la PR #15 sobre los mismos partidos | F1, F6 | Codex | Claude | pendiente |
-| T-53 | Si se publica el ranking de RAPM en la API o la web, explicar el mínimo del 60 % de las posesiones medias por equipo y permitir consultar a los excluidos. En 2023, Jokić quedó a 88 posesiones del corte | F4 | Claude | Codex | pendiente |
+| T-53 | Si se publica el ranking de RAPM en la API o la web, explicar los mínimos de participación sobre las posesiones medias por equipo (45 % en el combinado, 20 % en la vista ampliada y 60 % en el puro) y permitir consultar a los excluidos | F4 | Claude | Codex | pendiente |
 
 ## Fase 3 — What-if, similares y entrega (15 – 28 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |

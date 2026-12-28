@@ -1,4 +1,4 @@
-"""T-55. Regenerar con python -m src.ml.rapm_combined. Solo necesita Gold en lectura."""
+"""T-56. Regenerar con python -m src.ml.rapm_combined. Solo necesita Gold en lectura."""
 
 from dataclasses import dataclass
 
@@ -14,8 +14,8 @@ from src.ml.schemas import (
     COMBINED,
     COMBINED_ALPHA,
     COMBINED_METRICS,
+    COMBINED_RANKING_SHARE,
     COMBINED_VERSION,
-    RAPM_RANKING_SHARE,
 )
 
 OUTPUT = paths.DATA_DIR / "ml" / "rapm_combined"
@@ -48,6 +48,11 @@ class SeasonFit:
     comparisons: dict[str, pd.DataFrame]
 
 
+def ranking_eligible(off_poss, def_poss, team_poss):
+    """Compara la exposición media de ambos lados con el mínimo de la temporada."""
+    return (off_poss + def_poss) / 2 >= team_poss * COMBINED_RANKING_SHARE
+
+
 def fit(data, year, current_bpm, last_bpm, last_pure):
     """Un único ajuste para cada jugador de la liga, también si ha cambiado de equipo."""
     stats = rapm._cross_products(data.x, data.y, data.weight)
@@ -62,7 +67,7 @@ def fit(data, year, current_bpm, last_bpm, last_pure):
         def_prior=mean[1],
         has_previous_rapm=players.index.isin(last_pure.index),
         team_poss=team_poss,
-        ranking_eligible=(players.off_poss + players.def_poss) / 2 >= team_poss * RAPM_RANKING_SHARE,
+        ranking_eligible=ranking_eligible(players.off_poss, players.def_poss, team_poss),
     )
     # La siguiente temporada hereda el ajuste puro de T-39. Nunca se realimenta el combinado.
     pure = _parts(data, stats, informed.PURE, np.zeros_like(mean))
