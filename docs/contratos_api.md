@@ -106,22 +106,23 @@ validación, su SQL parametrizado y Gold en solo lectura: no hay SQL en el servi
 | `player_career(player_id, season_type)` | `/players/{player_id}` | la carrera y una línea por temporada con 16 datos; `season_complete` de la última |
 | `player_season_stats(player_id, season, season_type)` | `/players/{player_id}` | todas las estadísticas de una temporada, con `season_complete` |
 | `games_on_date(date)` | `/games` | sin partidos ese día, los días más cercanos con partidos; después del último día cargado, error (no se sabe si los hubo) |
-| `game_box_score(game_id)` | `/games/{game_id}` | hasta 1996, un aviso (`note`): parte de los 0 de la fuente son datos que no se registraron (T-51) |
+| `game_box_score(game_id)` | `/games/{game_id}` | hasta 1996, un aviso (`note`): los minutos a 0 de quien tiene puntos no se registraron y, hasta 1983, tampoco lo que tiene a 0 todo un equipo (T-51) |
 | `champions()` | `/seasons` | campeón y final de cada temporada |
 | `season_standings(season)` | `/seasons/{season}` | |
 | `team_season(team_abbr, season)` | `/teams/{team_abbr}/{season}` | |
 | `season_leaders(season, stat, per, season_type, limit=10)` | `/leaders/{season}` | máximo 50; con `season_complete` |
 | `playoff_bracket(season)` | `/playoffs/{season}` | series sin sus partidos |
 | `playoff_series(series_id)` | `/playoffs/{season}` y `/playoffs/series/{series_id}/players` | los partidos y los promedios de una serie |
-| `playoff_odds(season, from_game)` | `/playoffs/{season}/odds` | `p_win` por el nombre de la ronda |
-| `award_winners(award, season)` | `/award-winners` | al menos uno de los dos; sin `season`, sin votos ni 2.º y 3.º |
-| `season_selections(kind, season)` | `/selections/{kind}` | sin la navegación entre temporadas |
+| `playoff_odds(season, from_game)` | `/playoffs/{season}/odds` | `p_win` por el nombre de la ronda; en 1954, aviso (`note`): en la liguilla es la probabilidad de pasar de fase |
+| `award_winners(award, season)` | `/award-winners` | al menos uno de los dos; sin `season`, sin votos ni 2.º y 3.º; con mejores novatos de antes de 1953, aviso (`note`; también en `player_profile`) |
+| `season_selections(kind, season)` | `/selections/{kind}` | sin la navegación entre temporadas; en `all_rookie` de 1989, aviso (`note`) de que falta el segundo quinteto |
 | `draft(year, round_number)` | `/draft/{season}` | se puede pedir una sola ronda (hasta 1988 eran muchas: 30.000 caracteres el de 1970) |
 
 - En todas: sin `franchise_id` ni `nba_person_id` (ninguna herramienta los pide) y con cuatro decimales, para ocupar
   menos contexto. Los nombres de los campos son los de la API.
 - Un `404`, `422` o `503` de la API llega al modelo como error de la herramienta, con su motivo; de un `500` solo sabe
-  que ha fallado.
+  que ha fallado. Si los argumentos no son válidos, el error dice cuál y por qué, sin repetir lo que se envió: ni valores
+  ni nombres de argumentos inventados (podrían colar instrucciones en la respuesta).
 - `award_ranking` (MVP y DPOY sin votantes, T-20 y T-21) y `series_importance` (T-22) se añaden cuando exista su ruta en
   la API. RAG solo sobre el glosario y las notas de datos (T-24).
 

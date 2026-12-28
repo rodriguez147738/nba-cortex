@@ -14,8 +14,9 @@ from typing import Annotated, Any, Literal
 
 import httpx2
 from fastmcp import Context, FastMCP
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.lifespan import lifespan
+from fastmcp.server.middleware import Middleware
 from pydantic import Field
 
 from src.api.main import PREFIX, create_app
@@ -41,10 +42,22 @@ Estadísticas históricas de la NBA y la BAA desde la temporada 1946-47 (sin la 
   de toda la historia, contratos…), dilo en vez de completarlo de memoria.
 """
 
-# en el box score de un partido la fuente pone 0 en parte de lo que no se registró (T-51); playoff_series ya da null
-OLD_BOX_SCORE = ("Partido antiguo: un 0 puede ser un dato que no se registró. Es así en los minutos de quien tiene puntos, y "
-                 "en una estadística en la que todo un equipo está a 0 o su total es null. No lo cuentes como un cero real.")
-OLD_BOX_SCORE_UNTIL = 1996
+# Salvedades que van en la respuesta (`note`), solo cuando se aplican: el modelo las tiene delante al redactar.
+# En el box score de un partido la fuente pone 0 en parte de lo que no se registró (T-51; playoff_series ya da null).
+# Última temporada en la que pasa: en los minutos, 1996; en una estadística de todo un equipo, 1983 (desde 1984 no hay
+# equipos a 0, salvo casos sueltos que son reales: Indiana, 0 robos en un partido de los playoffs de 1995)
+NO_MINUTES_UNTIL, TEAM_ZEROS_UNTIL = 1996, 1983
+NO_MINUTES = "Si un jugador tiene puntos y 0 minutos, es que sus minutos no se registraron."
+TEAM_ZEROS = ("Si todo un equipo está a 0 en tiros intentados, rebotes, asistencias, robos, pérdidas o faltas (en tapones, "
+              "si tampoco tiene robos), lo más probable es que esa estadística no se registrara en este partido: no lo "
+              "des por un cero real.")
+FIRST_OFFICIAL_ROOKIE = 1953
+EARLY_ROOKIES = ("Los mejores novatos de antes de 1953 son los que recoge Basketball-Reference: la NBA todavía no entregaba "
+                 "ese premio.")
+ROUND_ROBIN = ("Round Robin fue una liguilla de dos grupos de tres: su probabilidad es la de pasar de fase (los dos primeros "
+               "de cada grupo), no la de ganar el grupo.")
+MISSING_ROOKIES_SEASON = 1989
+MISSING_ROOKIES = "Falta el segundo quinteto de esta temporada: existió, pero no está en los datos."
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 
@@ -89,6 +102,24 @@ def error_text(response: httpx2.Response) -> str:
     return "; ".join(e["msg"] for e in detail)  # sin el nombre del parámetro: aquí puede llamarse de otra forma
 
 
+class ShortArgumentErrors(Middleware):
+    """Una llamada mal hecha: qué argumento falla y por qué, sin repetir nada de lo que se envió. El mensaje de Pydantic
+    copia nombres y valores: serviría para colar instrucciones en la respuesta de una herramienta, y crece con ellos."""
+
+    async def on_call_tool(self, context, call_next):
+        try:
+            return await call_next(context)
+        except NotFoundError:
+            raise ToolError("No existe esa herramienta") from None
+        except ValidationError as error:
+            errors = error.__cause__.errors(include_url=False, include_input=False, include_context=False)
+            known = [e for e in errors if e["type"] != "unexpected_keyword_argument"]
+            reasons = [f"{e['loc'][0]}: {e['msg']}" for e in known]
+            if len(known) < len(errors):
+                reasons.append("hay argumentos que esta herramienta no admite")
+            raise ToolError("Argumentos no válidos. " + "; ".join(reasons)) from None
+
+
 async def fetch(ctx: Context, path: str, **params: Any) -> dict[str, Any]:
     """GET a la API; los errores vuelven al modelo como ToolError, para que corrija la llamada."""
     api: httpx2.AsyncClient = ctx.lifespan_context["api"]
@@ -96,6 +127,10 @@ async def fetch(ctx: Context, path: str, **params: Any) -> dict[str, Any]:
     if response.status_code != 200:
         raise ToolError(error_text(response))
     return slim(response.json())
+
+
+def has_early_rookie(awards: list[dict[str, Any]]) -> bool:
+    return any(a["award"] == "roy" and a["season"] < FIRST_OFFICIAL_ROOKIE for a in awards)
 
 
 async def is_complete(ctx: Context, season: int) -> bool:
@@ -119,7 +154,8 @@ async def player_profile(ctx: Context, player_id: PlayerId) -> dict[str, Any]:
     Finales y anillos (`championships`). Puede faltar algún anillo de quien no jugó en esos playoffs: solo constan desde
     1997, y los inactivos, de 2007 a 2023. Sin estadísticas: están en player_career y player_season_stats."""
     detail = await fetch(ctx, f"/players/{player_id}")
-    return {k: v for k, v in detail.items() if k not in ("seasons", "career")}
+    note = {"note": EARLY_ROOKIES} if has_early_rookie(detail["awards"]) else {}
+    return {**note, **{k: v for k, v in detail.items() if k not in ("seasons", "career")}}
 
 
 async def player_career(ctx: Context, player_id: PlayerId, season_type: SeasonType = "regular") -> dict[str, Any]:
@@ -175,10 +211,13 @@ async def games_on_date(
 
 
 async def game_box_score(ctx: Context, game_id: GameId) -> dict[str, Any]:
-    """Un partido completo: marcador, estadísticas de los dos equipos (`teams`) y de cada jugador (`players`), y quién
-    no jugó y por qué (`absences`, desde 1997). En los partidos antiguos trae un aviso (`note`): tenlo en cuenta."""
+    """Un partido: marcador, estadísticas de los dos equipos (`teams`) y de cada jugador (`players`), y quién no jugó
+    (`absences`, desde 1997) y por qué, si consta (`reason`). `players` vacío: no hay estadísticas de ese partido (pasa en
+    muchos hasta 1954). En los partidos antiguos trae un aviso (`note`) sobre los ceros: tenlo en cuenta."""
     game = await fetch(ctx, f"/games/{game_id}")
-    return {**game, "note": OLD_BOX_SCORE} if game["season"] <= OLD_BOX_SCORE_UNTIL else game
+    notes = [text for text, until in ((NO_MINUTES, NO_MINUTES_UNTIL), (TEAM_ZEROS, TEAM_ZEROS_UNTIL))
+             if game["season"] <= until]
+    return {"note": " ".join(notes), **game} if notes else game
 
 
 # --- temporadas y equipos -------------------------------------------------------------------------------------------
@@ -212,9 +251,11 @@ async def season_leaders(
         season_type: SeasonType = "regular",
         limit: Annotated[int, Field(ge=1, le=50)] = 10) -> dict[str, Any]:
     """Líderes de la liga en una estadística en una temporada regular o en unos playoffs. Los promedios y las tasas
-    exigen un mínimo de partidos y, las tasas, de minutos: vienen en la respuesta (`min_games`, `min_minutes` y, en el
-    On-Off de playoffs, `min_off_minutes`), dilo si importa. En def_rtg y tov_pct lidera el valor más bajo (`ascending`).
-    Puede haber varios empatados con `rank` 1: nómbralos a todos, y no pidas `limit` 1 para saber quién lideró."""
+    exigen un mínimo de partidos (`min_games`) y, las tasas, también de minutos (`min_minutes`, salvo hasta 1951, cuando no
+    se registraban; en el On-Off de playoffs, además `min_off_minutes`). Son criterios de NBA Cortex, los mismos para
+    todas las épocas: en temporadas antiguas el líder oficial puede ser otro. En def_rtg y tov_pct lidera el valor más
+    bajo (`ascending`). Puede haber varios empatados con `rank` 1: nómbralos a todos, y no pidas `limit` 1 para saber
+    quién lideró."""
     leaders = await fetch(ctx, f"/leaders/{season}", stat=stat.value, per=per, season_type=season_type, limit=limit)
     return {"season_complete": await is_complete(ctx, season), **leaders}
 
@@ -243,13 +284,14 @@ async def playoff_odds(
             pattern=r"^\d{10}$", description="Simular desde el día de este partido, contando lo jugado hasta el día "
                                              "anterior (un game_id de `cutoffs`). Sin él, desde el inicio de los "
                                              "playoffs")] = None) -> dict[str, Any]:
-    """Probabilidades del simulador de playoffs de NBA Cortex: la de cada equipo de ganar cada ronda (`p_win`, por el
+    """Probabilidades del simulador de playoffs de NBA Cortex: la de cada equipo de superar cada ronda (`p_win`, por el
     nombre de la ronda; la de la última es la de ser campeón), de más a menos favorito. `null`: entró exento en una ronda
     posterior. Son una estimación del modelo con lo que se sabía antes de jugar, no el resultado real: ese está en
     playoff_bracket."""
     odds = await fetch(ctx, f"/playoffs/{season}/odds", from_game=from_game)
     rounds = [r["round_name"] for r in odds.pop("rounds")]
-    return {**odds, "teams": [{**t, "p_win": dict(zip(rounds, t["p_win"], strict=True))} for t in odds["teams"]]}
+    note = {"note": ROUND_ROBIN} if "Round Robin" in rounds else {}
+    return {**note, **odds, "teams": [{**t, "p_win": dict(zip(rounds, t["p_win"], strict=True))} for t in odds["teams"]]}
 
 
 # --- premios, selecciones y draft -----------------------------------------------------------------------------------
@@ -259,18 +301,19 @@ async def award_winners(
                                                              "defensor), roy (novato), smoy (sexto hombre), mip (más "
                                                              "mejorado) o clutch_poy")] = None,
         season: Season | None = None) -> dict[str, Any]:
-    """Ganadores reales de los premios. Con `season`, los de esa temporada, con su cuota de voto y el 2.º y el 3.º de la
-    votación (`runners_up`); solo con `award`, todos los ganadores de ese premio en la historia. Hay que dar al menos uno
-    de los dos. En un empate salen los dos ganadores."""
+    """Ganadores reales de los premios. Con `season`, los de esa temporada y, si constan, su cuota de voto y el 2.º y el
+    3.º de la votación (`runners_up`; en finals_mvp y en premios antiguos no los hay); solo con `award`, todos los
+    ganadores de ese premio en la historia. Hay que dar al menos uno de los dos. En un empate salen los dos ganadores."""
     if award is None and season is None:
         raise ToolError("Indica award, season o los dos")
     winners = await fetch(ctx, "/award-winners", award=award, season=season, limit=500)
+    note = {"note": EARLY_ROOKIES} if has_early_rookie(winners["items"]) else {}
     if season is None:
         winners["items"] = [pick(w, "season", "player_id", "player_name", "teams") for w in winners["items"]]
     elif not winners["items"]:
         raise ToolError(f"No consta ningún ganador{f' de {award}' if award else ''} en {season}: el premio no existía o "
                         "la temporada no ha terminado")
-    return winners
+    return {**note, **winners}
 
 
 async def season_selections(
@@ -280,7 +323,8 @@ async def season_selections(
     """Los elegidos en una temporada para los quintetos All-NBA, defensivos o de novatos (`team_number`: 1 es el primer
     quinteto), o para el All-Star (`all_star_team`; incluye bajas y sustitutos, sin distinguirlos)."""
     selections = await fetch(ctx, f"/selections/{kind}", season=season)
-    return pick(selections, "kind", "season", "groups")
+    note = {"note": MISSING_ROOKIES} if (kind, season) == ("all_rookie", MISSING_ROOKIES_SEASON) else {}
+    return {**note, **pick(selections, "kind", "season", "groups")}
 
 
 async def draft(
@@ -288,9 +332,11 @@ async def draft(
         year: Annotated[int, Field(ge=1947, le=2100, description="Año del draft (2003)")],
         round_number: Annotated[int | None, Field(ge=1, description="Solo esta ronda; sin ella, todas")] = None,
 ) -> dict[str, Any]:
-    """Elecciones del draft de un año, por ronda y número: jugador, equipo que lo recibió y universidad. Desde 1989 son
-    dos rondas; antes, hasta 21 y más de 200 elecciones, así que pide solo la ronda que interese. `player_id` es null si
-    no llegó a jugar en la NBA o aún no tiene ficha."""
+    """Elecciones del draft de un año, por ronda y número: jugador, equipo que lo eligió y universidad. El equipo pudo
+    traspasarlo después (Luka Dončić sale con ATL y debutó con DAL). Los números son los de Basketball-Reference: en algún
+    draft antiguo no coinciden con el oficial de la NBA, que es el de player_profile. Desde 1989 son dos rondas; antes,
+    hasta 21 y más de 200 elecciones, así que pide solo la ronda que interese. `player_id` es null si no llegó a jugar en
+    la NBA o aún no tiene ficha."""
     picks = (await fetch(ctx, f"/draft/{year}"))["picks"]
     chosen = [p for p in picks if round_number in (None, p["round"])]
     if not chosen:
@@ -317,7 +363,8 @@ def create_server(gold_db: Path | None = None, ml_dir: Path | None = None) -> Fa
             yield {"api": api}
 
     # mask_error_details: de un fallo inesperado, el modelo solo ve que ha fallado (ni rutas ni SQL)
-    server = FastMCP("NBA Cortex", instructions=INSTRUCTIONS, lifespan=api_client, mask_error_details=True)
+    server = FastMCP("NBA Cortex", instructions=INSTRUCTIONS, lifespan=api_client, mask_error_details=True,
+                     middleware=[ShortArgumentErrors()])
     for tool in TOOLS:
         server.tool(tool, annotations=READ_ONLY)
     return server
