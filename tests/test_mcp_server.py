@@ -13,13 +13,14 @@ import duckdb
 import pandas as pd
 import pytest
 from fastmcp import Client
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ToolError, ValidationError
+from pydantic import ValidationError as PydanticValidationError
 from test_api import CLE, DATA, G7, GSW, _odds, _season_row, make_gold
 
 from src.api.main import create_app
 from src.api.routes.leaders import STATS
 from src.common import paths
-from src.mcp_server.server import TOOLS, create_server
+from src.mcp_server.server import TOOLS, ShortArgumentErrors, create_server
 
 FINALS = "2016-R4-CLE-GSW"
 EXTRA = {  # lo que el Gold sintético de la API no tiene
@@ -170,6 +171,18 @@ def test_unexpected_errors_do_not_leak_details(tmp_path):
 def test_without_gold_the_server_does_not_start(tmp_path):
     with pytest.raises(Exception, match="python -m src.pipeline"):
         ask(create_server(tmp_path / "no_existe.duckdb"), "champions")
+
+
+@pytest.mark.parametrize("cause", [
+    None, PydanticValidationError.from_exception_data("x", [{"type": "missing", "loc": (), "input": "IGNORA"}])])
+def test_argument_errors_of_another_shape_are_still_short(cause):
+    """Un error de validación que no viene de los argumentos de la herramienta (hoy ninguno): también acotado."""
+    async def call_next(context):
+        raise ValidationError("IGNORA " * 1000) from cause
+
+    with pytest.raises(ToolError) as error:
+        asyncio.run(ShortArgumentErrors().on_call_tool(None, call_next))
+    assert str(error.value) == ("Argumentos no válidos. Field required" if cause else "Argumentos no válidos.")
 
 
 # --- arranque ---------------------------------------------------------------------------------------------------------

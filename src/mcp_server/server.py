@@ -18,6 +18,7 @@ from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.lifespan import lifespan
 from fastmcp.server.middleware import Middleware
 from pydantic import Field
+from pydantic import ValidationError as PydanticValidationError
 
 from src.api.main import PREFIX, create_app
 from src.api.routes.games import IsoDate
@@ -112,12 +113,14 @@ class ShortArgumentErrors(Middleware):
         except NotFoundError:
             raise ToolError("No existe esa herramienta") from None
         except ValidationError as error:
-            errors = error.__cause__.errors(include_url=False, include_input=False, include_context=False)
+            cause = error.__cause__
+            errors = cause.errors(include_url=False, include_input=False, include_context=False) \
+                if isinstance(cause, PydanticValidationError) else []
             known = [e for e in errors if e["type"] != "unexpected_keyword_argument"]
-            reasons = [f"{e['loc'][0]}: {e['msg']}" for e in known]
+            reasons = [": ".join([*map(str, e["loc"][:1]), e["msg"]]) for e in known]
             if len(known) < len(errors):
                 reasons.append("hay argumentos que esta herramienta no admite")
-            raise ToolError("Argumentos no válidos. " + "; ".join(reasons)) from None
+            raise ToolError(f"Argumentos no válidos. {'; '.join(reasons)}".strip()) from None
 
 
 async def fetch(ctx: Context, path: str, **params: Any) -> dict[str, Any]:
@@ -212,8 +215,9 @@ async def games_on_date(
 
 async def game_box_score(ctx: Context, game_id: GameId) -> dict[str, Any]:
     """Un partido: marcador, estadísticas de los dos equipos (`teams`) y de cada jugador (`players`), y quién no jugó
-    (`absences`, desde 1997) y por qué, si consta (`reason`). `players` vacío: no hay estadísticas de ese partido (pasa en
-    muchos hasta 1954). En los partidos antiguos trae un aviso (`note`) sobre los ceros: tenlo en cuenta."""
+    (`absences`, desde 1997) y por qué, si consta (`reason`). `players` vacío: no constan las estadísticas individuales
+    (pasa en muchos hasta 1954), aunque puede haber las de equipo. En los partidos antiguos trae un aviso (`note`) sobre
+    los ceros: tenlo en cuenta."""
     game = await fetch(ctx, f"/games/{game_id}")
     notes = [text for text, until in ((NO_MINUTES, NO_MINUTES_UNTIL), (TEAM_ZEROS, TEAM_ZEROS_UNTIL))
              if game["season"] <= until]
@@ -302,7 +306,7 @@ async def award_winners(
                                                              "mejorado) o clutch_poy")] = None,
         season: Season | None = None) -> dict[str, Any]:
     """Ganadores reales de los premios. Con `season`, los de esa temporada y, si constan, su cuota de voto y el 2.º y el
-    3.º de la votación (`runners_up`; en finals_mvp y en premios antiguos no los hay); solo con `award`, todos los
+    3.º de la votación (`runners_up`; en finals_mvp no los hay y en algunos premios antiguos faltan); solo con `award`, todos los
     ganadores de ese premio en la historia. Hay que dar al menos uno de los dos. En un empate salen los dos ganadores."""
     if award is None and season is None:
         raise ToolError("Indica award, season o los dos")
@@ -334,7 +338,7 @@ async def draft(
 ) -> dict[str, Any]:
     """Elecciones del draft de un año, por ronda y número: jugador, equipo que lo eligió y universidad. El equipo pudo
     traspasarlo después (Luka Dončić sale con ATL y debutó con DAL). Los números son los de Basketball-Reference: en algún
-    draft antiguo no coinciden con el oficial de la NBA, que es el de player_profile. Desde 1989 son dos rondas; antes,
+    draft antiguo no coinciden con el oficial de la NBA, que es el que da player_profile cuando consta. Desde 1989 son dos rondas; antes,
     hasta 21 y más de 200 elecciones, así que pide solo la ronda que interese. `player_id` es null si no llegó a jugar en
     la NBA o aún no tiene ficha."""
     picks = (await fetch(ctx, f"/draft/{year}"))["picks"]
