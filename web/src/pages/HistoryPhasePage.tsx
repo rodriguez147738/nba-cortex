@@ -42,6 +42,7 @@ function RecordCard({ phase, scope, stat, records, tied }: CardProps) {
           </li>
         ))}
       </ol>
+      {records.length === 0 && <p className="record-tied">No hay datos de esta estadística.</p>}
       {tied > 0 && <p className="record-tied">{tiedNote(scope, tied)}</p>}
       <Link className="more" to={to.history(phase, { scope, stat })}
         aria-label={`Ver la lista completa de ${label.toLowerCase()}`}>Ver la lista completa</Link>
@@ -143,7 +144,7 @@ function gameColumns(stat: HistoryStat): Column<GameHigh>[] {
 
 function listNote(page: CareerLeadersPage | SeasonHighsPage | GameHighsPage, scope: Scope, phase: Phase,
   stat: HistoryStat): string {
-  if ('complete_since' in page) return `Las ${int(page.total)} mejores marcas en un partido. ${gameNote(stat, page.complete_since)}`
+  if ('complete_since' in page) return `Las ${int(page.total)} mejores marcas en un partido. ${gameNote(phase, stat, page.complete_since)}`
   if (scope === 'season') return `Los ${int(page.total)} mejores promedios de una temporada. ${seasonNote(phase, page.since)}`
   return `Total de toda su carrera en la NBA y la BAA, sin contar la ABA. ${careerNote(stat, page.since)}`
 }
@@ -183,7 +184,7 @@ function RecordList({ phase, scope, stat, offset }: { phase: Phase; scope: Scope
         {(page) => (
           <>
             <p className="section-note">{listNote(page, scope, phase, stat)}</p>
-            {page.items.length === 0 ? (
+            {page.total === 0 ? <p className="status empty">No hay datos de esta estadística.</p> : page.items.length === 0 ? (
               <p className="status empty">
                 La lista no llega hasta el puesto {int(offset + 1)}: tiene {int(page.total)}.{' '}
                 <Link to={to.history(phase, { scope, stat })}>Volver al principio</Link>

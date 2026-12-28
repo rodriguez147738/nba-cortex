@@ -664,8 +664,8 @@ class GameHigh(BaseModel):
 
 
 class GameHighsPage(RecordsPage[GameHigh]):
-    complete_since: int = Field(description="Primera temporada desde la que la estadística consta en todos los "
-                                            "partidos: antes puede faltar alguna marca")
+    complete_since: int = Field(description="Primera temporada, de esa fase, desde la que la estadística consta en todos "
+                                            "los partidos, menos uno o dos: antes puede faltar alguna marca")
 
 
 class GameHighsSummary(BaseModel):

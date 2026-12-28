@@ -1,6 +1,6 @@
 // Históricos: qué récords hay (de toda la carrera, en una temporada o en un partido), en qué orden y cómo se leen.
 import type { CareerLeader, CareerStat, GameHigh, GameStat, SeasonHigh, SeasonStat } from '../api/types.gen'
-import { int, num, seasonLabel, signed } from './format'
+import { clock, int, num, seasonLabel, signed } from './format'
 import { parseOffset } from './routes'
 
 /** Temporada regular o playoffs: los históricos nunca los mezclan. */
@@ -126,11 +126,12 @@ export function recordKey(r: HistoryRecord): string {
 }
 
 /**
- * Los promedios, con dos decimales (con uno parecerían empatados algunos que no lo están); el +/-, con su signo; el
- * resto, enteros (los minutos de un partido, redondeados).
+ * Los promedios, con dos decimales (con uno parecerían empatados algunos que no lo están); los minutos de un partido, con
+ * sus segundos si constan (51:16), por lo mismo; el +/-, con su signo; el resto, enteros.
  */
 export function recordValue(scope: Scope, stat: HistoryStat, value: number): string {
   if (scope === 'season') return num(value, 2)
+  if (scope === 'game' && stat === 'mp' && !Number.isInteger(value)) return clock(value)
   return stat === 'plus_minus' ? signed(value, 0) : int(value)
 }
 
@@ -163,13 +164,13 @@ export function seasonNote(phase: Phase, since: number | null): string {
 }
 
 /** Lo que hay que saber de una marca en un partido: desde cuándo consta en todos. */
-export function gameNote(stat: HistoryStat, completeSince: number): string {
+export function gameNote(phase: Phase, stat: HistoryStat, completeSince: number): string {
   const season = seasonLabel(completeSince)
   // estas dos constan en todos los partidos desde que existen
   if (stat === 'fg3') return `Hay triples desde la temporada ${season}.`
   if (stat === 'plus_minus') {
     return `Diferencia de puntos de su equipo con él en pista. Se registra desde la temporada ${season}.`
   }
-  const example = stat === 'pts' ? ', como los 63 puntos de Joe Fulks en 1949' : ''
+  const example = stat === 'pts' && phase === 'regular' ? ', como los 63 puntos de Joe Fulks en 1949' : ''
   return `De antes de la temporada ${season} no tenemos este dato de todos los partidos: puede faltar alguna marca${example}.`
 }

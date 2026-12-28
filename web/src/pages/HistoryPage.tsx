@@ -17,7 +17,9 @@ function PhaseColumn({ phase, scope }: { phase: Phase; scope: Scope }) {
     <section className="card records-column" aria-labelledby={`records-${phase}`}>
       <h2 id={`records-${phase}`}><Link to={to.history(phase, { scope })}>Récords en {phaseLabel(phase)}</Link></h2>
       <Async state={state}>
-        {(summary) => (
+        {(summary) => (summary.stats.every((s) => s.items.length === 0) ? (
+          <p className="status empty">Aún no hay récords en {phaseLabel(phase)}.</p>
+        ) : (
           <ul className="records">
             {SCOPE_STATS[scope].headline.map((stat) => {
               const page = summary.stats.find((s) => s.stat === stat)
@@ -37,7 +39,7 @@ function PhaseColumn({ phase, scope }: { phase: Phase; scope: Scope }) {
               )
             })}
           </ul>
-        )}
+        ))}
       </Async>
       <p className="actions">
         <Link className="button" to={to.history(phase, { scope })}>Ver todos los de {phaseLabel(phase)}</Link>

@@ -2,10 +2,12 @@
 playoffs. El play-in no cuenta en ninguna de las dos, como en las listas oficiales.
 
 Salen de los box scores de cada partido (NBA.com). Cada marca es de un jugador en un partido, así que un jugador puede
-repetir. De los partidos antiguos no están todos, ni con todos los datos: `complete_since` es la primera temporada desde
-la que la estadística consta en todos (o en todos menos uno o dos por temporada). Antes puede faltar alguna marca: los 63
-puntos de Joe Fulks en 1949 no están. Después solo faltan datos sueltos de algún jugador: los box scores suman al menos el
-97 % de los totales de cada temporada (la peor, 1985: Eddie Johnson, de Kansas City, no tiene ningún robo).
+repetir. De los partidos antiguos no están todos, ni con todos los datos: `complete_since` es la primera temporada, de esa
+fase, desde la que cada año faltan como mucho dos partidos sin la estadística y los box scores suman al menos el 97 % de
+los totales. Antes puede faltar alguna marca: los 63 puntos de Joe Fulks en 1949 no están. Después solo faltan datos
+sueltos de algún jugador (en 1985, Eddie Johnson, de Kansas City, no tiene ningún robo).
+
+La fuente tiene además alguna marca falsa, que no sale (`WRONG_MARKS`).
 
 Sin las faltas personales: el tope es de seis, y la fuente tiene partidos con los puntos copiados en su columna (Don Ohl,
 «23 faltas» el 22 de enero de 1963).
@@ -25,16 +27,26 @@ from src.api.schemas import GameHighsPage, GameHighsSummary
 
 router = APIRouter(tags=["históricos"])
 
-# Lista cerrada: la expresión SQL sale de aquí, nunca del cliente. Con cada una, su `complete_since` (comprobado con los
-# datos reales en tests/test_api_data.py). Los triples anotados están completos desde que existen, y con ellos los tiros
-# de dos: los puntos de cada jugador cuadran con sus canastas.
+# Lista cerrada: la expresión SQL sale de aquí, nunca del cliente. Con cada una, su `complete_since` en temporada regular
+# y en playoffs (tests/test_api_data.py los vuelve a calcular con los datos reales)
 STATS = {
-    "pts": ("b.pts", 1955), "mp": ("b.minutes", 1983), "plus_minus": ("b.plus_minus", 1997),
-    "fg": ("b.fg", 1955), "fga": ("b.fga", 1983),
-    "fg2": ("b.fg - coalesce(b.fg3, 0)", 1955), "fg2a": ("b.fga - coalesce(b.fg3a, 0)", 1984),
-    "fg3": ("b.fg3", 1980), "fg3a": ("b.fg3a", 1984), "ft": ("b.ft", 1955), "fta": ("b.fta", 1955),
-    "trb": ("b.trb", 1983), "orb": ("b.orb", 1984), "drb": ("b.drb", 1984), "ast": ("b.ast", 1983),
-    "stl": ("b.stl", 1984), "blk": ("b.blk", 1984), "tov": ("b.tov", 1984),
+    "pts": ("b.pts", 1955, 1954), "mp": ("b.minutes", 1983, 1975), "plus_minus": ("b.plus_minus", 1997, 1997),
+    "fg": ("b.fg", 1955, 1954), "fga": ("b.fga", 1983, 1962),
+    "fg2": ("b.fg - coalesce(b.fg3, 0)", 1955, 1954), "fg2a": ("b.fga - coalesce(b.fg3a, 0)", 1983, 1962),
+    "fg3": ("b.fg3", 1980, 1980), "fg3a": ("b.fg3a", 1984, 1980), "ft": ("b.ft", 1955, 1954),
+    "fta": ("b.fta", 1955, 1956), "trb": ("b.trb", 1978, 1962), "orb": ("b.orb", 1984, 1984),
+    "drb": ("b.drb", 1984, 1984), "ast": ("b.ast", 1981, 1965), "stl": ("b.stl", 1984, 1983),
+    "blk": ("b.blk", 1984, 1983), "tov": ("b.tov", 1984, 1983),
+}
+# Marcas falsas de la fuente, por estadística: (partido, jugador). A cada uno le sobra la diferencia con su total oficial
+# de la temporada, y solo cabe en ese partido: Walt Bellamy, 3 de 38 en tiros libres, suma 29 intentos de más. Los otros
+# dos casos: Cleo Hill, 2 de 50 en 20 minutos (su equipo tiró 106 veces, y sin él ya van 101), y los Lakers del
+# 0026400003, con el doble justo de intentos que de tiros libres anotados todos ellos (Baylor, 24; West, 30)
+WRONG_MARKS = {
+    "fga": [("0026100332", "hillcl01")], "fg2a": [("0026100332", "hillcl01")],
+    "fta": [("0026300167", "bellawa01"), ("0026400003", "westje01"), ("0026400003", "bayloel01"),
+            ("0046200325", "westje01")],
+    "stl": [("0028600376", "wilsoot01")], "tov": [("0028600249", "leverfa01")],
 }
 GameStat = StrEnum("GameStat", {s: s for s in STATS})
 LISTED = 500  # las que tiene cada lista: más abajo hay miles de partidos empatados
@@ -43,8 +55,10 @@ TOP = 5       # las que salen de cada estadística en el resumen
 
 def _highs(db: duckdb.DuckDBPyConnection, stat: str, season_type: str, limit: int, offset: int = 0) -> dict[str, Any]:
     """Una página de las mejores marcas. A igualdad, comparten puesto y va antes la más antigua."""
-    value, complete_since = STATS[stat]
-    marks = f"b.season_type = ? AND b.player_id IS NOT NULL AND {value} > 0"
+    value, *complete_since = STATS[stat]
+    wrong = "".join(f" AND NOT (b.game_id = '{game}' AND b.player_id = '{player}')"
+                    for game, player in WRONG_MARKS.get(stat, []))
+    marks = f"b.season_type = ? AND b.player_id IS NOT NULL AND {value} > 0{wrong}"
     best = f"""
         SELECT b.player_id, b.game_id, b.season, b.game_date, b.team_abbr, b.is_home, b.win,
                CAST({value} AS DOUBLE) AS value
@@ -64,7 +78,8 @@ def _highs(db: duckdb.DuckDBPyConnection, stat: str, season_type: str, limit: in
     total = items[0]["total"] if items else scalar(db, f"SELECT count(*) FROM ({best})", [season_type])
     same = scalar(db, f"SELECT count(*) FROM fact_player_game b WHERE {marks} AND {value} = ?",
                   [season_type, items[-1]["value"]]) if items else 0
-    return {"items": items, "total": total, "stat": stat, "season_type": season_type, "complete_since": complete_since,
+    return {"items": items, "total": total, "stat": stat, "season_type": season_type,
+            "complete_since": complete_since[season_type == "playoffs"],
             "tied_after": items[-1]["rank"] - 1 + same - offset - len(items) if items else 0}
 
 

@@ -5,12 +5,12 @@ temporada en curso tal y como esté, igual que la carrera de `/players/{player_i
 no cuenta (Julius Erving, Artis Gilmore). Cada estadística suma desde que se registra (`since`): los robos y tapones de
 quien jugó antes de 1974, solo desde ese año, como en las listas oficiales.
 
-Las victorias no están en esos totales: se cuentan en los box scores, uno por partido jugado. En los de antes de 1980
-faltan partidos (casi todos, de antes de 1960) y después, los de algún jugador suelto, así que a quien los jugó le puede
-faltar alguna: `games_missing` dice cuántos partidos suyos no tienen box score. De cada temporada nunca se cuentan más
-partidos que los de sus totales (`WINS_QUERY`): en la que está en curso, los box scores llegan más lejos; en las terminadas,
-sobre todo de 1975 a 1985, la fuente copia a veces la línea de un jugador en otro con el mismo apellido que no jugó (Clay
-Johnson, 0 minutos y los 32 puntos de Magic Johnson el 26 de noviembre de 1982).
+Las victorias no están en esos totales: se cuentan en los box scores, uno por partido jugado (`WINS_QUERY`). En los de
+antes de 1980 faltan partidos (casi todos, de antes de 1960) y después, los de algún jugador suelto, así que a quien los
+jugó le puede faltar alguna: `games_missing` dice cuántos partidos suyos no tienen box score. Se cuentan equipo a equipo,
+y nunca más partidos que los de sus totales: en la temporada en curso los box scores llegan más lejos, y los de Don
+Henriksen con Rochester en 1955 no tapan los 14 de Baltimore, que se anularon. De 1947 a 1986, además, la fuente copia a
+veces la línea de un jugador en otro con el mismo apellido que no jugó (`COPIED_LINES`).
 """
 from __future__ import annotations
 
@@ -42,28 +42,46 @@ TOP = 5  # los que salen de cada estadística en el resumen
 
 SeasonType = Annotated[Literal["regular", "playoffs"], Path(description="Temporada regular o playoffs")]
 
-# Victorias de cada carrera y partidos sin box score, contados temporada a temporada. `surplus`: los box scores que pasan
-# de los `g` partidos del jugador esa temporada; de la que está en curso, los últimos; de las terminadas, antes los que no
-# tienen minutos, como las líneas copiadas (en las más antiguas no los tiene ninguno)
-WINS_QUERY = """
-    WITH box AS (
-        SELECT player_id, season, count(*) AS played, count(*) FILTER (WHERE win) AS wins
-        FROM fact_player_game WHERE season_type = ? GROUP BY player_id, season
-    ), seasons AS (
-        SELECT s.player_id, s.season, s.g, coalesce(box.played, 0) AS played, coalesce(box.wins, 0) AS wins
-        FROM fact_player_season s LEFT JOIN box USING (player_id, season) WHERE s.season_type = ? AND s.is_season_total
-    ), surplus AS (
-        SELECT player_id, season, count(*) FILTER (WHERE win) AS wins FROM (
-            SELECT b.player_id, b.season, b.win
-            FROM fact_player_game b JOIN seasons s USING (player_id, season) JOIN dim_season d USING (season)
-            WHERE b.season_type = ? AND s.played > s.g
-            QUALIFY row_number() OVER (PARTITION BY b.player_id, b.season ORDER BY
-                d.season_complete AND coalesce(b.minutes, 0) = 0, b.game_date, b.game_id) > s.g)
-        GROUP BY player_id, season
+# Líneas copiadas de un compañero con el mismo apellido: los 32 puntos de Magic Johnson, también en Clay Johnson, con 0
+# minutos, el 26 de noviembre de 1982. Los mismos puntos y tiros en los dos, y su equipo suma justo esos puntos de más. La
+# copia es la que no tiene minutos; si los tienen los dos (o ninguno), la de a quien le sobran más puntos esa temporada.
+COPIED_LINES = """
+    SELECT b.game_id, b.player_id
+    FROM fact_player_game b JOIN (
+        SELECT b.game_id, b.is_home, sum(b.pts) - any_value(CASE WHEN b.is_home THEN g.home_pts ELSE g.away_pts END) AS extra
+        FROM fact_player_game b JOIN fact_game g USING (game_id)
+        WHERE b.season_type = ? AND b.season <= 1986 GROUP BY b.game_id, b.is_home
+    ) o ON o.game_id = b.game_id AND o.is_home = b.is_home AND o.extra = b.pts AND b.pts > 0
+    JOIN fact_player_game m ON m.game_id = b.game_id AND m.is_home = b.is_home AND m.player_id <> b.player_id
+        AND m.pts = b.pts AND m.fg = b.fg AND m.ft = b.ft
+        AND split_part(lower(m.player_name), ' ', -1) = split_part(lower(b.player_name), ' ', -1)
+    QUALIFY row_number() OVER (PARTITION BY b.game_id, b.is_home ORDER BY coalesce(b.minutes, 0) > 0, (
+        SELECT sum(x.pts) FROM fact_player_game x
+        WHERE x.player_id = b.player_id AND x.season = b.season AND x.season_type = b.season_type
+    ) - (
+        SELECT sum(s.pts) FROM fact_player_season s
+        WHERE s.player_id = b.player_id AND s.season = b.season AND s.season_type = b.season_type AND s.is_season_total
+    ) DESC NULLS LAST, b.player_id) = 1"""
+# Victorias de cada carrera y partidos sin box score, contados en cada temporada y equipo (`stint` 0 es el total de un
+# traspasado). Si hay más box scores que partidos, sobran los últimos de la temporada en curso; en las terminadas, antes
+# los que no tienen minutos (en las más antiguas no los tiene ninguno)
+WINS_QUERY = f"""
+    WITH stints AS (
+        SELECT player_id, season, team_abbr, g FROM fact_player_season WHERE season_type = ? AND stint > 0
+    ), copied AS ({COPIED_LINES}
+    ), played AS (
+        SELECT b.player_id, b.season, b.team_abbr, b.win
+        FROM fact_player_game b JOIN stints s USING (player_id, season, team_abbr) JOIN dim_season d USING (season)
+        WHERE b.season_type = ? AND NOT EXISTS (
+            SELECT 1 FROM copied c WHERE c.game_id = b.game_id AND c.player_id = b.player_id)
+        QUALIFY row_number() OVER (PARTITION BY b.player_id, b.season, b.team_abbr ORDER BY
+            d.season_complete AND coalesce(b.minutes, 0) = 0, b.game_date, b.game_id) <= s.g
+    ), counted AS (
+        SELECT player_id, season, team_abbr, count(*) AS n, count(*) FILTER (WHERE win) AS wins
+        FROM played GROUP BY player_id, season, team_abbr
     )
-    SELECT s.player_id, CAST(sum(s.wins - coalesce(x.wins, 0)) AS DOUBLE) AS wins,
-           sum(greatest(s.g - s.played, 0)) AS missing
-    FROM seasons s LEFT JOIN surplus x USING (player_id, season) GROUP BY s.player_id"""
+    SELECT s.player_id, CAST(sum(coalesce(c.wins, 0)) AS DOUBLE) AS wins, sum(s.g - coalesce(c.n, 0)) AS missing
+    FROM stints s LEFT JOIN counted c USING (player_id, season, team_abbr) GROUP BY s.player_id"""
 
 
 def _ranked(stats: list[str], season_type: str) -> tuple[str, list[Any]]:
@@ -75,7 +93,7 @@ def _ranked(stats: list[str], season_type: str) -> tuple[str, list[Any]]:
         # el cruce, con las carreras ya sumadas: DuckDB 2.0.1 falla al ordenar por sumas hechas sobre un cruce
         # (`CAREER_QUERY` de players.py)
         source = f"(SELECT c.*, w.wins, w.missing FROM careers c JOIN ({WINS_QUERY}) w USING (player_id))"
-        params += [season_type] * 3
+        params += [season_type] * WINS_QUERY.count("?")
         missing = f"CASE WHEN stat = '{WINS}' THEN missing END"
     return f"""
         WITH careers AS MATERIALIZED (

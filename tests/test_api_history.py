@@ -130,6 +130,7 @@ def test_career_wins_come_from_the_box_scores(client):
 def _wins_client(tmp_path, seasons, boxes):
     """Gold con solo las temporadas (jugadora, temporada, partidos) y los box scores (jugadora, partido, minutos) dados."""
     data = {"dim_season": DATA["dim_season"], "dim_player": DATA["dim_player"],
+            "fact_game": list({g["game_id"]: g for _, g, _ in boxes}.values()),
             "fact_player_season": [_row(p, s, "HOM", g, 10) for p, s, g in seasons],
             "fact_player_game": [_box(g, p, pts=1, minutes=m) for p, g, m in boxes]}
     return TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data)))
@@ -145,6 +146,60 @@ def test_career_wins_never_count_more_games_than_played(tmp_path):
     ]) as c:
         page = get(c, "/career-leaders/regular/wins")
     assert lines(page, "player_name", "value", "g", "games_missing") == [("Ana", 2, 5, 3), ("Bea", 1, 1, 0)]
+
+
+def _copied_client(tmp_path, clay_minutes, clay_points=2, magic_minutes=40.0, home_pts=104, season=1983):
+    """Un partido ganado en el que Clay Johnson lleva los 13 puntos de Magic, y otro perdido en el que jugó de verdad. Los
+    totales de Clay: un partido y `clay_points` puntos."""
+    copied = _game("0028200213", season, home_pts=home_pts, away_pts=90, day=1)
+    real = _game("0028200939", season, home_pts=90, away_pts=95, day=9)
+    line = {"pts": 13, "fg": 5, "ft": 3}
+    names = {"clay01": "Clay Johnson", "magic01": "Magic Johnson", "kareem01": "Kareem Abdul-Jabbar"}
+
+    def box(game, player_id, **stats):
+        return {**_box(game, player_id, **stats), "player_name": names[player_id]}
+
+    def season_row(player_id, g, pts):
+        return _season_row(player_id, names[player_id], "HOM", g, pts, season=season)
+
+    data = {"dim_season": [_season(season)], "dim_player": [{"player_id": i, "player_name": n} for i, n in names.items()],
+            "fact_game": [copied, real],
+            "fact_player_season": [season_row("clay01", 2, clay_points), season_row("magic01", 1, 13), season_row("kareem01", 1, 91)],
+            "fact_player_game": [box(copied, "clay01", minutes=clay_minutes, **line),
+                                 box(copied, "magic01", minutes=magic_minutes, **line),
+                                 box(copied, "kareem01", minutes=40.0, pts=91, fg=40, ft=11),
+                                 box(real, "clay01", minutes=15.0, pts=clay_points, fg=1, ft=0)]}
+    return TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data)))
+
+
+@pytest.mark.parametrize("clay_minutes", [0.0, None, 40.0])  # con los mismos minutos, a Clay le sobran 13 puntos
+def test_a_line_copied_from_a_teammate_is_not_a_game(tmp_path, clay_minutes):
+    """Clay y Magic Johnson, 1983: el equipo suma justo esos 13 puntos de más. Aunque quepa en los dos partidos de Clay, esa
+    victoria no es suya."""
+    with _copied_client(tmp_path, clay_minutes) as c:
+        page = get(c, "/career-leaders/regular/wins")
+    assert lines(page, "player_name", "value", "games_missing") == [("Kareem Abdul-Jabbar", 1, 0), ("Magic Johnson", 1, 0)]
+
+
+@pytest.mark.parametrize("game", [{"home_pts": 117}, {"season": 1999}])
+def test_the_same_line_is_not_a_copy_if_the_score_adds_up(tmp_path, game):
+    """Los dos anotaron 13 de verdad: el marcador los cuenta. Y desde 1987 la fuente no copia líneas."""
+    with _copied_client(tmp_path, 12.0, **game) as c:
+        page = get(c, "/career-leaders/regular/wins")
+    assert ("Clay Johnson", 1) in lines(page, "player_name", "value")
+
+
+def test_career_wins_are_counted_team_by_team(tmp_path):
+    """Los box scores que sobran con un equipo no tapan los que faltan con otro (Don Henriksen, 1955)."""
+    games = [_game(f"002150030{i}", 2016, day=i) for i in range(1, 4)]
+    data = {"dim_season": DATA["dim_season"], "dim_player": DATA["dim_player"], "fact_game": games,
+            "fact_player_season": [_row("ana01", 2016, "TOT", 4, 10, n_teams=2),
+                                   _row("ana01", 2016, "AWY", 2, 5, total=False, stint=1),
+                                   _row("ana01", 2016, "HOM", 2, 5, total=False, stint=2)],
+            "fact_player_game": [_box(g, "ana01", pts=1, minutes=10.0) for g in games]}
+    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
+        page = get(c, "/career-leaders/regular/wins")
+    assert lines(page, "value", "g", "games_missing") == [(2, 4, 2)]
 
 
 def test_the_copied_line_is_the_one_left_out(tmp_path):
@@ -248,6 +303,22 @@ def test_game_highs_only_list_positive_marks(client):
     assert lines(get(client, "/game-highs/regular/plus_minus"), "player_name", "value") == [("Ana", 12)]
     assert lines(get(client, "/game-highs/regular/stl"), "player_name", "value") == [("Ana", 3), ("Ana", 1)]
     assert lines(get(client, "/game-highs/regular/fg2"), "player_name", "value") == [("Bea", 20), ("Ana", 18), ("Ana", 10)]
+
+
+def test_game_highs_leave_out_the_wrong_marks(client, monkeypatch):
+    """La marca falsa no sale en esa estadística, ni cuenta en el total o en los empates; en las demás, sí."""
+    monkeypatch.setitem(game_highs.WRONG_MARKS, "pts", [("0025900001", "dora01")])
+    page = get(client, "/game-highs/regular/pts?limit=2")
+    assert lines(page, "rank", "player_name", "value") == [(1, "Bea", 60), (2, "Ana", 50)]
+    assert (page["total"], page["tied_after"]) == (6, 0)
+    assert "fg" not in game_highs.WRONG_MARKS and set(game_highs.WRONG_MARKS) <= set(game_highs.STATS)
+
+
+def test_complete_since_depends_on_the_phase(client):
+    since = {t: {s["stat"]: s["complete_since"] for s in get(client, f"/game-highs/{t}")["stats"]}
+             for t in ("regular", "playoffs")}
+    assert (since["regular"]["mp"], since["playoffs"]["mp"]) == (1983, 1975)
+    assert get(client, "/game-highs/playoffs/fta")["complete_since"] == since["playoffs"]["fta"] == 1956
 
 
 def test_game_highs_pages_and_summary(client, monkeypatch):

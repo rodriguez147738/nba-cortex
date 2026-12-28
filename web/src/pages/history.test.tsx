@@ -106,6 +106,25 @@ describe('históricos: los empates que no caben', () => {
   })
 })
 
+describe('históricos: sin datos', () => {
+  const empty: GameHighsPage = { ...gamePage, total: 0, items: [] }
+
+  it('la portada, cada tarjeta y la lista lo dicen', async () => {
+    mockApi({ '/game-highs/regular': { season_type: 'regular', stats: [empty] }, '/game-highs/regular/pts': empty })
+    renderAt('/historicos?en=partido')
+    const regular = screen.getByRole('region', { name: 'Récords en temporada regular' })
+    expect(await within(regular).findByText('Aún no hay récords en temporada regular.')).toBeInTheDocument()
+    expect(within(regular).queryByRole('list')).toBeNull()
+    await userEvent.setup().click(within(regular).getByRole('link', { name: 'Ver todos los de temporada regular' }))
+    const points = await screen.findByRole('region', { name: 'Puntos' })
+    expect(within(points).getByText('No hay datos de esta estadística.')).toBeInTheDocument()
+    await userEvent.setup().click(within(points).getByRole('link', { name: 'Ver la lista completa de puntos' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Puntos en un partido de temporada regular' })).toBeInTheDocument()
+    expect(await screen.findByText('No hay datos de esta estadística.')).toBeInTheDocument()
+    expect(screen.queryByText(/La lista no llega/)).toBeNull()
+  })
+})
+
 describe('históricos: los récords de una fase', () => {
   it('los cinco primeros de cada estadística, por grupos, con los empatados en el mismo puesto', async () => {
     mockApi({ '/career-leaders/regular': careerSummary })

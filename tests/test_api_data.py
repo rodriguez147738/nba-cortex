@@ -683,7 +683,26 @@ def test_career_wins_never_exceed_the_games_with_box_score(client, season_type):
     # a los tres que más han ganado no les falta ninguno: el orden de arriba no depende de los partidos que no están
     assert [i["games_missing"] for i in first["items"][:3]] == [0, 0, 0]
     if season_type == "regular":
-        assert [(wins[p]["value"], wins[p]["games_missing"]) for p in ("hendece01", "johnsma01")] == [(8, 0), (372, 12)]
+        # Dwight Jones y Ollie Johnson: una línea copiada que cabía en sus partidos; Don Henriksen: los 14 partidos anulados
+        # de Baltimore en 1955, que tapaban los que sobran de Rochester
+        known = {"hendece01": (8, 0), "johnsma01": (372, 12), "jonesdw01": (343, 3), "johnsol01": (287, 1),
+                 "henrido01": (24, 82)}
+        assert {p: (wins[p]["value"], wins[p]["games_missing"]) for p in known} == known
+
+
+def test_copied_lines(client, gold):
+    """Líneas copiadas a un compañero con el mismo apellido: ninguna de quien sí jugó, y ninguna en las listas de partidos."""
+    from src.api.routes.career_leaders import COPIED_LINES
+
+    copied = {tuple(r) for t in PHASES for r in gold.execute(COPIED_LINES, [t]).fetchall()}
+    assert len(copied) == 215
+    # Clay Johnson (la segunda, también con los minutos de Magic), Dwight Jones (dos) y Ollie Johnson
+    assert {("0028200159", "johnscl02"), ("0028200213", "johnscl02"), ("0027900252", "jonesdw01"),
+            ("0027900268", "jonesdw01"), ("0027800044", "johnsol01")} <= copied
+    for season_type in PHASES:
+        for stat in ("pts", "fg", "fg2", "ft", "fta", "fga", "ast"):
+            page = get(client, f"/game-highs/{season_type}/{stat}?limit=500")
+            assert not copied & {(i["game_id"], i["player_id"]) for i in page["items"]}
 
 
 def test_the_aba_does_not_count(client):
@@ -736,6 +755,8 @@ def test_game_records(client, url, expected):
 
 @pytest.mark.parametrize("season_type", PHASES)
 def test_game_highs_are_whole_lists_and_never_exceed_the_season(client, gold, season_type):
+    from src.api.routes.game_highs import WRONG_MARKS
+
     names = ("pts", "fg", "fg3", "ft", "trb", "ast", "stl", "blk")
     totals = {(p, s): dict(zip(names, v, strict=True)) for p, s, *v in gold.execute(
         f"SELECT player_id, season, {', '.join(names)} FROM fact_player_season WHERE season_type = ? AND is_season_total",
@@ -744,38 +765,76 @@ def test_game_highs_are_whole_lists_and_never_exceed_the_season(client, gold, se
         page = get(client, f"/game-highs/{season_type}/{name}?limit=500")
         assert len(page["items"]) == page["total"] == 500
         last = page["items"][-1]["value"]  # con las que empatan y no caben, están todas las de ese valor
-        same = gold.execute(f"SELECT count(*) FROM fact_player_game WHERE season_type = ? AND player_id IS NOT NULL "
-                            f"AND {name} = ?", [season_type, last]).fetchone()[0]
-        assert sum(i["value"] == last for i in page["items"]) + page["tied_after"] == same
+        same = gold.execute(f"SELECT game_id, player_id FROM fact_player_game WHERE season_type = ? "
+                            f"AND player_id IS NOT NULL AND {name} = ?", [season_type, last]).fetchall()
+        real = set(same) - set(WRONG_MARKS.get(name, []))
+        assert sum(i["value"] == last for i in page["items"]) + page["tied_after"] == len(real)
         assert all(i["win"] == (i["team_pts"] > i["opp_pts"]) for i in page["items"])
         for i in page["items"]:
             total = totals.get((i["player_id"], i["season"]), {}).get(name)
             assert i["season"] == 2027 or total is None or i["value"] <= total, i  # los totales de 2027, por detrás
 
 
+def test_no_wrong_marks_in_the_game_highs(client, gold):
+    """Una marca es falsa si al jugador le sobra algo sobre su total oficial de la temporada y solo cabe en ese partido (sin
+    quedarse con menos intentos que aciertos). No sale ninguna, y las de `WRONG_MARKS` siguen siendo falsas."""
+    from src.api.routes.career_leaders import TOTALS
+    from src.api.routes.game_highs import STATS, WRONG_MARKS
+
+    made = {"fga": "b.fg", "fg2a": "b.fg - coalesce(b.fg3, 0)", "fg3a": "b.fg3", "fta": "b.ft"}
+    found = defaultdict(set)
+    for stat, (value, *_) in STATS.items():
+        if stat == "plus_minus":
+            continue
+        for season_type in PHASES:
+            wrong = {tuple(r) for r in gold.execute(f"""
+                WITH marks AS (
+                    SELECT b.game_id, b.player_id, b.season, {value} AS value, {made.get(stat, 0)} AS least,
+                           sum({value}) OVER w AS total, count(*) OVER w AS g
+                    FROM fact_player_game b WHERE b.season_type = ? WINDOW w AS (PARTITION BY b.player_id, b.season)
+                ), fits AS (
+                    SELECT m.game_id, m.player_id, count(*) OVER (PARTITION BY m.player_id, m.season) AS games
+                    FROM marks m JOIN fact_player_season s USING (player_id, season) JOIN dim_season d USING (season)
+                    WHERE s.season_type = ? AND s.is_season_total AND d.season_complete AND m.g <= s.g
+                      AND m.total - ({TOTALS[stat]}) >= 2 AND m.value - (m.total - ({TOTALS[stat]})) >= m.least)
+                SELECT game_id, player_id FROM fits WHERE games = 1""", [season_type, season_type]).fetchall()}
+            listed = {(i["game_id"], i["player_id"])
+                      for i in get(client, f"/game-highs/{season_type}/{stat}?limit=500")["items"]}
+            assert not listed & (wrong | set(WRONG_MARKS.get(stat, []))), stat
+            found[stat] |= wrong
+    # las otras dos: Cleo Hill, por el total de su equipo; Baylor, por el doble justo de intentos en todo el equipo
+    others = {("0026100332", "hillcl01"), ("0026400003", "bayloel01")}
+    assert all(m in found[stat] or m in others for stat, marks in WRONG_MARKS.items() for m in marks)
+    hill = gold.execute("SELECT sum(b.fga) FILTER (WHERE b.player_id <> 'hillcl01'), any_value(t.fga) FROM fact_player_game b "
+                        "JOIN fact_team_game t USING (game_id, is_home) WHERE game_id = '0026100332' AND t.team_abbr = 'STL'")
+    assert hill.fetchone() == (101, 106)
+    assert gold.execute("SELECT count(*) FROM fact_player_game WHERE game_id = '0026400003' AND fta <> 2 * ft").fetchone() == (0,)
+
+
 def test_game_highs_complete_since(gold):
-    """Desde `complete_since`, la estadística está en todos los partidos (menos uno o dos por temporada) y los box scores
-    suman al menos el 97 % de los totales de cada temporada."""
+    """`complete_since` es la primera temporada de cada fase desde la que, todos los años, faltan como mucho dos partidos sin
+    la estadística (de los que hay en Gold, tengan o no box score) y los box scores suman entre el 97 y el 102 % de los
+    totales."""
     from src.api.routes.career_leaders import TOTALS
     from src.api.routes.game_highs import STATS
 
     can_be_zero = {"blk", "fg3", "fg3a"}  # hay partidos sin un solo tapón o, al principio, sin triples
-    for stat, (value, since) in STATS.items():
-        empty = gold.execute(f"""
-            SELECT season, count(*) FROM (
-                SELECT b.season, b.game_id, max(abs({value})) AS best FROM fact_player_game b JOIN dim_season d USING (season)
-                WHERE b.season >= ? AND d.season_complete AND b.season_type IN ('regular', 'playoffs') GROUP BY ALL)
-            WHERE coalesce(best, 0) = 0 GROUP BY season""", [since]).fetchall()
-        assert stat in can_be_zero or all(n <= 2 for _, n in empty), (stat, empty)
-        if stat == "plus_minus":  # no hay total de la temporada
-            continue
-        shares = dict(gold.execute(f"""
-            SELECT season, played / total FROM (
-                SELECT b.season, sum({value}) AS played FROM fact_player_game b
-                WHERE b.season_type IN ('regular', 'playoffs') GROUP BY b.season)
-            JOIN (SELECT s.season, sum({TOTALS[stat]}) AS total FROM fact_player_season s JOIN dim_season d USING (season)
-                  WHERE s.is_season_total AND d.season_complete AND s.season_type IN ('regular', 'playoffs')
-                  GROUP BY s.season) USING (season)
-            WHERE season >= ?""", [since]).fetchall())
-        assert min(shares) == since
-        assert all(0.97 <= share <= 1.01 for share in shares.values()), (stat, shares)
+    for stat, (value, *expected) in STATS.items():
+        for season_type, since in zip(PHASES, expected, strict=True):
+            empty = dict(gold.execute(f"""
+                SELECT g.season, count(*) FILTER (WHERE coalesce(b.best, 0) = 0)
+                FROM fact_game g JOIN dim_season d USING (season) LEFT JOIN (
+                    SELECT b.game_id, max(abs({value})) AS best FROM fact_player_game b GROUP BY b.game_id) b USING (game_id)
+                WHERE d.season_complete AND g.season_type = ? GROUP BY g.season""", [season_type]).fetchall())
+            shares = dict.fromkeys(empty, 1.0) if stat == "plus_minus" else dict(gold.execute(f"""
+                SELECT season, played / total FROM (
+                    SELECT b.season, sum({value}) AS played FROM fact_player_game b WHERE b.season_type = ? GROUP BY b.season)
+                JOIN (SELECT s.season, sum({TOTALS[stat]}) AS total FROM fact_player_season s
+                      WHERE s.is_season_total AND s.season_type = ? GROUP BY s.season) USING (season)
+                WHERE total > 0""", [season_type, season_type]).fetchall())
+            first = None
+            for season in sorted(empty, reverse=True):
+                if (stat not in can_be_zero and empty[season] > 2) or not 0.97 <= (shares.get(season) or 0) <= 1.02:
+                    break
+                first = season
+            assert first == since, (stat, season_type)

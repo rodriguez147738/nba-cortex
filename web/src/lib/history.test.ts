@@ -53,7 +53,10 @@ describe('cómo se leen', () => {
     expect(recordValue('career', 'pts', 43718)).toBe('43.718')
     expect(recordValue('season', 'pts', 50.3625)).toBe('50,36')
     expect(recordValue('game', 'pts', 100)).toBe('100')
-    expect(recordValue('game', 'mp', 68.6)).toBe('69')
+    // los minutos con segundos, si constan: 51,27 y 51,02 no son un empate a 51
+    expect(recordValue('game', 'mp', 69)).toBe('69')
+    expect([51.27, 51.02].map((v) => recordValue('game', 'mp', v))).toEqual(['51:16', '51:01'])
+    expect(recordValue('career', 'mp', 57446)).toBe('57.446')
     expect(recordValue('game', 'plus_minus', 57)).toBe('+57')
   })
 
@@ -89,10 +92,12 @@ describe('cómo se leen', () => {
     expect(careerNote('wins', 1947)).toMatch(/le puede faltar alguna victoria/)
     expect(seasonNote('playoffs', 1974)).toBe('Mínimo para entrar: 4 partidos. Se registran desde la temporada 1973-74.')
     expect(seasonNote('regular', 1947)).toMatch(/55 partidos en las temporadas de 82.*45.*42.*30.*65 %/)
-    expect(gameNote('pts', 1955)).toMatch(/antes de la temporada 1954-55 .*Joe Fulks/)
-    expect(gameNote('stl', 1984)).not.toMatch(/Fulks/)
+    expect(gameNote('regular', 'pts', 1955)).toMatch(/antes de la temporada 1954-55 .*Joe Fulks/)
+    // los 63 puntos fueron en temporada regular
+    expect(gameNote('playoffs', 'pts', 1954)).toMatch(/antes de la temporada 1953-54 .*puede faltar alguna marca\.$/)
+    expect(gameNote('regular', 'stl', 1984)).not.toMatch(/Fulks/)
     // estas dos no tienen partidos sin datos
-    expect(gameNote('fg3', 1980)).toBe('Hay triples desde la temporada 1979-80.')
-    expect(gameNote('plus_minus', 1997)).toMatch(/Se registra desde la temporada 1996-97/)
+    expect(gameNote('regular', 'fg3', 1980)).toBe('Hay triples desde la temporada 1979-80.')
+    expect(gameNote('playoffs', 'plus_minus', 1997)).toMatch(/Se registra desde la temporada 1996-97/)
   })
 })
