@@ -401,3 +401,44 @@ jugador-temporada (`qualified_500_min`), comparando solo variables existentes en
 
 ### `data/ml/archetypes/clusters.parquet` (F7)
 `season, player_id, cluster_id, cluster_name, x, y, model_version` — `x, y` = proyección 2D para el mapa.
+
+### T-51 Â· RAPM con informaciÃ³n previa
+
+`python -m src.ml.rapm_informed` genera dos salidas en `data/ml/rapm_informed/` con
+`model_version = rapm-informed-v1`. Reutiliza el diseÃ±o, los filtros, el centrado por lado y
+la incertidumbre condicional de T-39. Mantiene intacto el RAPM puro. La penalizaciÃ³n pasa a
+ser Î± por la suma de cuadrados de las diferencias respecto a la previa. Campo y constante
+siguen libres. Mayor defensa significa menos puntos del rival.
+
+`players.parquet` contiene una fila por temporada regular completa (1997â€“2026), jugador y
+modelo. Publica `off_rapm`, `def_rapm`, `rapm`, `off_poss`, `def_poss`, `rapm_posterior_sd`
+y `alpha`. Todos los coeficientes publicados requieren el cierre de esa regular, tambiÃ©n
+cuando la previa se conocÃ­a antes. El BPM procede de OBPM y DBPM de regular del OBT,
+acotados a [âˆ’8, 10] y [âˆ’5, 6] para limitar extremos con pocos minutos.
+
+- `previous` desde 1998 usa la semisuma por lado del RAPM puro y del BPM del aÃ±o anterior,
+  Î± = 4.000. Si falta historial, usa 0 para RAPM y âˆ’2 y âˆ’0,5 para OBPM y DBPM.
+- `closing` usa 0,5 veces el BPM de la regular de ese aÃ±o y Î± = 5.000. Los valores ausentes
+  de OBPM y DBPM se sustituyen por âˆ’1,5 y âˆ’0,5. Esta estimaciÃ³n descriptiva reutiliza
+  informaciÃ³n de los mismos partidos. Su desviaciÃ³n posterior considera fija la previa,
+  por lo que puede infravalorar la incertidumbre.
+- `historical` usa previa cero y selecciona Î± por ECM acumulado de cinco grupos de partidos
+  solo hasta la regular de origen incluida. La rejilla es 1.000, 1.500, 2.000, 2.500,
+  3.000, 4.000, 5.000 y 7.000. Sirve para cortes posteriores sin seleccionar Î± con el futuro.
+
+`validation.parquet` compara por temporada de origen, destino y modelo la suma de errores
+cuadrados ponderada por posesiones, la del margen local, los partidos y las posesiones.
+`regular_cv` reserva partidos completos como en T-39. `playoffs` usa todos los tramos de
+playoffs y `next_regular` la regular validada siguiente hasta 2026. Se excluyen ataques sin
+posesiones del ECM y se conserva todo el marcador para el margen. La comparaciÃ³n de
+transferencia congela la constante y la ventaja de campo de la base de origen, sin ajustar
+escala en el destino. Un jugador ausente del ajuste recibe por lado (âˆ’0,5, âˆ’0,5) en el puro,
+(âˆ’1,5, âˆ’0,5) en BPM y (âˆ’1, âˆ’0,5) en las variantes informadas. La mezcla promedia ambos.
+La validaciÃ³n usa quintetos y exposiciÃ³n observados. Los parÃ¡metros fijos se exploraron
+en estas temporadas y la comparaciÃ³n es retrospectiva.
+
+En los 2.368 partidos de playoffs de 1998â€“2026, el ECM de tramo frente al puro cambia
+âˆ’0,097 % con `previous` y âˆ’0,089 % con `closing`. Los intervalos pareados por temporada
+son [âˆ’0,126, âˆ’0,065] y [âˆ’0,111, âˆ’0,067] % (2.000 remuestreos, semilla 42).
+El menor RMSE del margen en playoffs corresponde a la mezcla simple (13,337 puntos).
+VÃ©ase `notebooks/ml_rapm_informed.ipynb`.

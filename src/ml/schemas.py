@@ -130,3 +130,54 @@ RAPM_STABILITY = _rapm_schema(
     },
     ["minimum"],
 )
+
+
+INFORMED_VERSION = "rapm-informed-v1"
+
+
+def _informed_centered(frame):
+    return all(_centered(rows, role) for _, rows in frame.groupby("model") for role in ("off", "def"))
+
+
+INFORMED = pa.DataFrameSchema(
+    {
+        "season": pa.Column(int, pa.Check.in_range(1997, 2026)),
+        "season_type": pa.Column(str, pa.Check.eq("regular")),
+        "model": pa.Column(str, pa.Check.isin(["closing", "previous", "historical"])),
+        "player_id": pa.Column(str),
+        "off_rapm": pa.Column(float),
+        "def_rapm": pa.Column(float),
+        "rapm": pa.Column(float),
+        "off_poss": pa.Column(int, pa.Check.ge(0)),
+        "def_poss": pa.Column(int, pa.Check.ge(0)),
+        "rapm_posterior_sd": pa.Column(float, pa.Check.gt(0)),
+        "alpha": pa.Column(int, pa.Check.gt(0)),
+        "model_version": pa.Column(str, pa.Check.eq(INFORMED_VERSION)),
+    },
+    checks=[
+        pa.Check(lambda d: (d.off_rapm + d.def_rapm - d.rapm).abs().lt(1e-9)),
+        pa.Check(_informed_centered),
+        pa.Check(lambda d: d.groupby(["season", "model"]).alpha.nunique().eq(1).all()),
+        pa.Check(lambda d: d.model.ne("previous") | d.season.gt(1997)),
+    ],
+    unique=["season", "model", "player_id"], strict=True, ordered=True,
+)
+
+INFORMED_METRICS = pa.DataFrameSchema(
+    {
+        "season": pa.Column(int, pa.Check.in_range(1997, 2026)),
+        "target": pa.Column(str, pa.Check.isin(["regular_cv", "playoffs", "next_regular"])),
+        "model": pa.Column(str, pa.Check.isin(["base", "pure", "bpm", "blend", "previous", "closing"])),
+        "sse": pa.Column(float, pa.Check.ge(0)),
+        "margin_sse": pa.Column(float, pa.Check.ge(0)),
+        "games": pa.Column(int, pa.Check.gt(0)),
+        "poss": pa.Column(float, pa.Check.gt(0)),
+        "model_version": pa.Column(str, pa.Check.eq(INFORMED_VERSION)),
+    },
+    checks=[
+        pa.Check(lambda d: d.target.ne("regular_cv") | d.model.isin(["base", "pure", "previous"])),
+        pa.Check(lambda d: d.target.ne("next_regular") | d.season.lt(2026)),
+        pa.Check(lambda d: d.model.ne("previous") | d.season.gt(1997)),
+    ],
+    unique=["season", "target", "model"], strict=True, ordered=True,
+)
