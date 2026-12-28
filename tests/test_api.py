@@ -848,12 +848,11 @@ def test_series_players_average_each_player_over_the_games_he_played(tmp_path):
                 # desde 1997 un equipo con 0 robos y 0 tapones en un partido es un dato
                 _series_box(g1, 201939, "curryst01", "Stephen Curry", "GSW", GSW, 38.0, 11, fg=4, fga=15, stl=0,
                             blk=0),
-                # 1960: «0 minutos» con 30 puntos son minutos sin registrar, el 0 en triples no es un dato y un equipo
-                # sin asistencias tampoco; 0 tapones con algún robo, sí
-                _series_box(old, 76127, "bayloel01", "Elgin Baylor", "MNL", LAL, 0.0, 30, season=1960, fg=12,
-                            fga=25, fg3=0, fg3a=0, trb=15, ast=0, stl=2, blk=0),
+                # 1960: sin sus minutos ni las asistencias de nadie (nulos desde Silver), y el 0 en triples no es un dato
+                _series_box(old, 76127, "bayloel01", "Elgin Baylor", "MNL", LAL, None, 30, season=1960, fg=12,
+                            fga=25, fg3=0, fg3a=0, trb=15),
                 _series_box(old, 76003, "mikkeve01", "Vern Mikkelsen", "MNL", LAL, 30.0, 8, season=1960, fg=3,
-                            fga=9, fg3=0, fg3a=0, trb=10, ast=0, stl=0, blk=0),
+                            fga=9, fg3=0, fg3a=0, trb=10),
             ]}
     with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
         final = get(c, "/playoffs/series/2016-R4-CLE-GSW/players")
@@ -879,67 +878,11 @@ def test_series_players_average_each_player_over_the_games_he_played(tmp_path):
     baylor = mnl["players"][0]
     assert baylor["mp_per_g"] is None and baylor["pts_per_g"] == 30.0 and baylor["fg_pct"] == pytest.approx(12 / 25)
     assert baylor["fg3_per_g"] is None and baylor["fg3a_per_g"] is None and baylor["fg3_pct"] is None
-    assert (baylor["trb_per_g"], baylor["ast_per_g"], baylor["stl_per_g"], baylor["blk_per_g"]) == \
-        (15.0, None, 2.0, 0.0)
+    assert (baylor["trb_per_g"], baylor["ast_per_g"]) == (15.0, None)
     assert (det_team["team_abbr"], det_team["games_with_box"], det_team["players"]) == ("DET", 0, [])
 
 
 MIL = 1610612749
-
-
-def _one_game_series(season, *players):
-    """Gold sintético con una serie MIL-CLE de un partido en `season` y el box score `players`."""
-    game, series_id = f"004{(season - 1) % 100:02d}00101", f"{season}-R1-CLE-MIL"
-    return series_id, {
-        **DATA,
-        "dim_season": [*DATA["dim_season"], {"season": season, "has_three_point_line": season >= 1980}],
-        "fact_game": [*DATA["fact_game"],
-                      {"game_id": game, "season": season, "season_type": "playoffs", "home_franchise_id": MIL,
-                       "home_team_abbr": "MIL", "away_franchise_id": CLE, "away_team_abbr": "CLE",
-                       "series_id": series_id}],
-        "fact_playoff_series": [{"series_id": series_id, "season": season, "winner_abbr": "MIL", "loser_abbr": "CLE",
-                                 "winner_franchise_id": MIL, "loser_franchise_id": CLE, "games": 1}],
-        "fact_player_game": [_series_box(game, *p[:5], 30.0, p[5], season=season, **p[6]) for p in players],
-    }
-
-
-@pytest.mark.parametrize(("season", "zeros_are_data"), [(1982, False), (1983, True), (1995, True)])
-def test_series_players_team_zeros_are_data_since_1983(tmp_path, season, zeros_are_data):
-    """Sintético: hasta 1982, un equipo con 0 robos o 0 pérdidas en un partido no los registró, y con 0 tapones solo si
-    tampoco tiene robos (con algún robo, el 0 en tapones es un dato). Desde 1983, todo 0 es un dato (Indiana, 0 robos
-    en un partido de la final del Este de 1995)."""
-    series_id, data = _one_game_series(
-        season,
-        (10, "a", "Con Robos", "MIL", MIL, 20, {"stl": 1, "blk": 0, "tov": 3}),
-        (11, "b", "Sin Nada", "CLE", CLE, 20, {"stl": 0, "blk": 0, "tov": 0}))
-    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
-        teams = get(c, f"/playoffs/series/{series_id}/players")["teams"]
-    [mil_player], [cle_player] = (t["players"] for t in teams)
-    assert (mil_player["stl_per_g"], mil_player["blk_per_g"], mil_player["tov_per_g"]) == (1.0, 0.0, 3.0)
-    zeros = (0.0, 0.0, 0.0) if zeros_are_data else (None, None, None)
-    assert (cle_player["stl_per_g"], cle_player["blk_per_g"], cle_player["tov_per_g"]) == zeros
-
-
-def test_series_players_keep_what_was_recorded_beside_the_zeros(tmp_path):
-    """Sintético, 1976: sin los intentos de tiro, la fuente deja 0 intentos a quien no anotó (Silver anula los de quien
-    sí): los intentos no constan, pero las canastas y los tiros libres anotados sí (Joe Fulks, 1947). Y con 0 rebotes
-    de defensa en todo el equipo, el desglose que suma el total es un dato (Tom McMillen, 1976: 1 de ataque, 0 de
-    defensa); el que no lo suma ya viene nulo de Silver."""
-    series_id, data = _one_game_series(
-        1976,
-        (10, "a", "Anotador", "MIL", MIL, 12, {"fg": 5, "fga": None, "ft": 2, "fta": None, "trb": 6}),
-        (11, "b", "Sin Anotar", "MIL", MIL, 0, {"fg": 0, "fga": 0, "ft": 0, "fta": 0, "trb": 0, "orb": 0, "drb": 0}),
-        (12, "c", "Un Rebote", "CLE", CLE, 2, {"fg": 1, "fga": 2, "ft": 0, "fta": 0, "orb": 1, "drb": 0, "trb": 1}),
-        (13, "d", "Sin Desglose", "CLE", CLE, 4, {"fg": 2, "fga": 5, "ft": 0, "fta": 1, "trb": 7}))
-    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
-        teams = get(c, f"/playoffs/series/{series_id}/players")["teams"]
-    (scorer, blank), (no_split, one_reb) = (sorted(t["players"], key=lambda p: p["player_name"]) for t in teams)
-    assert (scorer["fg_per_g"], scorer["ft_per_g"], blank["fg_per_g"], blank["ft_per_g"]) == (5.0, 2.0, 0.0, 0.0)
-    assert scorer["fga_per_g"] is blank["fga_per_g"] is scorer["fg_pct"] is scorer["fta_per_g"] is None
-    assert (one_reb["orb_per_g"], one_reb["drb_per_g"], one_reb["trb_per_g"]) == (1.0, 0.0, 1.0)
-    assert (no_split["orb_per_g"], no_split["drb_per_g"], no_split["trb_per_g"]) == (None, None, 7.0)
-    assert (blank["orb_per_g"], blank["drb_per_g"], blank["trb_per_g"]) == (0.0, 0.0, 0.0)
-    assert no_split["fg_pct"] == pytest.approx(2 / 5)
 
 
 def _odds(team, champion, finals, conf_finals, round2, round1, from_game=None):

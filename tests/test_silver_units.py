@@ -22,7 +22,6 @@ from src.silver.games import (
     clean_impossible,
     clean_player_rebounds,
     clean_unrecorded_by_era,
-    clean_unrecorded_minutes,
     complete_team_totals,
     fill_from_players,
     game_player_sums,
@@ -864,16 +863,6 @@ def test_unrecorded_stats_by_era_become_null():
     assert out["tov"].isna().tolist() == [True, True, True, False, False]
     assert out["plus_minus"].isna().tolist() == [True, True, True, True, False]
     assert out["fg3"].tolist() == [0, 0, 0, 1, 2] and out["ast"].tolist() == [3, 4, 5, 6, 7]
-
-
-def test_unrecorded_player_minutes_become_null():
-    """8ª revisión: un equipo con 0 minutos en todos sus jugadores no registró minutos (Baylor 1960, 64 puntos);
-    un 0 aislado es un redondeo legítimo (Prosper, 53 s)."""
-    df = pd.DataFrame({"game_id": ["g1"] * 4 + ["g2"] * 2, "franchise_id": [1, 1, 2, 2, 1, 1],
-                       "minutes": [0.0, 0.0, 0.0, None, 30.0, 0.0]})
-    out = clean_unrecorded_minutes(df)
-    assert out[:4].isna().all()
-    assert out[4:].tolist() == [30.0, 0.0]
 
 
 def test_playoff_team_totals_filled_from_bbref_players():

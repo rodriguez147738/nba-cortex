@@ -276,17 +276,6 @@ def test_box_score_without_internal_ids(server):
     assert [p["player_name"] for p in game["players"]].count("LeBron James") == 1
     assert [a["reason"] for a in game["absences"]] == ["Knee"]
     assert str(GSW) not in str(game) and str(CLE) not in str(game)
-    assert "note" not in game
-
-
-def test_old_box_scores_warn_that_a_zero_may_be_missing_data(tmp_path):
-    """Jerry West, 49 puntos «en 0 minutos» en 1965. En los minutos pasa hasta 1996; con todo un equipo a 0 en una
-    estadística, solo hasta 1983: los 0 robos de Indiana en un partido de los playoffs de 1995 son reales."""
-    games = [{**DATA["fact_game"][0], "season": season, "game_id": f"004{season}001"} for season in (1983, 1984, 1996, 1997)]
-    server = create_server(make_gold(tmp_path / "gold.duckdb", {"fact_game": games}))
-    notes = [ask(server, "game_box_score", game_id=g["game_id"]).get("note", "") for g in games]
-    assert ["minutos no se registraron" in n for n in notes] == [True, True, True, False]
-    assert ["todo un equipo está a 0" in n for n in notes] == [True, False, False, False]
 
 
 def test_seasons_and_teams(server):

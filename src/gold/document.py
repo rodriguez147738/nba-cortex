@@ -76,7 +76,10 @@ TABLES = {
                          "Box score individual (Eoin). Incluye a quien jugó unos segundos sin registrar nada (visto en pista en "
                          "el jugada a jugada de Wyatt o, sin él, en hoopR o con 0 minutos en Eoin). Sin las filas que "
                          "Basketball-Reference contradice (equipo en el que no estuvo, o pasadas al rival si BBRef lo "
-                         "tiene allí). Partidos por jugador y temporada iguales a los de BBRef en 1997-2026 salvo 11 "
+                         "tiene allí) ni las que la fuente copia de un compañero, y con los errores sueltos de "
+                         "`data/reference/box_score_corrections.csv` corregidos. NULL es que no se apuntó: también los 0 "
+                         "de antes de 1997 en minutos y los de todo un equipo antes de 1984 (salvo que cuadren con sus "
+                         "totales de temporada). Partidos por jugador y temporada iguales a los de BBRef en 1997-2026 salvo 11 "
                          "de ~20.600 (un partido de más cada una). `player_id` es "
                          "nulo si no hay cruce."),
     "fact_player_season": ("1 fila por jugador, temporada, tipo y equipo", "season, season_type, player_id, team_abbr",

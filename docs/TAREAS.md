@@ -40,8 +40,8 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-48 | API y web: quintetos All-NBA, All-Defensive y All-Rookie y All-Star de cada temporada, en el selector de premios (`/selections/{kind}`), con una tarjeta por quinteto o equipo y selector de temporada | F4 | Claude | Codex | hecha (PR #23) |
 | T-49 | API y web: todas las avanzadas de cada jugador en su propia tabla de la ficha (OWS, DWS, OBPM, DBPM, USG%, ORtg, DRtg, +/- en pista...), en temporada regular o playoffs y en promedios o totales, con la carrera al pie; en la básica, los tiros anotados e intentados por partido y el eFG%. Las mismas avanzadas, en los líderes de cada temporada | F4 | Claude | Codex | hecha (PR #24) |
 | T-50 | Gold, API y web: +/- en pista y On-Off de los playoffs desde 1997, calculados con los quintetos (`fact_player_playoff_on_off`), porque la fuente de los de temporada regular no los trae; en la ficha del jugador y en los líderes | F4 | Claude | Codex | hecha (PR #25) |
-| T-54 | API y web: en el box score de los partidos antiguos, `null` donde el 0 de la fuente es un dato que no se registró (Jerry West, 49 puntos «en 0 minutos» en 1965), como ya hace `/playoffs/series/{series_id}/players`; la regla está comprobada en playoffs (hasta 1982); en temporada regular los equipos a 0 llegan hasta 1983 incluido. También las 215 líneas copiadas a un compañero con el mismo apellido (Clay Johnson, 32 puntos en 0 minutos), que `COPIED_LINES` ya localiza (T-55), los 55 partidos apuntados a otro jugador o al equipo rival (`TEAMMATE_LINES` y `OTHER_TEAM_LINES`) y las marcas falsas de `WRONG_MARKS`: valorar si se corrigen en Silver | F4 | Claude | Codex | pendiente |
-| T-55 | API y web: sección «Históricos» (`/historicos`), con los récords en temporada regular y en playoffs: los totales de toda la carrera (con las victorias), los mejores promedios de una temporada y las mejores marcas en un partido (`/career-leaders`, `/season-highs` y `/game-highs`). Nuevos mínimos de partidos, los mismos en Líderes: 55 en las temporadas de 82, 45 en 2020 y 2021, 42 en 2012, 30 en 1999 y el 65 % hasta 1967 | F4 | Claude | Codex | en revisión (PR #29) |
+| T-54 | Datos: los errores de la fuente en los box scores de jugador antiguos se corrigen en Silver y no en la API (decisión del usuario): `null` donde el 0 es un dato que no se apuntó (Jerry West, 49 puntos «en 0 minutos» en 1965), también en los equipos; 281 líneas copiadas a un compañero que no jugó, 55 partidos apuntados a otro jugador o al equipo rival y las marcas falsas, en `data/reference/box_score_corrections.csv`. La API, el MCP y la web pierden los parches que tenían | F4 | Claude | Codex | en revisión |
+| T-55 | API y web: sección «Históricos» (`/historicos`), con los récords en temporada regular y en playoffs: los totales de toda la carrera (con las victorias), los mejores promedios de una temporada y las mejores marcas en un partido (`/career-leaders`, `/season-highs` y `/game-highs`). Nuevos mínimos de partidos, los mismos en Líderes: 55 en las temporadas de 82, 45 en 2020 y 2021, 42 en 2012, 30 en 1999 y el 65 % hasta 1967 | F4 | Claude | Codex | hecha (PR #29) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
 | ID | Tarea | F | Responsable | Revisor | Estado |
@@ -75,11 +75,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 - Ausencias: en 2021-22 faltan los DNP por decisión técnica en origen; en 2001, 593 partidos sin ausencias.
 - Inactivos desde 2023-24: la lista oficial de Wyatt acaba en 2022-23. Sin ella, el inactivo que no jugó ningún partido
   de los playoffs del campeón no tiene anillo en T-42 (Nikola Topić, OKC 2024-25, lesionado toda la temporada).
-- Ceros sin registrar en box scores hasta 1982: un equipo entero a 0 en un partido en rebotes, asistencias, robos,
-  pérdidas o tiros intentados (Mikan, 0 rebotes en tres partidos de 1951). T-40 los trata como nulos en los promedios
-  de las series (`src/api/routes/playoffs.py`); falta llevar la regla a Silver para que el box score de cada partido
-  y `fact_team_game` dejen de mostrarlos como datos.
-- Ceros que esa regla no detecta (revisiones de T-40), para conciliar en Silver con los totales de Basketball-Reference:
+- Ceros sin registrar que T-54 no detecta (revisiones de T-40), para conciliar en Silver con los totales de Basketball-Reference:
   - Un dato anotado solo al líder del equipo y 0 a sus compañeros, en 1955-82: rebotes en `1958-R1-DET-CIN` (Clyde
     Lovellette 0 frente a 21), asistencias en `1962-R1-DET-CIN` y pérdidas en `1981-R1-PHI-IND`.
   - Tapones a 0 en partidos con robos: los dos equipos, en dos partidos de `1979-R3-SEA-PHO`; los box scores de

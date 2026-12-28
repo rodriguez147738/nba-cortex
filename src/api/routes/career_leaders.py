@@ -12,9 +12,8 @@ y nunca más partidos que los de sus totales: en la temporada en curso los box s
 Henriksen con Rochester en 1955 no tapan los 14 de Baltimore, que se anularon. La excepción es quien solo cuadra con sus
 totales si se cuentan todos: a Bobby Lewis le constan 73 partidos en 1970, pero los minutos y los puntos son los de 78.
 
-La fuente, además, se equivoca a veces de jugador. Hasta 1984 copia la línea de uno también en otro con el mismo apellido
-que no jugó (`COPIED_LINES`), y en unos pocos partidos se la apunta solo a un compañero (`TEAMMATE_LINES`) o al equipo
-rival (`OTHER_TEAM_LINES`). Y da como de temporada regular los desempates de 1950, 1956 y 1957 (`TIEBREAKERS`).
+La fuente da como de temporada regular los desempates de 1950, 1956 y 1957 (`TIEBREAKERS`). Sus otros errores en los box
+scores antiguos (líneas copiadas a un compañero o apuntadas a otro jugador) ya vienen corregidos de Silver.
 """
 from __future__ import annotations
 
@@ -46,56 +45,6 @@ TOP = 5  # los que salen de cada estadística en el resumen
 
 SeasonType = Annotated[Literal["regular", "playoffs"], Path(description="Temporada regular o playoffs")]
 
-# Líneas copiadas de un compañero con el mismo apellido: los 32 puntos de Magic Johnson, también en Clay Johnson, con 0
-# minutos, el 26 de noviembre de 1982. Los mismos puntos y tiros en los dos, y su equipo suma justo esos puntos de más. La
-# copia es la que no tiene minutos; si los tienen los dos (o ninguno), la que no tiene rebotes, que la fuente no copia; y si
-# tampoco eso las distingue, la de a quien le sobran más puntos esa temporada. Se buscan hasta 1986; la última es de 1984.
-COPIED_LINES = """
-    SELECT b.game_id, b.player_id
-    FROM fact_player_game b JOIN (
-        SELECT b.game_id, b.is_home, sum(b.pts) - any_value(CASE WHEN b.is_home THEN g.home_pts ELSE g.away_pts END) AS extra
-        FROM fact_player_game b JOIN fact_game g USING (game_id)
-        WHERE b.season_type = ? AND b.season <= 1986 GROUP BY b.game_id, b.is_home
-    ) o ON o.game_id = b.game_id AND o.is_home = b.is_home AND o.extra = b.pts AND b.pts > 0
-    JOIN fact_player_game m ON m.game_id = b.game_id AND m.is_home = b.is_home AND m.player_id <> b.player_id
-        AND m.pts = b.pts AND m.fg = b.fg AND m.ft = b.ft
-        AND split_part(lower(m.player_name), ' ', -1) = split_part(lower(b.player_name), ' ', -1)
-    QUALIFY row_number() OVER (PARTITION BY b.game_id, b.is_home ORDER BY coalesce(b.minutes, 0) > 0, coalesce(b.trb, 0) > 0, (
-        SELECT sum(x.pts) FROM fact_player_game x
-        WHERE x.player_id = b.player_id AND x.season = b.season AND x.season_type = b.season_type
-    ) - (
-        SELECT sum(s.pts) FROM fact_player_season s
-        WHERE s.player_id = b.player_id AND s.season = b.season AND s.season_type = b.season_type AND s.is_season_total
-    ) DESC NULLS LAST, b.player_id) = 1"""
-# Partidos apuntados a un compañero: (a quién, de quién son). Al primero le sobran en la temporada y al segundo le faltan,
-# y las sumas de los dos cuadran con sus totales oficiales al cambiarlos (tests/test_api_data.py lo comprueba)
-TEAMMATE_LINES = {
-    ("jonesed01", "jonesoz01"): """0028400039 0028400040 0028400112 0028400268 0028400339 0028400352 0028400392 0028400400
-        0028400417 0028400439 0028400506 0028400527 0028400558 0028400651 0028400667 0028400695 0028400725 0028400743
-        0028400765 0028400861 0028400877 0028400900 0028400909 0028400938""",
-    ("thompbe01", "thompmy01"): """0028400076 0028400129 0028400138 0028400163 0028400168 0028400361 0028400459 0028400600
-        0028400662""",
-    ("jonesch01", "jonesca01"): "0028400171 0028400234 0028400278 0028400305",
-    ("johnscl01", "johnsge03"): "0028400785 0028400845",
-    ("wilkida01", "bensoke01"): "0028400609",
-    ("willigu01", "willifr01"): "0028500342 0028500348 0028500356",
-    ("johnsfr01", "johnsge03"): "0028500136",
-    ("toneyan01", "woodle01"): "0028500151",
-    ("willira01", "willibu01"): "0028500372",
-    ("kingch01", "kingri01"): "0029300228",
-    ("peelean01", "millean01"): "0029400099",
-    ("edwarke01", "floydsl01"): "0029400638",
-    ("thompbi01", "thompmy01"): "0048600068",
-}
-# Partidos de un traspasado apuntados al equipo rival, con el que también jugó esa temporada: partido y jugador, con su
-# equipo de verdad. En el marcador, a uno le sobran justo esos puntos y al otro le faltan
-OTHER_TEAM_LINES = {
-    ("0026200028", "naullwi01"): "NYK", ("0027700367", "shumajo01"): "DET", ("0027700694", "dickede01"): "CHI",
-    ("0027900365", "jonesdw01"): "CHI", ("0028200175", "mokespa01"): "CLE",
-}
-MOVED_LINES = ", ".join(
-    [f"('{game}', '{wrong}', '{real}', NULL)" for (wrong, real), games in TEAMMATE_LINES.items() for game in games.split()]
-    + [f"('{game}', '{player}', '{player}', '{team}')" for (game, player), team in OTHER_TEAM_LINES.items()])
 # Desempates por un puesto en los playoffs (1950, 1956 y 1957): la fuente los da como de temporada regular, pero los totales
 # no los cuentan. En 1948 hubo dos más y en 1950 otro, sin box score
 TIEBREAKERS = "'0024900563', '0025500289', '0025500290', '0025600289', '0025600290'"
@@ -107,16 +56,10 @@ WINS_QUERY = f"""
     WITH stints AS (
         SELECT player_id, season, team_abbr, g, pts, fg, ft, trb, ast, mp
         FROM fact_player_season WHERE season_type = ? AND stint > 0
-    ), copied AS ({COPIED_LINES}
     ), lines AS (
-        SELECT coalesce(m.real_id, b.player_id) AS player_id, b.season, coalesce(m.team_abbr, b.team_abbr) AS team_abbr,
-               CASE WHEN m.team_abbr IS NULL THEN b.win ELSE NOT b.win END AS win,
-               b.game_id, b.game_date, coalesce(b.minutes, 0) AS mp, coalesce(b.pts, 0) AS pts, coalesce(b.fg, 0) AS fg,
-               coalesce(b.ft, 0) AS ft, coalesce(b.trb, 0) AS trb, coalesce(b.ast, 0) AS ast
-        FROM fact_player_game b
-        LEFT JOIN (VALUES {MOVED_LINES}) m(game_id, player_id, real_id, team_abbr) USING (game_id, player_id)
-        WHERE b.season_type = ? AND b.game_id NOT IN ({TIEBREAKERS}) AND NOT EXISTS (
-            SELECT 1 FROM copied c WHERE c.game_id = b.game_id AND c.player_id = b.player_id)
+        SELECT player_id, season, team_abbr, win, game_id, game_date, coalesce(minutes, 0) AS mp, coalesce(pts, 0) AS pts,
+               coalesce(fg, 0) AS fg, coalesce(ft, 0) AS ft, coalesce(trb, 0) AS trb, coalesce(ast, 0) AS ast
+        FROM fact_player_game WHERE season_type = ? AND game_id NOT IN ({TIEBREAKERS})
     ), sums AS (
         SELECT player_id, season, team_abbr, count(*) AS n, count(*) FILTER (WHERE win) AS wins, sum(pts) AS pts,
                sum(fg) AS fg, sum(ft) AS ft, sum(trb) AS trb, sum(ast) AS ast, sum(mp) AS mp

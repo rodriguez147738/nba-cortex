@@ -1,0 +1,156 @@
+"""Correcciones de las líneas de jugador de los box scores antiguos (src/silver/box_scores.py), con datos sintéticos."""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from src.silver import box_scores
+from src.silver.games import null_unrecorded_team_zeros
+
+STATS = ["pts", "fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
+HOME, AWAY = 1, 2
+
+
+def _line(player, pts, fg, ft, *, game="g1", team=HOME, minutes=30.0, season=1980, **stats):
+    home = team == HOME
+    return {"game_id": game, "season": season, "season_type": "regular", "player_id": player,
+            "nba_person_id": sum(map(ord, player)), "player_name": player.title(), "franchise_id": team,
+            "opp_franchise_id": AWAY if home else HOME, "team_abbr": "AAA" if home else "BBB", "is_home": home,
+            "win": home, "minutes": minutes, **dict.fromkeys(STATS, 1), "pts": pts, "fg": fg, "ft": ft, **stats}
+
+
+def _games(home_pts=50, away_pts=10, game="g1"):
+    return pd.DataFrame([{"game_id": game, "home_franchise_id": HOME, "away_franchise_id": AWAY,
+                          "home_pts": home_pts, "away_pts": away_pts}])
+
+
+def _season(rows, season=1980):
+    """Totales oficiales: jugador, partidos, puntos, canastas y tiros libres con el equipo local."""
+    return pd.DataFrame([{"player_id": p, "season": season, "season_type": "regular", "team_abbr": "AAA", "g": g,
+                          "pts": pts, "fg": fg, "ft": ft} for p, g, pts, fg, ft in rows])
+
+
+def _corrections(*rows):
+    return pd.DataFrame([(*r, "motivo") for r in rows], columns=["game_id", "player_id", "fix", "value", "reason"])
+
+
+def test_copied_line_is_dropped():
+    # Magic y Clay Johnson, 0028200159: los dos con 32 puntos y el equipo, con 32 de más
+    lines = pd.DataFrame([_line("magic", 32, 12, 8), _line("clay", 32, 12, 8, minutes=0.0, trb=0), _line("otro", 18, 9, 0),
+                          _line("rival", 10, 5, 0, team=AWAY)])
+    season = _season([("magic", 1, 32, 12, 8), ("clay", 0, 0, 0, 0), ("otro", 1, 18, 9, 0)])
+    out = box_scores.drop_copied_lines(lines, _games(), season)
+    assert out["player_id"].tolist() == ["magic", "otro", "rival"] and out.index.tolist() == [0, 1, 2]
+
+
+@pytest.mark.parametrize(("home_pts", "clay"), [
+    (82, ("clay", 0, 0, 0, 0)),    # el equipo suma lo que el marcador
+    (51, ("clay", 0, 0, 0, 0)),    # le sobran 31 puntos, no 32
+    (50, ("clay", 1, 32, 12, 8)),  # a él no le sobra nada en sus totales
+    (50, ("clay", 0, 32, 11, 10)),  # ni las canastas
+])
+def test_line_stays_unless_both_accounts_agree(home_pts, clay):
+    lines = pd.DataFrame([_line("magic", 32, 12, 8), _line("clay", 32, 12, 8, minutes=0.0, trb=0), _line("otro", 18, 9, 0)])
+    season = _season([("magic", 1, 32, 12, 8), clay, ("otro", 1, 18, 9, 0)])
+    assert len(box_scores.drop_copied_lines(lines, _games(home_pts), season)) == 3
+
+
+def test_line_with_minutes_needs_a_surplus_game():
+    # Meschery, 0026300102: jugó 23 minutos; los puntos le sobran por otra fecha y no le sobra ningún partido
+    lines = pd.DataFrame([_line("meschery", 2, 1, 0, trb=3), _line("otro", 50, 20, 10)])
+    season = [("otro", 1, 50, 20, 10)]
+    assert len(box_scores.drop_copied_lines(lines, _games(), _season([("meschery", 1, 0, 0, 0), *season]))) == 2
+    assert len(box_scores.drop_copied_lines(lines, _games(), _season([("meschery", 0, 0, 0, 0), *season]))) == 1
+
+
+@pytest.mark.parametrize(("a", "b", "dropped"), [
+    ({"minutes": 20.0}, {"minutes": None, "trb": 5}, "b"),     # primero, el que no tiene minutos
+    ({"trb": 5}, {"trb": 0}, "b"),                             # después, el que no tiene rebotes
+    ({}, {}, "a"),                                             # y si no, a quien le sobran más puntos
+])
+def test_which_of_two_copied_lines_is_dropped(a, b, dropped):
+    lines = pd.DataFrame([_line("a", 20, 10, 0, **a), _line("b", 20, 10, 0, **b), _line("otro", 30, 15, 0)])
+    season = _season([("a", 0, -9, 0, 0), ("b", 0, 0, 0, 0), ("otro", 1, 30, 15, 0)])
+    out = box_scores.drop_copied_lines(lines, _games(), season)
+    assert {"a", "b"} - set(out["player_id"]) == {dropped}
+
+
+@pytest.mark.parametrize(("season", "kept"), [(1996, 1), (1997, 2)])
+def test_nothing_is_dropped_since_there_is_play_by_play(season, kept):
+    lines = pd.DataFrame([_line("a", 20, 10, 0, season=season, minutes=0.0, trb=0), _line("b", 50, 20, 10, season=season)])
+    official = _season([("a", 0, 0, 0, 0), ("b", 1, 50, 20, 10)], season=season)
+    assert len(box_scores.drop_copied_lines(lines, _games(), official)) == kept
+
+
+def test_corrections_change_player_side_and_marks():
+    lines = pd.DataFrame([
+        _line("edgar", 12, 6, 0), _line("ozell", 4, 2, 0, game="g2"),   # en g1 jugó Ozell, no Edgar
+        _line("naulls", 9, 4, 1, team=AWAY), _line("copia", 7, 3, 1), _line("hill", 6, 2, 2, fga=50), _line("hill", 8, 4, 0, game="g2"),
+    ])
+    persons = pd.DataFrame({"player_id": ["ozell"], "nba_person_id": lines.loc[1, ["nba_person_id"]].astype(int).tolist()})
+    out = box_scores.apply_corrections(lines, _corrections(
+        ("g1", "edgar", "player", "ozell"), ("g1", "naulls", "team", "AAA"), ("g1", "copia", "drop", ""),
+        ("g1", "hill", "null", "fga stl"), ("g2", "*", "null", "pf"), ("g9", "nadie", "drop", "")), persons)
+    ozell = out[out["player_id"] == "ozell"]
+    assert ozell["pts"].tolist() == [12, 4] and ozell["player_name"].unique().tolist() == ["Ozell"]
+    assert ozell["nba_person_id"].nunique() == 1 and not out["player_id"].isin(["edgar", "copia"]).any()
+    naulls = out[out["player_id"] == "naulls"].iloc[0]
+    assert naulls[["franchise_id", "opp_franchise_id", "team_abbr", "is_home", "win"]].tolist() == [HOME, AWAY, "AAA", True, True]
+    hill = out[out["player_id"] == "hill"]
+    assert hill["fga"].isna().tolist() == [True, False] and hill["stl"].isna().tolist() == [True, False]
+    assert out.groupby("game_id")["pf"].count().to_dict() == {"g1": 3, "g2": 0}
+    assert lines["fga"].notna().all() and len(out) == len(lines) - 1
+
+
+def test_corrections_file_is_sound(tmp_path, monkeypatch):
+    df = box_scores.load_corrections()
+    assert len(df) == 81 and df["reason"].ne("").all() and df["game_id"].str.fullmatch(r"00[24]\d{7}").all()
+    nulls = df[df["fix"] == "null"]
+    assert set(" ".join(nulls["value"]).split()) <= set(STATS)
+    assert df.loc[df["player_id"] == "*", "fix"].eq("null").all() and df.loc[df["fix"] == "drop", "value"].eq("").all()
+    assert df.loc[df["fix"] == "team", "value"].str.fullmatch("[A-Z]{3}").all()
+    monkeypatch.setattr(box_scores.paths, "REFERENCE_DIR", tmp_path)
+    for bad in (["g1,a,quitar,,x"], ["g1,a,drop,,x", "g1,a,null,pf,x"]):
+        (tmp_path / box_scores.CORRECTIONS_CSV).write_text("\n".join(["game_id,player_id,fix,value,reason", *bad]), encoding="utf-8")
+        with pytest.raises(ValueError, match="arreglo desconocido"):
+            box_scores.load_corrections()
+
+
+def test_whole_team_zero_is_unrecorded_before_1984():
+    def team(season, game, stl, blk, **kw):
+        return [_line(p, 10, 5, 0, season=season, game=game, stl=s, blk=b, **kw) for p, s, b in zip("ab", stl, blk, strict=True)]
+
+    lines = pd.DataFrame([*team(1983, "g1", [0, 0], [0, 0]), *team(1983, "g2", [2, 0], [1, 0]),
+                          *team(1984, "g3", [0, 0], [0, 0]), *team(1980, "g4", [1, 1], [1, 1], trb=0, orb=0, drb=0)])
+    official = pd.DataFrame({"season": [1983, 1984], "season_type": "regular", "team_abbr": "AAA",
+                             **{c: [pd.NA, pd.NA] for c in box_scores.UNRECORDED_IF_WHOLE_TEAM_ZERO}, "stl": [5, 5], "blk": [1, 9]})
+    out = box_scores.null_unrecorded_zeros(lines, official).set_index("game_id")
+    assert out.loc["g1", "stl"].isna().all()            # faltan 3 robos en la temporada: ese 0 no se apuntó
+    assert out.loc["g1", "blk"].tolist() == [0, 0]      # los tapones suman justo el total: el 0 es real
+    assert out.loc["g2", "stl"].tolist() == [2, 0]      # un compañero tiene alguno: el 0 suelto se conserva
+    assert out.loc["g3", "stl"].tolist() == [0, 0]      # desde 1984 los hay de verdad
+    assert out.loc["g4", ["trb", "orb", "drb"]].isna().all(axis=None) and out.loc["g4", "ast"].tolist() == [1, 1]
+
+
+def test_unrecorded_player_minutes_become_null():
+    """Un equipo con 0 minutos en todos sus jugadores no registró minutos (Baylor 1960, 64 puntos), ni un 0 suelto antes de
+    1997; después es un redondeo legítimo (Prosper, 53 s)."""
+    df = pd.DataFrame({"game_id": ["g1"] * 4 + ["g2"] * 2 + ["g3"] * 2, "franchise_id": [1, 1, 2, 2, 1, 1, 1, 1],
+                       "season": [1960] * 4 + [2024] * 2 + [1996] * 2,
+                       "minutes": [0.0, 0.0, 0.0, None, 30.0, 0.0, 30.0, 0.0]})
+    out = box_scores.null_unrecorded_minutes(df)
+    assert out[:4].isna().all() and out[4:7].tolist() == [30.0, 0.0, 30.0] and pd.isna(out[7])
+
+
+def test_impossible_fouls_become_null():
+    out = box_scores.null_impossible_fouls(pd.DataFrame({"pf": pd.array([6, 8, 20, pd.NA], dtype="Int64")}))
+    assert out["pf"].isna().tolist() == [False, False, True, True]
+
+
+def test_team_zeros_that_were_not_recorded_become_null():
+    df = pd.DataFrame({"season": [1960, 1983, 1983, 1984], "trb": [0, 40, 41, 42], "ast": [20, 0, 21, 22], "pf": [20, 20, 0, 20],
+                       "stl": [pd.NA, 0, 5, 0], "blk": [pd.NA, 3, 0, 0]}, dtype="Int64")
+    out = null_unrecorded_team_zeros(df)
+    assert out.isna().to_dict("list") == {
+        "season": [False] * 4, "trb": [True, False, False, False], "ast": [False, True, False, False],
+        "pf": [False, False, True, False], "stl": [True, True, False, False], "blk": [True, False, True, False]}

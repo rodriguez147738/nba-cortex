@@ -42,7 +42,9 @@ de tiro), se leen directamente de Bronze con DuckDB.
   excluye la pretemporada, el All-Star y la final de la NBA Cup, que no cuentan en las estadísticas.
 - **Nulos**: Sumitro usa `NA`. Nunca se usa `ignore_errors` en DuckDB, porque los scripts antiguos lo usaban y descartaban filas sin avisar.
 - **Ceros que significan "no registrado"** en los box scores antiguos: un equipo con 0 tiros intentados (box ausente),
-  0 pérdidas, o 0 rebotes ofensivos y defensivos a la vez se marca como nulo.
+  0 pérdidas, o 0 rebotes ofensivos y defensivos a la vez se marca como nulo. También sin un solo rebote, asistencia o
+  falta y, antes de 1984, sin robos o sin tapones (314 equipos a 0 robos en 1982 y 1983; después, hasta tres por
+  temporada): si el 0 era real, lo repone el relleno con sus jugadores (ver abajo).
 - **Valores imposibles = no registrados** (equipos y jugadores). Antes de anular, se intenta saber qué dato falla:
   - Equipos: se comparan con la suma de sus jugadores. Si los jugadores corroboran el desglose de rebotes, se recalcula
     el total; 0 triples intentados con intentos en sus jugadores (1982-85) = intento no registrado (los anotados se
@@ -113,11 +115,30 @@ de tiro), se leen directamente de Bronze con DuckDB.
     (`FIRST_RECORDED_SEASON` en `src/silver/games.py`, vigilado por el contrato de Silver). Los triples anteriores a
     1980 siguen a 0: no existía la línea de tres.
   - **Minutos de jugador no registrados**: si todos los jugadores de un equipo tienen 0 minutos en un partido (Baylor,
-    64 puntos en 1960), los minutos son nulos; el resto de su línea estadística se conserva.
+    64 puntos en 1960) y, antes de 1997, cualquier 0 suelto (Jerry West, 49 puntos en 1965), los minutos son nulos; el
+    resto de su línea estadística se conserva. Desde 1997 un 0 son unos segundos en pista.
+  - **Ceros de jugador no registrados** (`null_unrecorded_zeros` en `src/silver/box_scores.py`): antes de 1984, si todos
+    los jugadores de un equipo están a 0 en un partido en tiros intentados, rebotes (y su desglose), asistencias, robos,
+    tapones, pérdidas o faltas, esa columna es nula (Mikan, 0 rebotes en tres partidos de 1951). Se conserva si los
+    partidos del equipo suman justo su total oficial de la temporada: entonces no falta nada y el 0 es real. Un equipo
+    entero a 0 desde 1984 es real (Indiana, 0 robos en un partido de los playoffs de 1995). Lo que no se detecta: el dato
+    apuntado solo a algún jugador del equipo, con los demás a 0 (rebotes de Detroit en 1958).
+  - **Más de 8 faltas** (el récord) son otro dato en la columna de faltas: nulas.
 - **Errores de origen corregidos**:
   - **Marcadores**: se usa Wyatt en lugar de Eoin cuando Eoin da un empate o cuando Wyatt y la suma de puntos de los
     jugadores coinciden entre sí y no con Eoin (corroboración independiente). Son 53 partidos. Con esto, las victorias
     reconstruidas desde los partidos cuadran equipo a equipo con los balances oficiales desde 1958.
+  - **Líneas de jugador copiadas**: hasta 1984 la fuente copia la línea de un jugador en un compañero que
+    no jugó: los 32 puntos de Magic Johnson, también en Clay Johnson. Se quitan las que delatan dos cuentas a la vez: el
+    equipo suma justo esos puntos más que el marcador, y al jugador le sobran esos puntos, canastas y tiros libres sobre
+    sus totales oficiales de la temporada (`drop_copied_lines` en `src/silver/box_scores.py`). Quedan 47 equipos-partido
+    que suman más que el marcador, casi todos de antes de 1970, sin una línea clara a la que culpar.
+  - **Errores sueltos** (`data/reference/box_score_corrections.csv`, con el motivo de cada uno): 50 partidos apuntados a un
+    compañero (24 de Ozell Jones, a Edgar Jones, en 1985), 5 al equipo rival, 15 de jugadores que no jugaron y 11 marcas o
+    columnas falsas, que pasan a nulo (Walt Bellamy, 38 tiros libres intentados; los puntos copiados en la columna de
+    faltas). Con los cambios de jugador, los dos cuadran con sus totales oficiales (salvo tres, a los que les faltan otros
+    partidos): lo vigila `tests/test_gold_data.py`. Los desempates de 1950, 1956 y 1957 siguen como temporada regular,
+    aunque los totales oficiales no los cuentan.
   - **Victoria, localía y rival** de equipos y jugadores se derivan del partido consolidado, nunca de la fila de origen.
   - **Equipo del jugador**: en 1.997 partidos (sobre todo 2001 y 2022) Eoin no trae el equipo del jugador; se deduce
     de su localía.

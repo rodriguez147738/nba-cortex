@@ -14,9 +14,9 @@ import { parseSeason, to } from '../lib/routes'
 import { isEmptyValue } from '../lib/text'
 import { useTitle } from '../lib/useTitle'
 
-// La frontera de la API (TEAM_ZERO_IS_DATA_SINCE en src/api/routes/playoffs.py): antes, la fuente pone a veces 0 en
-// lo que no registró, y la API solo lo detecta cuando es todo un equipo en un partido
-const TEAM_ZERO_IS_DATA_SINCE = 1983
+// Hasta 1982 la fuente pone a veces 0 en lo que no se apuntó. Si es todo un equipo en un partido, la API da null; si es
+// solo de algún jugador, no se puede saber
+const ZEROS_ARE_DATA_SINCE = 1983
 
 function columns(s: Series, season: number, odds: SeriesOdds | null): Column<SeriesRow>[] {
   const team = (abbr: string | null, won: boolean) => (
@@ -97,7 +97,7 @@ function PlayerAverages({ data, season }: { data: SeriesPlayers; season: number 
       <p className="section-note">
         Promedios por partido jugado; los porcentajes, sobre el total de la serie. Una raya: el dato no consta en
         alguno de sus partidos o, en los porcentajes, no hubo intentos.
-        {data.season < TEAM_ZERO_IS_DATA_SINCE &&
+        {data.season < ZEROS_ARE_DATA_SINCE &&
           <> Antes de 1983 la fuente a veces pone 0 en lo que no registró: algún 0 puede ser un dato que falta.</>}
         {partial.length > 0 && <> Solo hay estadísticas de jugadores {partial.map((t) =>
           `de ${t.team_abbr} en ${t.games_with_box} de los ${data.games} partidos`).join(' y ')}.</>}
