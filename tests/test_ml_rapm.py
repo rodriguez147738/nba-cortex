@@ -214,21 +214,30 @@ def test_posterior_sd_includes_centering_and_joint_covariance():
 
 
 def test_ranking_filter_scales_with_team_possessions_and_combines_transfers():
-    for games in (10, 20):
+    for games in (50, 100):
         rows = _synthetic(games)[0]
         rows["game_id"] = np.arange(games)
-        # 60 % de partidos en dos equipos, 50 % en uno, siempre 100 posesiones por lado.
+        # El traspasado alcanza el 60 % entre dos equipos.
         rows[HOME[0]] = "bench_home"
         rows[AWAY[0]] = "bench_away"
         rows[HOME[1]] = "bench_other"
         rows.loc[rows.index < games * 0.3, HOME[0]] = "traded"
         rows.loc[(rows.index >= games * 0.3) & (rows.index < games * 0.6), AWAY[0]] = "traded"
         rows.loc[rows.index < games * 0.5, HOME[1]] = "other"
+        rows.loc[rows.index < games * 58 // 100, HOME[2]] = "below_cutoff"
+        # El visitante queda una posesión por debajo en ataque y justo en el corte de media.
+        rows.loc[rows.index >= games * 0.4, AWAY[1]] = "asymmetric"
+        rows.loc[games - 1, ["home_poss", "away_poss"]] = [101, 99]
         frame = fit(Season.build(rows), 2500)[0].set_index("player_id")
         assert frame.team_poss.eq(games * 100).all()
         assert frame.at["traded", "off_poss"] == games * 60
         assert frame.at["traded", "ranking_eligible"]
         assert not frame.at["other", "ranking_eligible"]
+        assert frame.at["below_cutoff", "off_poss"] == frame.at["below_cutoff", "def_poss"] == games * 58
+        assert not frame.at["below_cutoff", "ranking_eligible"]
+        assert frame.at["asymmetric", "off_poss"] == games * 60 - 1
+        assert frame.at["asymmetric", "def_poss"] == games * 60 + 1
+        assert frame.at["asymmetric", "ranking_eligible"]
 
 
 def test_split_stability_is_descriptive_without_a_cutoff():
