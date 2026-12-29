@@ -137,92 +137,24 @@ def _wins_client(tmp_path, seasons, boxes):
 
 
 def test_career_wins_never_count_more_games_than_played(tmp_path):
-    """La fuente copia la línea de un jugador en otro con el mismo apellido que no jugó, sin minutos (Clay y Magic Johnson,
-    1982): esa victoria no cuenta, ni tapa un partido que falta de otra temporada."""
+    """Un partido de más, que casi siempre es el que no tiene minutos, no cuenta, ni tapa uno que falta de otra
+    temporada."""
     won = [_game(f"002150010{i}", 2016, day=i) for i in range(1, 4)]
     with _wins_client(tmp_path, [("ana01", 2016, 2), ("ana01", 1999, 3), ("bea01", 2016, 1)], [
-        ("ana01", won[0], 0.0), ("ana01", won[1], 30.0), ("ana01", won[2], 25.0),  # la copiada es la primera por fecha
+        ("ana01", won[0], 0.0), ("ana01", won[1], 30.0), ("ana01", won[2], 25.0),  # la que sobra es la primera por fecha
         ("bea01", won[0], None), ("bea01", won[1], None),                          # sin minutos en ninguna: la primera
     ]) as c:
         page = get(c, "/career-leaders/regular/wins")
     assert lines(page, "player_name", "value", "g", "games_missing") == [("Ana", 2, 5, 3), ("Bea", 1, 1, 0)]
 
 
-def _copied_client(tmp_path, clay_minutes, clay_points=2, magic_minutes=40.0, home_pts=104, season=1983, clay_rebounds=0):
-    """Un partido ganado en el que Clay Johnson lleva los 13 puntos de Magic, y otro perdido en el que jugó de verdad. Los
-    totales de Clay: un partido y `clay_points` puntos."""
-    copied = _game("0028200213", season, home_pts=home_pts, away_pts=90, day=1)
-    real = _game("0028200939", season, home_pts=90, away_pts=95, day=9)
-    line = {"pts": 13, "fg": 5, "ft": 3}
-    names = {"clay01": "Clay Johnson", "magic01": "Magic Johnson", "kareem01": "Kareem Abdul-Jabbar"}
-
-    def box(game, player_id, **stats):
-        return {**_box(game, player_id, **stats), "player_name": names[player_id]}
-
-    def season_row(player_id, g, pts):
-        return _season_row(player_id, names[player_id], "HOM", g, pts, season=season)
-
-    data = {"dim_season": [_season(season)], "dim_player": [{"player_id": i, "player_name": n} for i, n in names.items()],
-            "fact_game": [copied, real],
-            "fact_player_season": [season_row("clay01", 2, clay_points), season_row("magic01", 1, 13), season_row("kareem01", 1, 91)],
-            "fact_player_game": [box(copied, "clay01", minutes=clay_minutes, trb=clay_rebounds, **line),
-                                 box(copied, "magic01", minutes=magic_minutes, **line),
-                                 box(copied, "kareem01", minutes=40.0, pts=91, fg=40, ft=11),
-                                 box(real, "clay01", minutes=15.0, pts=clay_points, fg=1, ft=0)]}
-    return TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data)))
-
-
-@pytest.mark.parametrize("clay_minutes", [0.0, None, 40.0])  # con los mismos minutos, a Clay le sobran 13 puntos
-def test_a_line_copied_from_a_teammate_is_not_a_game(tmp_path, clay_minutes):
-    """Clay y Magic Johnson, 1983: el equipo suma justo esos 13 puntos de más. Aunque quepa en los dos partidos de Clay, esa
-    victoria no es suya."""
-    with _copied_client(tmp_path, clay_minutes) as c:
+def test_tiebreakers_are_not_in_the_career_totals(tmp_path):
+    """La fuente da como de temporada regular los desempates de 1950, 1956 y 1957: los totales oficiales no los cuentan."""
+    with _wins_client(tmp_path, [("ana01", 1960, 1), ("bea01", 1960, 2)], [
+        ("ana01", _game("0025500290", 1960), None), ("ana01", _game("0025500200", 1960, day=20), None),
+        ("bea01", _game("0025500290", 1960), None)]) as c:
         page = get(c, "/career-leaders/regular/wins")
-    assert lines(page, "player_name", "value", "games_missing") == [("Kareem Abdul-Jabbar", 1, 0), ("Magic Johnson", 1, 0)]
-
-
-@pytest.mark.parametrize("game", [{"home_pts": 117}, {"season": 1999}])
-def test_the_same_line_is_not_a_copy_if_the_score_adds_up(tmp_path, game):
-    """Los dos anotaron 13 de verdad: el marcador los cuenta. Y desde 1987 la fuente no copia líneas."""
-    with _copied_client(tmp_path, 12.0, **game) as c:
-        page = get(c, "/career-leaders/regular/wins")
-    assert ("Clay Johnson", 1) in lines(page, "player_name", "value")
-
-
-def test_the_copy_is_the_line_without_rebounds(tmp_path):
-    """George y Clemon Johnson, 1982: los dos con minutos, pero la fuente no copia los rebotes. La buena es la que los tiene,
-    aunque a ese jugador le sobren más puntos (tiene otra copia)."""
-    with _copied_client(tmp_path, 40.0, clay_rebounds=12) as c:
-        page = get(c, "/career-leaders/regular/wins")
-    assert lines(page, "player_name", "value", "games_missing") == [("Clay Johnson", 1, 0), ("Kareem Abdul-Jabbar", 1, 0)]
-
-
-def test_games_given_to_the_wrong_player_or_team(tmp_path):
-    """Un partido de Buck Williams apuntado a Ray, y uno de Dwight Jones con Chicago apuntado a Houston, que perdió: cuentan
-    para quien los jugó y con el resultado de su equipo. Y un desempate no está en los totales."""
-    nets = _game("0028500372", 1986)
-    rockets = _game("0027900365", 1980, home_pts=102, away_pts=108) | {"home_team_abbr": "HOU", "away_team_abbr": "CHI"}
-    tiebreaker, last = _game("0025500290", 1956), _game("0025500200", 1956, day=20)
-    names = {"willira01": "Ray Williams", "willibu01": "Buck Williams", "jonesdw01": "Dwight Jones", "ana01": "Ana"}
-
-    def season_row(player_id, season, team, g, **kw):
-        return _season_row(player_id, names[player_id], team, g, 10, season=season, **kw)
-
-    data = {"dim_season": [_season(s) for s in (1956, 1980, 1986)],
-            "dim_player": [{"player_id": i, "player_name": n} for i, n in names.items()],
-            "fact_game": [nets, rockets, tiebreaker, last],
-            "fact_player_season": [
-                season_row("willira01", 1986, "HOM", 1), season_row("willibu01", 1986, "HOM", 1),
-                season_row("jonesdw01", 1980, "TOT", 2, n_teams=2),
-                season_row("jonesdw01", 1980, "HOU", 1, total=False, stint=1),
-                season_row("jonesdw01", 1980, "CHI", 1, total=False, stint=2), season_row("ana01", 1956, "HOM", 1)],
-            "fact_player_game": [_box(nets, "willira01", pts=19, minutes=0.0),
-                                 _box(rockets, "jonesdw01", pts=17) | {"team_abbr": "HOU"},
-                                 _box(tiebreaker, "ana01", pts=30), _box(last, "ana01", pts=10)]}
-    with TestClient(create_app(make_gold(tmp_path / "gold.duckdb", data))) as c:
-        page = get(c, "/career-leaders/regular/wins")
-    assert lines(page, "player_name", "value", "g", "games_missing") == [
-        ("Ana", 1, 1, 0), ("Buck Williams", 1, 1, 0), ("Dwight Jones", 1, 2, 1)]
+    assert lines(page, "player_name", "value", "games_missing") == [("Ana", 1, 0)]
 
 
 def test_the_game_left_over_is_the_one_that_fits_the_season_total(tmp_path):
@@ -266,10 +198,10 @@ def test_career_wins_are_counted_team_by_team(tmp_path):
     assert lines(page, "value", "g", "games_missing") == [(2, 4, 2)]
 
 
-def test_the_copied_line_is_the_one_left_out(tmp_path):
+def test_the_line_without_minutes_is_the_one_left_out(tmp_path):
     lost = _game("0021500201", 2016, home_pts=90, away_pts=95, day=2)
     with _wins_client(tmp_path, [("ana01", 2016, 1), ("bea01", 2016, 1)], [
-        ("ana01", _game("0021500200", 2016, day=1), None), ("ana01", lost, 30.0),  # ganó la copiada: no es suya
+        ("ana01", _game("0021500200", 2016, day=1), None), ("ana01", lost, 30.0),  # ganó la que sobra: no es suya
         ("bea01", _game("0021500202", 2016, day=3), 12.0), ("bea01", lost, 0.0),
     ]) as c:
         page = get(c, "/career-leaders/regular/wins")
@@ -377,15 +309,6 @@ def test_two_point_attempts_need_the_three_point_attempts(tmp_path):
         page = get(c, "/game-highs/regular/fg2a")
         assert lines(page, "value", "game_id") == [(13, "0021500002")]
         assert lines(get(c, "/game-highs/regular/fga"), "value") == [(18,), (18,)]
-
-
-def test_game_highs_leave_out_the_wrong_marks(client, monkeypatch):
-    """La marca falsa no sale en esa estadística, ni cuenta en el total o en los empates; en las demás, sí."""
-    monkeypatch.setitem(game_highs.WRONG_MARKS, "pts", [("0025900001", "dora01")])
-    page = get(client, "/game-highs/regular/pts?limit=2")
-    assert lines(page, "rank", "player_name", "value") == [(1, "Bea", 60), (2, "Ana", 50)]
-    assert (page["total"], page["tied_after"]) == (6, 0)
-    assert "fg" not in game_highs.WRONG_MARKS and set(game_highs.WRONG_MARKS) <= set(game_highs.STATS)
 
 
 def test_complete_since_depends_on_the_phase(client):

@@ -44,14 +44,6 @@ Estadísticas históricas de la NBA y la BAA desde la temporada 1946-47 (sin la 
 """
 
 # Salvedades que van en la respuesta (`note`), solo cuando se aplican: el modelo las tiene delante al redactar.
-# En el box score de un partido la fuente pone 0 en parte de lo que no se registró (T-54; playoff_series ya da null).
-# Última temporada en la que pasa: en los minutos, 1996; en una estadística de todo un equipo, 1983 (desde 1984 no hay
-# equipos a 0, salvo casos sueltos que son reales: Indiana, 0 robos en un partido de los playoffs de 1995)
-NO_MINUTES_UNTIL, TEAM_ZEROS_UNTIL = 1996, 1983
-NO_MINUTES = "Si un jugador tiene puntos y 0 minutos, es que sus minutos no se registraron."
-TEAM_ZEROS = ("Si todo un equipo está a 0 en tiros intentados, rebotes, asistencias, robos, pérdidas o faltas (en tapones, "
-              "si tampoco tiene robos), lo más probable es que esa estadística no se registrara en este partido: no lo "
-              "des por un cero real.")
 FIRST_OFFICIAL_ROOKIE = 1953
 EARLY_ROOKIES = ("Los mejores novatos de antes de 1953 son los que recoge Basketball-Reference: la NBA todavía no entregaba "
                  "ese premio.")
@@ -216,12 +208,8 @@ async def games_on_date(
 async def game_box_score(ctx: Context, game_id: GameId) -> dict[str, Any]:
     """Un partido: marcador, estadísticas de los dos equipos (`teams`) y de cada jugador (`players`), y quién no jugó
     (`absences`, desde 1997) y por qué, si consta (`reason`). `players` vacío: no constan las estadísticas individuales
-    (pasa en muchos hasta 1954), aunque puede haber las de equipo. En los partidos antiguos trae un aviso (`note`) sobre
-    los ceros: tenlo en cuenta."""
-    game = await fetch(ctx, f"/games/{game_id}")
-    notes = [text for text, until in ((NO_MINUTES, NO_MINUTES_UNTIL), (TEAM_ZEROS, TEAM_ZEROS_UNTIL))
-             if game["season"] <= until]
-    return {"note": " ".join(notes), **game} if notes else game
+    (pasa en muchos hasta 1954), aunque puede haber las de equipo."""
+    return await fetch(ctx, f"/games/{game_id}")
 
 
 # --- temporadas y equipos -------------------------------------------------------------------------------------------

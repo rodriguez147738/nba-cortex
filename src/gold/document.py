@@ -24,7 +24,8 @@ TABLES = {
                         "empates compartidos. No son la "
                         "cabeza de serie. Son puestos finales: no usarlos como variable para predecir esa misma temporada."),
     "dim_player": ("1 fila por jugador NBA/BAA", "player_id", "Bio (altura, peso, nacimiento, draft, país) e ID NBA (`nba_person_id`)."),
-    "fact_game": ("1 fila por partido", "game_id", "Regular, playoffs y play-in 1947–2027. Marcador, local/visitante, asistencia y `series_id` (la eliminatoria de cada partido de playoffs)."),
+    "fact_game": ("1 fila por partido", "game_id", "Regular, playoffs y play-in 1947–2027. Marcador, local/visitante, asistencia y `series_id` (la eliminatoria de cada partido de playoffs). "
+                  "`source`: de dónde sale el marcador (`eoin+wyatt_fix` y `eoin+reference_fix`, corregido con Wyatt o con `data/reference/game_score_corrections.csv`)."),
     "fact_team_game": ("1 fila por equipo y partido", "game_id, franchise_id",
                        ("Box score de equipo. Los ceros imposibles de los datos antiguos van a NULL. Los totales que la fuente "
                         "no trae (o que sus jugadores contradicen) se completan con la suma de sus jugadores solo si cuadra con "
@@ -32,7 +33,9 @@ TABLES = {
                         "los completados. Nunca las pérdidas (incluyen las de equipo), ni los rebotes antes de 1969 (incluían "
                         f"los de equipo). Los anotados completados ({_cols(MADE_SHOTS)}) y todo lo no completado solo dependen "
                         f"de su partido; las demás columnas completadas ({_cols(SEASON_CHECKED)}), de la temporada completa: "
-                        "no usar esos valores para predecir partidos de esa temporada (o de esos playoffs).")),
+                        "no usar esos valores para predecir partidos de esa temporada (o de esos playoffs). Los anotados se "
+                        "completan con los jugadores tal como salen en la fuente: en unos 430 equipos-partido de antes de "
+                        "1997 siguen nulos aunque sus jugadores, ya corregidos en `fact_player_game`, suman el marcador.")),
     "fact_player_game_absence": ("1 fila por jugador ausente y partido (1997+)", "game_id, nba_person_id",
                                  "Jugadores del equipo que no jugaron: `status` (dnp, dnd, dnt, nwt, inactive, other), `category` (injury_illness, coach_decision, rest, personal, "
                                  "suspension, not_with_team, other = motivo que no encaja; unknown = sin motivo: inactivos de Wyatt, "
@@ -76,7 +79,12 @@ TABLES = {
                          "Box score individual (Eoin). Incluye a quien jugó unos segundos sin registrar nada (visto en pista en "
                          "el jugada a jugada de Wyatt o, sin él, en hoopR o con 0 minutos en Eoin). Sin las filas que "
                          "Basketball-Reference contradice (equipo en el que no estuvo, o pasadas al rival si BBRef lo "
-                         "tiene allí). Partidos por jugador y temporada iguales a los de BBRef en 1997-2026 salvo 11 "
+                         "tiene allí) ni las que la fuente copia de un compañero, y con los errores sueltos de "
+                         "`data/reference/box_score_corrections.csv` corregidos y las líneas que faltaban de "
+                         "`data/reference/box_score_missing_lines.csv` (1985-1994). Los puntos de los jugadores suman el "
+                         "marcador en todos los equipos-partido con box menos 42. NULL es que no se apuntó: también los 0 "
+                         "de antes de 1997 en minutos, los de todo un equipo antes de 1984 y los de una línea a medias (casi todas de "
+                         "1985), salvo que se demuestre que son reales. Partidos por jugador y temporada iguales a los de BBRef en 1997-2026 salvo 11 "
                          "de ~20.600 (un partido de más cada una). `player_id` es "
                          "nulo si no hay cruce."),
     "fact_player_season": ("1 fila por jugador, temporada, tipo y equipo", "season, season_type, player_id, team_abbr",

@@ -90,7 +90,7 @@ GAMES = DataFrameSchema(
         "home_pts": Column(int, Check.in_range(0, 200)),
         "away_pts": Column(int, Check.in_range(0, 200)),
         "home_win": Column(bool),
-        "source": Column(str, Check.isin(["eoin", "wyatt", "eoin+wyatt_fix"])),
+        "source": Column(str, Check.isin(["eoin", "wyatt", "eoin+wyatt_fix", "eoin+reference_fix"])),
     },
     checks=[
         Check(lambda d: (d["home_franchise_id"] != d["away_franchise_id"]).all(), error="equipo contra sí mismo"),

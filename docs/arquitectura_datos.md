@@ -42,7 +42,9 @@ de tiro), se leen directamente de Bronze con DuckDB.
   excluye la pretemporada, el All-Star y la final de la NBA Cup, que no cuentan en las estadísticas.
 - **Nulos**: Sumitro usa `NA`. Nunca se usa `ignore_errors` en DuckDB, porque los scripts antiguos lo usaban y descartaban filas sin avisar.
 - **Ceros que significan "no registrado"** en los box scores antiguos: un equipo con 0 tiros intentados (box ausente),
-  0 pérdidas, o 0 rebotes ofensivos y defensivos a la vez se marca como nulo.
+  0 pérdidas, o 0 rebotes ofensivos y defensivos a la vez se marca como nulo. También sin un solo rebote, asistencia o
+  falta y, antes de 1984, sin robos o sin tapones (314 equipos a 0 robos en 1982 y 1983; después, seis por
+  temporada como mucho): si el 0 era real, lo repone el relleno con sus jugadores (ver abajo).
 - **Valores imposibles = no registrados** (equipos y jugadores). Antes de anular, se intenta saber qué dato falla:
   - Equipos: se comparan con la suma de sus jugadores. Si los jugadores corroboran el desglose de rebotes, se recalcula
     el total; 0 triples intentados con intentos en sus jugadores (1982-85) = intento no registrado (los anotados se
@@ -58,8 +60,8 @@ de tiro), se leen directamente de Bronze con DuckDB.
     seguro erróneo, y se distingue
     - anomalía sistemática: una columna a 0 en todos los partidos de la temporada del jugador (≥ 5) = no registrada
       en toda la temporada (O'Bannon 1996: defensivos y total; sus ofensivos se conservan);
-    - fila aislada: sin corroboración, los tres valores de rebote pasan a nulo (Peeler 1995: eran de Anthony Miller,
-      error de atribución en origen). También la fila que, tras anular la columna sistemática, sigue siendo imposible
+    - fila aislada: sin corroboración, los tres valores de rebote pasan a nulo (3 ofensivos, 0 defensivos y 0 en
+      total). También la fila que, tras anular la columna sistemática, sigue siendo imposible
       (un componente mayor que el total).
   - Un componente de rebote conocido nunca supera al total, aunque el otro sea nulo (`orb ≤ trb`, `drb ≤ trb`).
   - Los agregados de playoffs solo suman una columna si está completa en todos los partidos, por separado para el
@@ -113,11 +115,51 @@ de tiro), se leen directamente de Bronze con DuckDB.
     (`FIRST_RECORDED_SEASON` en `src/silver/games.py`, vigilado por el contrato de Silver). Los triples anteriores a
     1980 siguen a 0: no existía la línea de tres.
   - **Minutos de jugador no registrados**: si todos los jugadores de un equipo tienen 0 minutos en un partido (Baylor,
-    64 puntos en 1960), los minutos son nulos; el resto de su línea estadística se conserva.
+    64 puntos en 1960) y, antes de 1997, cualquier 0 suelto (Jerry West, 49 puntos en 1965), los minutos son nulos; el
+    resto de su línea estadística se conserva. Desde 1997 un 0 son unos segundos en pista. Los que se pueden demostrar se
+    recuperan (`recover_minutes`): los del equipo menos los de sus compañeros, solo si así los partidos del jugador suman
+    justo sus minutos oficiales (87 líneas; George Johnson, 60 partidos de 1985).
+  - **Ceros de jugador no registrados** (`null_unrecorded_zeros` en `src/silver/box_scores.py`): antes de 1984, si todos
+    los jugadores de un equipo están a 0 en un partido en tiros intentados, rebotes (y su desglose), asistencias, robos,
+    tapones, pérdidas o faltas, esa columna es nula (Mikan, 0 rebotes en tres partidos de 1951). Se conserva si los
+    partidos del equipo suman al menos su total oficial de la temporada, o los del propio jugador, justo el suyo: entonces
+    no falta nada y el 0 es real (Tiny Archibald, 0 tapones en los playoffs de 1981). Si falta algo, no se sabe en cuál
+    de los partidos a 0: algún nulo, sobre todo en tapones, puede ser un 0 real. Un equipo entero a 0
+    desde 1984 es real (Indiana, 0 robos en un partido de los playoffs de 1995). Lo que no se detecta: el dato apuntado
+    solo a algún jugador del equipo, con los demás a 0 (rebotes de Detroit en 1958).
+  - **Líneas a medias** (`null_zeros_in_incomplete_lines`): antes de 1997, si a un jugador le faltan los minutos y a sus
+    compañeros no, sus 0 solo se creen si sus partidos suman justo su total oficial, si los jugadores ya suman el total del
+    equipo en ese partido o, en triples intentados, si todos sus tiros fueron canastas de dos; si no, son nulos. Casi todas
+    son de 1985 (Eddie Johnson, en Kansas City: 0 robos en 80 partidos).
+  - **Más de 8 faltas** (el récord) son otro dato en la columna de faltas: nulas.
 - **Errores de origen corregidos**:
   - **Marcadores**: se usa Wyatt en lugar de Eoin cuando Eoin da un empate o cuando Wyatt y la suma de puntos de los
     jugadores coinciden entre sí y no con Eoin (corroboración independiente). Son 53 partidos. Con esto, las victorias
-    reconstruidas desde los partidos cuadran equipo a equipo con los balances oficiales desde 1958.
+    reconstruidas desde los partidos cuadran equipo a equipo con los balances oficiales desde 1958. Otros 9, anteriores a
+    1997, no se arreglan así (Wyatt no los tiene o repite el error) y se corrigen con
+    `data/reference/game_score_corrections.csv`: las canastas del equipo, la suma de sus jugadores y sus totales de
+    temporada dicen otra cosa (los dos Lakers-Celtics de enero de 1964 tenían cada uno el marcador del otro). Ninguno
+    cambia el ganador, y en `fact_game.source` salen como `eoin+reference_fix`.
+  - **Líneas de jugador copiadas** (284): hasta 1984 la fuente copia la línea de un jugador en un compañero que
+    no jugó: los 32 puntos de Magic Johnson, también en Clay Johnson. Se quitan las que delatan dos cuentas a la vez: el
+    equipo suma justo esos puntos más que el marcador, y al jugador le sobran esos puntos, canastas y tiros libres sobre
+    sus totales oficiales de la temporada (`drop_copied_lines` en `src/silver/box_scores.py`).
+  - **Errores sueltos** (`data/reference/box_score_corrections.csv`, con el motivo de cada uno): 56 partidos apuntados a un
+    compañero (29 de Ozell Jones, a Edgar Jones, en 1985), 5 al equipo rival, 23 de jugadores que no jugaron, marcas y
+    columnas falsas, que pasan a nulo (Walt Bellamy, 38 tiros libres intentados; los puntos copiados en la columna de
+    faltas), y 88 líneas con el valor que se demuestra con otras cuentas: las canastas y los tiros libres que la fuente
+    da a todo el equipo en ese partido, y casi siempre los totales oficiales del jugador en la temporada (los 27 puntos
+    de Sam Jones, apuntados a K.C. Jones en 1963; los 32 de Terry Dischinger, que salían como 23). En 23
+    temporadas, de 22 jugadores, queda otra diferencia, de otra fecha, y su motivo lo dice. En el Warriors-Celtics del 14 de enero
+    de 1961, cuatro jugadores llevaban la línea del día anterior: se les quita. Los desempates de 1950, 1956 y 1957 siguen
+    como temporada regular, aunque los totales oficiales no los cuentan.
+  - **Líneas que faltan** (`data/reference/box_score_missing_lines.csv`): 178 de 35 jugadores, de 1985 a 1994, que la
+    fuente no trae (Isaac Austin, entero en Utah y en Philadelphia) o trae a cero. Cada una es el total de su equipo menos
+    lo de sus compañeros, y solo está si es justo lo que le falta al jugador en sus totales oficiales; las columnas en las
+    que no cuadra quedan nulas. Si del equipo solo constan los puntos y los tiros, el resto sale de los totales oficiales.
+  - **Resultado**: los jugadores de cada equipo suman los puntos del marcador en todos los equipos-partido con box de
+    jugadores (143.512) menos 42, 38 de ellos de antes de 1965 (antes de T-54 eran 524). Lo vigila `tests/test_gold_data.py`; los que
+    quedan, en los pendientes de `docs/TAREAS.md`. De antes de 1955 faltan además 3.542 equipos-partido sin box de jugadores.
   - **Victoria, localía y rival** de equipos y jugadores se derivan del partido consolidado, nunca de la fila de origen.
   - **Equipo del jugador**: en 1.997 partidos (sobre todo 2001 y 2022) Eoin no trae el equipo del jugador; se deduce
     de su localía.
@@ -150,10 +192,9 @@ de tiro), se leen directamente de Bronze con DuckDB.
     Antes de 1997 Eoin confunde a veces a dos jugadores con el mismo ID: se quitan los partidos en un equipo en el que
     BBRef no tiene al jugador esa temporada (73 del "Greg Smith" de HOU en 1974) y, si sale con dos equipos el mismo
     día, la fila del equipo que tiene partidos de más (`drop_contradicted_by_bbref` en `src/silver/games.py`). Quedan
-    unas 400 actuaciones de más en 180 temporadas de jugador (el "Dwight Jones" de HOU en 1980 tiene 45 partidos; BBRef, 21) y
-    faltan muchas de los años 40 y 50, que la fuente no tiene. Dos equipos el mismo día: Shawn Marion, Hawks–Heat del
-    19-12-2007, cuyo final se repitió en marzo de 2008 con Marion ya en MIA (real), y Dave Gambee el 9-2-1960 (cuadra
-    con BBRef en los dos equipos).
+    90 actuaciones de más en 73 temporadas de jugador y
+    faltan muchas de los años 40 y 50, que la fuente no tiene. Dos equipos el mismo día, solo Shawn Marion: Hawks–Heat
+    del 19-12-2007, cuyo final se repitió en marzo de 2008 con Marion ya en MIA (real).
   - Filas fantasma con `teamId = 0`.
   - 1 votación de premio sin ID de jugador (Bobby Jones, 6º hombre 1983).
   - Salarios 2021-22 duplicados en el dataset de Kaggle (en jugadores y nóminas).

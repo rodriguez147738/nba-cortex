@@ -1,6 +1,6 @@
 # Cobertura de datos — Gold (`data/gold/nba_cortex.duckdb`)
 
-Generado el 2026-12-27 con `python -m src.quality.coverage_report`. No editar a mano.
+Generado el 2026-12-29 con `python -m src.quality.coverage_report`. No editar a mano.
 
 ## Resumen
 
@@ -37,7 +37,7 @@ Generado el 2026-12-27 con `python -m src.quality.coverage_report`. No editar a 
 | `fact_game` | 73.527 |
 | `fact_lineup_stint` | 1.146.162 |
 | `fact_payroll` | 1.056 |
-| `fact_player_game` | 1.454.159 |
+| `fact_player_game` | 1.454.036 |
 | `fact_player_game_absence` | 269.292 |
 | `fact_player_playoff_on_off` | 6.098 |
 | `fact_player_season` | 43.925 |

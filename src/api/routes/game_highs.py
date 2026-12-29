@@ -7,12 +7,9 @@ fase, desde la que todos los años hay como mucho dos partidos sin la estadísti
 102 % de los totales oficiales. En los tapones y los triples solo cuenta lo segundo (hay partidos sin ninguno); en el +/-,
 que no tiene total oficial, lo primero; y los tiros de dos intentados piden también, desde 1980, los triples intentados.
 Antes puede faltar alguna marca: los 63 puntos de Joe Fulks en 1949 no están. Después solo faltan datos sueltos de algún
-jugador (en 1985, Eddie Johnson, de Kansas City, no tiene ningún robo).
+jugador (en 1985, no constan los robos de Eddie Johnson, de Kansas City).
 
-La fuente tiene además alguna marca falsa, que no sale (`WRONG_MARKS`).
-
-Sin las faltas personales: el tope es de seis, y la fuente tiene partidos con los puntos copiados en su columna (Don Ohl,
-«23 faltas» el 22 de enero de 1963).
+Sin las faltas personales: el tope es de seis, y la lista serían miles de partidos empatados.
 """
 from __future__ import annotations
 
@@ -41,16 +38,6 @@ STATS = {
     "drb": ("b.drb", 1984, 1984), "ast": ("b.ast", 1981, 1965), "stl": ("b.stl", 1984, 1983),
     "blk": ("b.blk", 1984, 1983), "tov": ("b.tov", 1984, 1983),
 }
-# Marcas falsas de la fuente, por estadística: (partido, jugador). A cada uno le sobra la diferencia con su total oficial
-# de la temporada, y solo cabe en ese partido: Walt Bellamy, 3 de 38 en tiros libres, suma 29 intentos de más. Los otros
-# dos casos: Cleo Hill, 2 de 50 en 20 minutos (su equipo tiró 106 veces, y sin él ya van 101), y los Lakers del
-# 0026400003, con el doble justo de intentos que de tiros libres anotados todos ellos (Baylor, 24; West, 30)
-WRONG_MARKS = {
-    "fga": [("0026100332", "hillcl01")], "fg2a": [("0026100332", "hillcl01")],
-    "fta": [("0026300167", "bellawa01"), ("0026400003", "westje01"), ("0026400003", "bayloel01"),
-            ("0046200325", "westje01")],
-    "stl": [("0028600376", "wilsoot01")], "tov": [("0028600249", "leverfa01")],
-}
 GameStat = StrEnum("GameStat", {s: s for s in STATS})
 LISTED = 500  # las que tiene cada lista: más abajo hay miles de partidos empatados
 TOP = 5       # las que salen de cada estadística en el resumen
@@ -59,9 +46,7 @@ TOP = 5       # las que salen de cada estadística en el resumen
 def _highs(db: duckdb.DuckDBPyConnection, stat: str, season_type: str, limit: int, offset: int = 0) -> dict[str, Any]:
     """Una página de las mejores marcas. A igualdad, comparten puesto y va antes la más antigua."""
     value, *complete_since = STATS[stat]
-    wrong = "".join(f" AND NOT (b.game_id = '{game}' AND b.player_id = '{player}')"
-                    for game, player in WRONG_MARKS.get(stat, []))
-    marks = f"b.season_type = ? AND b.player_id IS NOT NULL AND {value} > 0{wrong}"
+    marks = f"b.season_type = ? AND b.player_id IS NOT NULL AND {value} > 0"
     best = f"""
         SELECT b.player_id, b.game_id, b.season, b.game_date, b.team_abbr, b.is_home, b.win,
                CAST({value} AS DOUBLE) AS value

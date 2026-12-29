@@ -7,7 +7,7 @@ import pytest
 from fastmcp import Client
 
 from src.common import paths
-from src.mcp_server.server import TEAM_ZEROS_UNTIL, TOOLS, create_server
+from src.mcp_server.server import TOOLS, create_server
 
 pytestmark = pytest.mark.data
 # el caso más largo que se ha encontrado de cada herramienta; el draft de 1970, con sus 19 rondas, es la excepción: por eso se
@@ -69,10 +69,9 @@ def test_what_a_model_could_tell_wrongly(ask):
         ("games_on_date", {"date": "2099-01-01"}),
         ("player_season_stats", {"player_id": "jamesle01", "season": 2027}),
         ("season_leaders", {"season": 1995, "stat": "drb_pct", "limit": 2}))
-    # la fuente da a Jerry West 49 puntos en 0 minutos
-    assert "minutos no se registraron" in west.structured_content["note"]
-    # Indiana, 0 robos en un partido de los playoffs de 1995: son reales, y el aviso no puede decir lo contrario
-    assert "robos" not in indiana.structured_content["note"]
+    # la fuente da a Jerry West 49 puntos en 0 minutos: no se apuntaron
+    assert [(p["pts"], p["minutes"]) for p in west.structured_content["players"] if p["player_name"] == "Jerry West"] == [(49, None)]
+    # Indiana, 0 robos en un partido de los playoffs de 1995: son reales
     assert {t["team_abbr"]: t["stl"] for t in indiana.structured_content["teams"]}["IND"] == 0
     assert unloaded.is_error and "último día con partidos cargados" in unloaded.content[0].text
     assert current.structured_content["season_complete"] is (2027 <= paths.LAST_COMPLETE_SEASON)
@@ -86,17 +85,6 @@ def test_every_answer_fits_in_the_context_of_a_model(ask):
     assert [tool for tool, r in answers.items() if r.is_error] == []
     sizes = {tool: len(r.content[0].text) for tool, r in answers.items()}
     assert {tool: size for tool, size in sizes.items() if size > MAX_CHARACTERS} == {}
-
-
-def test_team_zeros_stop_being_missing_data_in_1984(gold):
-    """El aviso de los ceros de todo un equipo acaba en 1983: después casi no hay, y los que hay son reales."""
-    zeros = dict(gold.execute("""
-        SELECT season, count(*) FROM (
-            SELECT season, sum(stl) AS stl, sum(trb) AS trb, sum(tov) AS tov FROM fact_player_game
-            WHERE season BETWEEN 1978 AND 1996 GROUP BY season, game_id, franchise_id HAVING sum(pts) > 0)
-        WHERE stl = 0 OR trb = 0 OR tov = 0 GROUP BY season""").fetchall())
-    assert min(zeros[s] for s in range(1978, TEAM_ZEROS_UNTIL + 1)) > 200
-    assert max(n for s, n in zeros.items() if s > TEAM_ZEROS_UNTIL) <= 3
 
 
 def test_every_traded_season_has_its_teams(gold):

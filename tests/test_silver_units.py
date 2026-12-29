@@ -22,7 +22,6 @@ from src.silver.games import (
     clean_impossible,
     clean_player_rebounds,
     clean_unrecorded_by_era,
-    clean_unrecorded_minutes,
     complete_team_totals,
     fill_from_players,
     game_player_sums,
@@ -337,8 +336,7 @@ def test_player_rebounds_systematic_column_is_unrecorded_for_whole_season():
 
 
 def test_player_rebounds_isolated_row_is_fully_unknown():
-    """Peeler 1995 (0029400099): una fila aislada 3/0/0 en una temporada con rebotes normales. Eran de Anthony
-    Miller (error de atribución en origen): sin corroboración no se conserva ningún componente."""
+    """Una fila aislada 3/0/0 en una temporada con rebotes normales: sin corroboración no se conserva ningún componente."""
     df = _player_games(1, [(3, 0, 0), (1, 2, 3), (0, 4, 4), (2, 1, 3), (1, 1, 2), (0, 3, 3)])
     out = clean_player_rebounds(df)
     assert out.loc[0, ["orb", "drb", "trb"]].isna().all()
@@ -491,6 +489,19 @@ def test_team_totals_filled_from_players_only_when_checked():
     assert pd.isna(g3["trb"])                                    # hasta 1967-68 el total incluye los de equipo
     assert g3[["orb", "drb", "stl", "blk"]].isna().all()         # no se registraban antes de 1973-74
     assert g4["filled_from_players"] == [] and pd.isna(g4["fg"])  # los jugadores no suman el marcador
+
+
+def test_real_zero_from_players_when_the_season_adds_up_to_more_than_the_official_total():
+    """MIL 1983: sus partidos suman 534 tapones y BBRef da 532. No falta nada, así que el partido a 0 es de verdad."""
+    full = {"fg": 40, "fga": 88, "fg3": 0, "fg3a": 0, "ft": 20, "fta": 26, "ast": 22, "stl": 9, "blk": 0, "pf": 21}
+    teams = _team_games([{"game_id": g, "season": 1983, "team_abbr": "AAA", "pts": 100} for g in ("g1", "g2")])
+    players = _player_sums([{"game_id": "g1", "pts": 100, **full}, {"game_id": "g2", "pts": 100, **full, "blk": 5, "ast": 0}])
+    out = fill_from_players(teams, players, _bbref(teams, players, {(1983, "AAA", "blk"): 3, (1983, "AAA", "ast"): 20}))
+    assert out.loc[0, "blk"] == 0 and "blk" in out.loc[0, "filled_from_players"]
+    assert pd.isna(out.loc[1, "blk"])            # los 5 no están comprobados: alguno sobra
+    assert out["ast"].isna().all()               # y un equipo sin asistencias no existe, sumen lo que sumen
+    out = fill_from_players(teams, players, _bbref(teams, players, {(1983, "AAA", "blk"): 6}))
+    assert out["blk"].isna().all()               # falta uno, que puede ser de ese partido
 
 
 def test_team_totals_from_players_need_every_player_and_the_score():
@@ -697,6 +708,9 @@ def test_playoff_team_totals_count_filled_games_as_gaps():
     assert out.loc["AAA", "fg3a"] == 7
     assert out.loc["AAA", "opp_fg3a"] == 2 and out.loc["BBB", "fg3a"] == 2
     assert pd.isna(out.loc["BBB", "opp_fg3a"])      # el rival solo tiene BBRef para sus propios totales
+    # un 0 completado sí se suma (los tapones de NYK a PHI en 1983): no puede dar de más
+    con.execute("UPDATE silver_team_games SET fg3a = 0 WHERE list_contains(filled_from_players, 'fg3a')")
+    assert build_playoffs(con).set_index("team_abbr").loc["BBB", "opp_fg3a"] == 3
 
 
 def _standings_table(table_id: str, groups: dict[str, list[tuple[str, str, int, int]]]) -> str:
@@ -864,16 +878,6 @@ def test_unrecorded_stats_by_era_become_null():
     assert out["tov"].isna().tolist() == [True, True, True, False, False]
     assert out["plus_minus"].isna().tolist() == [True, True, True, True, False]
     assert out["fg3"].tolist() == [0, 0, 0, 1, 2] and out["ast"].tolist() == [3, 4, 5, 6, 7]
-
-
-def test_unrecorded_player_minutes_become_null():
-    """8ª revisión: un equipo con 0 minutos en todos sus jugadores no registró minutos (Baylor 1960, 64 puntos);
-    un 0 aislado es un redondeo legítimo (Prosper, 53 s)."""
-    df = pd.DataFrame({"game_id": ["g1"] * 4 + ["g2"] * 2, "franchise_id": [1, 1, 2, 2, 1, 1],
-                       "minutes": [0.0, 0.0, 0.0, None, 30.0, 0.0]})
-    out = clean_unrecorded_minutes(df)
-    assert out[:4].isna().all()
-    assert out[4:].tolist() == [30.0, 0.0]
 
 
 def test_playoff_team_totals_filled_from_bbref_players():
