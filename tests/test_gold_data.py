@@ -318,8 +318,10 @@ def test_no_unrecorded_zeros_in_team_games(gold, game_sums):
 # de equipo) se comprueban con el marcador; el resto, con los totales de temporada de BBRef, que descartan las
 # temporadas con ceros no registrados en los box de jugador (la web completaba ~34.000 de cada columna sin comprobarlo).
 # Robos y tapones incluyen los ceros de 1982-85 que antes se tomaban de los jugadores sin marca (1.804 y 2.261 que
-# cuadran con BBRef; los 3.652 y 2.853 que no, son NULL). Sin las líneas de jugador falsas (T-54) cuadran 68
-# columnas de equipo y temporada más, y 3 que cuadraban por casualidad, no: 3.612 totales más.
+# cuadran con BBRef; los 3.652 y 2.853 que no, son NULL). Con las líneas de jugador corregidas (T-54) cuadran 68
+# columnas de equipo y temporada más: 3.570 totales más. Cinco que cuadraban por casualidad, no: las faltas de CIN 1960, los
+# tiros libres intentados de BOS 1964 (72 partidos: a Ramsey le sobraba lo que a otros les falta) y de LAL 1974, los
+# rebotes de GSW 1978 y los tapones de PHI 1985 (en una línea recuperada de George Johnson no se conocen).
 FILLED_FROM_PLAYERS = {"fg": 33901, "fga": 7048, "fg3": 5296, "fg3a": 2458, "ft": 33901, "fta": 10507, "orb": 2950,
                        "drb": 2705, "trb": 7660, "ast": 7752, "stl": 3390, "blk": 3657, "pf": 7944}
 
@@ -1085,7 +1087,7 @@ def _season_sums(gold, table, games, where, columns=("pts", "fg", "ft")):
 def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
     """Cada corrección suelta está hecha. Los jugadores cuyas líneas cambian de dueño o de equipo suman justo sus totales
     oficiales con ese equipo (a Major Jones, en 1985, le falta un partido); y los que cambian de valor, también, menos
-    22: a cuatro les faltan partidos sin box y a Frankie Brian, una canasta y cuatro tiros libres de otras fechas; los
+    23: a cuatro les faltan partidos sin box y a Frankie Brian, dos canastas y dos tiros libres de otras fechas; los
     demás se quedan a 2 puntos como mucho."""
     lines = {(g, p): (s, st, t) for g, p, s, st, t in q(gold, """
         SELECT game_id, player_id, season, season_type, team_abbr FROM fact_player_game WHERE player_id IS NOT NULL""")}
@@ -1113,7 +1115,7 @@ def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
     assert len(moved) == 32 and moved <= set(official) and changed <= set(official)
     assert [k[0] for k in moved if boxes[k] != official[k]] == ["jonesma01"]
     off = {k: boxes[k][1] - official[k][1] for k in changed if boxes[k][1:] != official[k][1:]}
-    assert len(changed) == 83 and len(off) <= 21
+    assert len(changed) == 82 and len(off) <= 23
     assert {k[0] for k, d in off.items() if abs(d) > 2} == {"yardlge01", "risenar01", "chrisca01", "senesge01", "brianfr01"}
 
 
@@ -1122,8 +1124,8 @@ def test_corrected_scores_and_missing_lines_complete_the_team_and_the_player(gol
     puntos, las canastas y los tiros libres cuadran) y a su jugador en sus totales oficiales, en todas las columnas que
     conocemos de todos sus partidos. Solo a George Johnson, en 1985, le falta aún un partido."""
     for score in load_score_corrections().itertuples():
-        assert q(gold, "SELECT home_pts, away_pts, home_win FROM fact_game WHERE game_id = ?", [score.game_id]) == [
-            (score.home_pts, score.away_pts, score.home_pts > score.away_pts)], score.game_id
+        assert q(gold, "SELECT home_pts, away_pts, home_win, source FROM fact_game WHERE game_id = ?", [score.game_id]) == [
+            (score.home_pts, score.away_pts, score.home_pts > score.away_pts, "eoin+reference_fix")], score.game_id
     lines = load_missing_lines()
     columns = list(lines.columns[3:])
     gold.register("missing", lines)
@@ -1150,10 +1152,12 @@ def test_corrected_scores_and_missing_lines_complete_the_team_and_the_player(gol
 
 def test_players_add_up_to_the_score(gold):
     """Los jugadores de cada equipo suman los puntos del marcador en los 143.512 equipos-partido con box de jugadores,
-    menos 43 que no se pueden arreglar con pruebas: 39 de antes de 1965, y cuatro después (docs/TAREAS.md). Eran 222."""
-    off = q(gold, """SELECT game_id, season FROM fact_player_game p JOIN fact_team_game t USING (game_id, franchise_id, season)
-                     GROUP BY game_id, franchise_id, season HAVING SUM(p.pts) <> ANY_VALUE(t.pts)""")
-    assert len(off) <= 43
+    menos 42 que no se pueden arreglar con pruebas: 38 de antes de 1965, y cuatro después (docs/TAREAS.md). Eran 222."""
+    boxes = q(gold, """SELECT game_id, season, SUM(p.pts) <> ANY_VALUE(t.pts)
+                       FROM fact_player_game p JOIN fact_team_game t USING (game_id, franchise_id, season)
+                       GROUP BY game_id, franchise_id, season""")
+    off = [(g, s) for g, s, wrong in boxes if wrong]
+    assert len(boxes) >= 143_512 and len(off) <= 42
     assert {g for g, s in off if s >= 1965} == {"0027100160", "0027800130", "0029600070", "0029800661"}
 
 

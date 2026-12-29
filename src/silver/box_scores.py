@@ -93,12 +93,13 @@ def load_score_corrections() -> pd.DataFrame:
 
 
 def correct_scores(games: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
-    """Pone los marcadores de `load_score_corrections`. Ninguno cambia el ganador."""
+    """Pone los marcadores de `load_score_corrections` y lo marca en `source`. Ninguno cambia el ganador."""
     games = games.copy()
     new = scores.set_index("game_id").reindex(games["game_id"])
     for side in ("home_pts", "away_pts"):
         games[side] = new[side].reset_index(drop=True).set_axis(games.index).fillna(games[side]).astype(int)
     games["home_win"] = games["home_pts"] > games["away_pts"]
+    games["source"] = games["source"].mask(games["game_id"].isin(scores["game_id"]), "eoin+reference_fix")
     return games
 
 
@@ -166,9 +167,10 @@ def drop_copied_lines(df: pd.DataFrame, games: pd.DataFrame, bbref: pd.DataFrame
 
 
 def load_missing_lines() -> pd.DataFrame:
-    """Líneas de jugadores que jugaron y no salen en la fuente (Isaac Austin en Utah, 1992 y 1993). Cada una es el total
-    de su equipo en ese partido menos lo de sus compañeros, y solo está si eso cuadra con lo que le falta al jugador en
-    sus totales oficiales de la temporada: todas las columnas que cuadran, y las demás vacías."""
+    """Líneas de jugadores que jugaron y no salen en la fuente (Isaac Austin en Utah, 1992 y 1993) o salen a cero. Cada
+    una es el total de su equipo en ese partido menos lo de sus compañeros, y solo está si eso cuadra con lo que le falta
+    al jugador en sus totales oficiales de la temporada: todas las columnas que cuadran, y las demás vacías. Si del equipo
+    solo constan los puntos y los tiros, el resto sale de los totales oficiales (Cedric Maxwell, 0028400043)."""
     df = pd.read_csv(paths.REFERENCE_DIR / MISSING_CSV, dtype={"game_id": str})
     if df.duplicated(["game_id", "player_id"]).any():
         raise ValueError(f"{MISSING_CSV}: dos líneas del mismo jugador en un partido")

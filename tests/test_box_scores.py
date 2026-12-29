@@ -123,7 +123,7 @@ def test_corrections_change_player_side_and_marks():
 
 def test_corrections_file_is_sound(tmp_path, monkeypatch):
     df = box_scores.load_corrections()
-    assert len(df) == 194 and df["reason"].ne("").all() and df["game_id"].str.fullmatch(r"00[24]\d{7}").all()
+    assert len(df) == 196 and df["reason"].ne("").all() and df["game_id"].str.fullmatch(r"00[24]\d{7}").all()
     nulls = df[df["fix"] == "null"]
     assert set(" ".join(nulls["value"]).split()) <= set(STATS)
     assert df.loc[df["fix"] == "set", "value"].str.fullmatch(rf"(({'|'.join(['minutes', *STATS])})(=\d+)? ?)+").all()
@@ -181,10 +181,11 @@ def test_team_zeros_that_were_not_recorded_become_null():
 
 def test_scores_that_contradict_everything_are_corrected():
     games = pd.concat([_games(100, 80, "g1"), _games(90, 95, "g2")]).set_axis([7, 7])   # un índice cualquiera
-    games["home_win"] = games["home_pts"] > games["away_pts"]
+    games["home_win"], games["source"] = games["home_pts"] > games["away_pts"], "eoin"
     out = box_scores.correct_scores(games, pd.DataFrame({"game_id": ["g2", "g9"], "home_pts": [97, 1], "away_pts": [95, 0],
                                                          "reason": "motivo"}))
     assert out[["home_pts", "away_pts", "home_win"]].to_numpy().tolist() == [[100, 80, True], [97, 95, True]]
+    assert out["source"].tolist() == ["eoin", "eoin+reference_fix"]
     assert out["home_pts"].dtype.kind == "i" and out.index.tolist() == [7, 7] and games["home_pts"].tolist() == [100, 90]
 
 

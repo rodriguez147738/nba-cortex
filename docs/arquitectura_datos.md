@@ -129,26 +129,28 @@ de tiro), se leen directamente de Bronze con DuckDB.
   - **Marcadores**: se usa Wyatt en lugar de Eoin cuando Eoin da un empate o cuando Wyatt y la suma de puntos de los
     jugadores coinciden entre sí y no con Eoin (corroboración independiente). Son 53 partidos. Con esto, las victorias
     reconstruidas desde los partidos cuadran equipo a equipo con los balances oficiales desde 1958. Otros 9, anteriores a
-    1997, estaban mal en las dos fuentes y se corrigen con `data/reference/game_score_corrections.csv`: las canastas del
-    equipo, la suma de sus jugadores y sus totales de temporada dicen otra cosa (los dos Lakers-Celtics de enero de 1964
-    tenían cada uno el marcador del otro). Ninguno cambia el ganador.
+    1997, no se arreglan así (Wyatt no los tiene o repite el error) y se corrigen con
+    `data/reference/game_score_corrections.csv`: las canastas del equipo, la suma de sus jugadores y sus totales de
+    temporada dicen otra cosa (los dos Lakers-Celtics de enero de 1964 tenían cada uno el marcador del otro). Ninguno
+    cambia el ganador, y en `fact_game.source` salen como `eoin+reference_fix`.
   - **Líneas de jugador copiadas** (284): hasta 1984 la fuente copia la línea de un jugador en un compañero que
     no jugó: los 32 puntos de Magic Johnson, también en Clay Johnson. Se quitan las que delatan dos cuentas a la vez: el
     equipo suma justo esos puntos más que el marcador, y al jugador le sobran esos puntos, canastas y tiros libres sobre
     sus totales oficiales de la temporada (`drop_copied_lines` en `src/silver/box_scores.py`).
   - **Errores sueltos** (`data/reference/box_score_corrections.csv`, con el motivo de cada uno): 56 partidos apuntados a un
-    compañero (29 de Ozell Jones, a Edgar Jones, en 1985), 5 al equipo rival, 20 de jugadores que no jugaron, marcas y
+    compañero (29 de Ozell Jones, a Edgar Jones, en 1985), 5 al equipo rival, 23 de jugadores que no jugaron, marcas y
     columnas falsas, que pasan a nulo (Walt Bellamy, 38 tiros libres intentados; los puntos copiados en la columna de
-    faltas), y 87 líneas con el valor que se demuestra con otras cuentas: las canastas y los tiros libres que la fuente
+    faltas), y 86 líneas con el valor que se demuestra con otras cuentas: las canastas y los tiros libres que la fuente
     da a todo el equipo en ese partido, y los totales oficiales del jugador en la temporada (los 27 puntos de Sam Jones,
-    apuntados a K.C. Jones en 1963; los 32 de Terry Dischinger, que salían como 23). Los desempates de 1950, 1956 y 1957 siguen como temporada regular,
-    aunque los totales oficiales no los cuentan.
+    apuntados a K.C. Jones en 1963; los 32 de Terry Dischinger, que salían como 23). En el Warriors-Celtics del 14 de enero
+    de 1961, cuatro jugadores llevaban la línea del día anterior: se les quita. Los desempates de 1950, 1956 y 1957 siguen
+    como temporada regular, aunque los totales oficiales no los cuentan.
   - **Líneas que faltan** (`data/reference/box_score_missing_lines.csv`): 177 de 35 jugadores, de 1985 a 1994, que la
     fuente no trae (Isaac Austin, entero en Utah y en Philadelphia) o trae a cero. Cada una es el total de su equipo menos
     lo de sus compañeros, y solo está si es justo lo que le falta al jugador en sus totales oficiales; las columnas en las
-    que no cuadra quedan nulas.
+    que no cuadra quedan nulas. Si del equipo solo constan los puntos y los tiros, el resto sale de los totales oficiales.
   - **Resultado**: los jugadores de cada equipo suman los puntos del marcador en todos los equipos-partido con box de
-    jugadores (143.512) menos 43, 39 de ellos de antes de 1965 (eran 222). Lo vigila `tests/test_gold_data.py`; los que
+    jugadores (143.512) menos 42, 38 de ellos de antes de 1965 (eran 222). Lo vigila `tests/test_gold_data.py`; los que
     quedan, en los pendientes de `docs/TAREAS.md`. De antes de 1955 faltan además 3.542 equipos-partido sin box de jugadores.
   - **Victoria, localía y rival** de equipos y jugadores se derivan del partido consolidado, nunca de la fila de origen.
   - **Equipo del jugador**: en 1.997 partidos (sobre todo 2001 y 2022) Eoin no trae el equipo del jugador; se deduce
@@ -183,9 +185,8 @@ de tiro), se leen directamente de Bronze con DuckDB.
     BBRef no tiene al jugador esa temporada (73 del "Greg Smith" de HOU en 1974) y, si sale con dos equipos el mismo
     día, la fila del equipo que tiene partidos de más (`drop_contradicted_by_bbref` en `src/silver/games.py`). Quedan
     90 actuaciones de más en 73 temporadas de jugador y
-    faltan muchas de los años 40 y 50, que la fuente no tiene. Dos equipos el mismo día: Shawn Marion, Hawks–Heat del
-    19-12-2007, cuyo final se repitió en marzo de 2008 con Marion ya en MIA (real), y Dave Gambee el 9-2-1960 (cuadra
-    con BBRef en los dos equipos).
+    faltan muchas de los años 40 y 50, que la fuente no tiene. Dos equipos el mismo día, solo Shawn Marion: Hawks–Heat
+    del 19-12-2007, cuyo final se repitió en marzo de 2008 con Marion ya en MIA (real).
   - Filas fantasma con `teamId = 0`.
   - 1 votación de premio sin ID de jugador (Bobby Jones, 6º hombre 1983).
   - Salarios 2021-22 duplicados en el dataset de Kaggle (en jugadores y nóminas).
