@@ -517,3 +517,47 @@ en `within_sse` y sus percentiles 2,5 y 97,5 con 2.000 remuestreos pareados por
 temporada (semilla 42). La elección del modelo tuvo en cuenta estos resultados.
 La evaluación retrospectiva condicionada a quintetos reales no permite inferir el
 efecto causal de una baja ni el rendimiento de una predicción antes del partido.
+
+### T-57 · RAPM defensivo de cierre
+
+`python -m src.ml.rapm_defense` genera `data/ml/rapm_defense/players.parquet`.
+Lee Gold en modo de solo lectura y los dos Parquet de jugada a jugada de Bronze
+(Eoin Moore y NBA API). No necesita los resultados del estudio ni reescribe T-56.
+La clave es `(season, player_id)`, también para traspasados. El contrato Pandera
+`DEFENSE` en `src/ml/schemas.py` exige las siguientes columnas, sin nulos.
+
+| Columna | Contenido |
+|---|---|
+| `season`, `season_type`, `player_id` | Cierre 1997–2026, `regular`, ID de Basketball-Reference. |
+| `off_rapm`, `def_rapm` | Ataque y defensa originales de `rapm-combined-v1`. |
+| `def_a` | Defensa A, con estadísticas, cambio histórico, tiros al aro y corrección del triple. |
+| `def_b` | Defensa B, con las variables de A y memoria defensiva. Ajuste independiente del de A. |
+| `off_poss`, `def_poss`, `team_poss` | Posesiones individuales en cada lado y media por equipo según T-56. |
+| `ranking_eligible` | La media de ambas exposiciones alcanza el 45 % de `team_poss`. |
+| `model_version` | `rapm-defense-v1`. |
+
+Un valor defensivo positivo representa mejor defensa. La unidad son puntos por
+100 posesiones respecto al jugador medio en pista de esa temporada. Se centra
+cada columna por separado ponderada por las posesiones de su lado, antes del
+filtro de elegibilidad.
+
+**Publicación retrospectiva.** Cada variante usa un único ajuste ridge con
+penalización 50.000 sobre las 29 transiciones de regular de 1997 → 1998 a
+2025 → 2026. Solo los coeficientes pueden usar información posterior al cierre.
+Se prohíbe usar la tabla publicada como entrada de un pronóstico histórico.
+
+**Validación temporal.** Desde el cierre de 2002, `measure` ajusta con todas las
+transiciones terminadas en cada cierre y las variables disponibles en su origen.
+El comando muestra los cambios de error dentro de los partidos y del RMSE del
+margen frente a v1 por destino. Solo la regular actualiza memoria y calibración.
+El [estudio de T-57](estudio_rapm_defensa.md) detalla las fórmulas y los IC95.
+
+**Usos y límites.** B se reserva para fichas y como referencia previa de T-22.
+La importancia se medirá en todos los partidos de cada serie, mostrando si cambia
+el orden con v1. A corresponde al DPOY y a la defensa del MVP, cuyo ataque de v1
+se recalibrará en T-20. La memoria cambia el líder en 7 de 30 temporadas. El
+simulador no usa esta tabla. El error individual ronda ±1,7 y medio punto es
+un empate práctico. Hay menos información al empezar la memoria en 1997 y en
+los dos primeros años de cada carrera. Parte de la memoria depende del equipo.
+No se observa un sesgo claro de B por posición, aunque puede infravalorar a
+algunos exteriores. La primera evaluación independiente será la de 2026-27.
