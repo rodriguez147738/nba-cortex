@@ -597,7 +597,7 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         LEFT JOIN xref_teams t ON t.season = j.season AND t.franchise_id = j.franchise_id
         """
     ).df()
-    bbref = con.execute(f"""SELECT season, season_type, player_id, team_abbr, g, mp, pts, fg, ft,
+    bbref = con.execute(f"""SELECT season, season_type, player_id, team_abbr, g, mp, pts, fg, fg3, ft,
                                    {', '.join(INCOMPLETE_LINE_ZEROS)} FROM silver_player_seasons""").df()
     persons = con.execute("SELECT player_id, nba_person_id FROM xref_players WHERE match_method <> 'alias'").df()
     df = apply_corrections(df, load_corrections(), persons)   # antes: un partido apuntado a otro no es uno de más

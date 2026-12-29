@@ -149,8 +149,8 @@ de tiro), se leen directamente de Bronze con DuckDB.
     columnas falsas, que pasan a nulo (Walt Bellamy, 38 tiros libres intentados; los puntos copiados en la columna de
     faltas), y 88 líneas con el valor que se demuestra con otras cuentas: las canastas y los tiros libres que la fuente
     da a todo el equipo en ese partido, y casi siempre los totales oficiales del jugador en la temporada (los 27 puntos
-    de Sam Jones, apuntados a K.C. Jones en 1963; los 32 de Terry Dischinger, que salían como 23). A 23 jugadores les
-    queda en la temporada otra diferencia, de otra fecha, y su motivo lo dice. En el Warriors-Celtics del 14 de enero
+    de Sam Jones, apuntados a K.C. Jones en 1963; los 32 de Terry Dischinger, que salían como 23). En 23
+    temporadas, de 22 jugadores, queda otra diferencia, de otra fecha, y su motivo lo dice. En el Warriors-Celtics del 14 de enero
     de 1961, cuatro jugadores llevaban la línea del día anterior: se les quita. Los desempates de 1950, 1956 y 1957 siguen
     como temporada regular, aunque los totales oficiales no los cuentan.
   - **Líneas que faltan** (`data/reference/box_score_missing_lines.csv`): 178 de 35 jugadores, de 1985 a 1994, que la

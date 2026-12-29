@@ -175,7 +175,7 @@ def test_whole_team_zero_is_unrecorded_before_1984():
 
 def _official_box(rows):
     """Totales oficiales de robos con el equipo local; el resto de columnas, sin dato."""
-    return pd.DataFrame([{**dict.fromkeys(["mp", *box_scores.INCOMPLETE_LINE_ZEROS], pd.NA), "player_id": p, "season": s,
+    return pd.DataFrame([{**dict.fromkeys(["mp", "fg", "fg3", "ft", *box_scores.INCOMPLETE_LINE_ZEROS], pd.NA), "player_id": p, "season": s,
                           "season_type": "regular", "team_abbr": "AAA", "stl": stl} for p, s, stl in rows])
 
 
@@ -198,9 +198,9 @@ def test_zeros_of_an_incomplete_line_are_not_trusted():
         shots = box_scores.null_zeros_in_incomplete_lines(lines.assign(fga=lines["fg"], fg3=fg3), official, teams)
         assert pd.notna(shots.set_index("player_id").loc["eddie", "fg3a"]) == kept
     # y si el único que intentó es el que anotó, en un partido sin sus intentos, en los demás no hubo (George Johnson, 1985)
-    made = pd.concat([lines, pd.DataFrame([_line("eddie", 3, 1, 0, game="g2", season=1985, fg3=1, fg3a=pd.NA)])], ignore_index=True)
-    for attempts, kept in ((1, True), (2, False)):
-        one = box_scores.null_zeros_in_incomplete_lines(made, official.assign(fg3a=attempts), teams)
+    made = pd.concat([lines.assign(fg3=0), pd.DataFrame([_line("eddie", 3, 1, 0, game="g2", season=1985, fg3=1, fg3a=pd.NA)])], ignore_index=True)
+    for scored, attempts, kept in ((1, 1, True), (1, 2, False), (0, 1, False)):   # si le sobran triples, no demuestra nada
+        one = box_scores.null_zeros_in_incomplete_lines(made, official.assign(fg3=scored, fg3a=attempts), teams)
         assert pd.notna(one.loc[(one["player_id"] == "eddie") & (one["game_id"] == "g1"), "fg3a"].item()) == kept
     before = box_scores.null_zeros_in_incomplete_lines(lines.assign(season=1979), official.assign(season=1979), teams)
     assert before.set_index("player_id").loc["eddie", "fg3a"] == 0               # no había línea de tres

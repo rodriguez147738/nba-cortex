@@ -293,13 +293,17 @@ def _official(df: pd.DataFrame, bbref: pd.DataFrame, col: str) -> pd.Series:
 def _all_recorded(df: pd.DataFrame, col: str, bbref: pd.DataFrame) -> pd.Series:
     """Si los partidos del jugador suman justo su total oficial: no le falta nada, y sus 0 son reales. Si suman de más, hay
     otro error suyo que puede tapar lo que falta (Richie Guerin, 1960: 247 faltas de 242, y 4 partidos a 0 en los que no
-    constan las de nadie). Si en algún partido no constan los intentos, cuentan al menos los anotados (George Johnson, un
-    triple de un intento en todo 1985)."""
+    constan las de nadie). Si en algún partido no constan los intentos, cuentan al menos los anotados, siempre que los
+    anotados también sumen justo los suyos (George Johnson, un triple de un intento en todo 1985)."""
+    def adds_up(values: pd.Series, name: str) -> pd.Series:
+        total = values.groupby([df[k] for k in PLAYER_SEASON], dropna=False).transform("sum")
+        return total.eq(_official(df, bbref, name).astype("Int64")).fillna(False).astype(bool)
+
     known = df[col].astype("Int64")
-    if col in ATTEMPTED_MADE:
-        known = known.fillna(df[ATTEMPTED_MADE[col]].astype("Int64"))
-    values = known.groupby([df[k] for k in PLAYER_SEASON], dropna=False).transform("sum")
-    return values.eq(_official(df, bbref, col).astype("Int64")).fillna(False).astype(bool)
+    if col not in ATTEMPTED_MADE:
+        return adds_up(known, col)
+    made = df[ATTEMPTED_MADE[col]].astype("Int64")
+    return adds_up(known, col) | (adds_up(known.fillna(made), col) & adds_up(made, ATTEMPTED_MADE[col]))
 
 
 def null_impossible_fouls(df: pd.DataFrame) -> pd.DataFrame:
