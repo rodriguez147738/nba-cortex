@@ -193,6 +193,15 @@ def test_zeros_of_an_incomplete_line_are_not_trusted():
     assert out.loc["a", "stl"] == 0 and out.loc["solo", "stl"] == 0   # con minutos, o en un equipo que no los tiene
     full = box_scores.null_zeros_in_incomplete_lines(lines, official, teams.assign(trb=5, stl=5)).set_index("player_id")
     assert full.loc["eddie", "trb"] == 0 and pd.isna(full.loc["eddie", "stl"])   # sus compañeros suman ya los 5 rebotes
+    # triples intentados: si no falló ningún tiro ni anotó ninguno, no intentó ninguno (Charles Jones, 3 de 3 en 0028400099)
+    for fg3, kept in ((0, True), (1, False)):
+        shots = box_scores.null_zeros_in_incomplete_lines(lines.assign(fga=lines["fg"], fg3=fg3), official, teams)
+        assert pd.notna(shots.set_index("player_id").loc["eddie", "fg3a"]) == kept
+    # y si el único que intentó es el que anotó, en un partido sin sus intentos, en los demás no hubo (George Johnson, 1985)
+    made = pd.concat([lines, pd.DataFrame([_line("eddie", 3, 1, 0, game="g2", season=1985, fg3=1, fg3a=pd.NA)])], ignore_index=True)
+    for attempts, kept in ((1, True), (2, False)):
+        one = box_scores.null_zeros_in_incomplete_lines(made, official.assign(fg3a=attempts), teams)
+        assert pd.notna(one.loc[(one["player_id"] == "eddie") & (one["game_id"] == "g1"), "fg3a"].item()) == kept
     before = box_scores.null_zeros_in_incomplete_lines(lines.assign(season=1979), official.assign(season=1979), teams)
     assert before.set_index("player_id").loc["eddie", "fg3a"] == 0               # no había línea de tres
     old = box_scores.null_zeros_in_incomplete_lines(lines.assign(season=1997), official.assign(season=1997), teams)
@@ -221,6 +230,8 @@ def test_minutes_are_recovered_only_if_the_season_adds_up():
     assert got["g6", "cora"] == 0 and pd.isna(got["g6", "dina"])                                  # el equipo ya los suma
     assert pd.isna(got["g7", "eva"]) and pd.isna(got["g8", "eva"])     # suma sus 20, pero no se sabe cuánto jugó en g8
     assert pd.isna(got["g9", "fina"]) and pd.isna(got["g10", "gala"])  # 247 minutos de equipo; 60 en un partido de 48
+    unknown = official.assign(mp=pd.array([pd.NA] * len(official), dtype="Float64"))   # sin total oficial, nada
+    assert box_scores.recover_minutes(lines, team, unknown).equals(lines["minutes"])
     assert box_scores.recover_minutes(lines, team.drop("g1"), official)[lines["player_id"] == "george"].isna().any()
     assert box_scores.recover_minutes(lines.assign(season=1997), team, official.assign(season=1997)).equals(lines["minutes"])
 

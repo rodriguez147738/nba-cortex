@@ -1088,7 +1088,7 @@ def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
     """Cada corrección suelta está hecha. Los jugadores cuyas líneas cambian de dueño o de equipo suman justo sus totales
     oficiales con ese equipo (a Major Jones, en 1985, le falta un partido); y los que cambian de valor, también, menos los
     de `off`: a cuatro les faltan partidos sin box, y a los demás, puntos, canastas o tiros libres de otra fecha. El
-    motivo de cada fila lo tiene que decir (revisión de Codex de la PR #31)."""
+    motivo de su fila lo dice, y solo el de las suyas (revisión de Codex de la PR #31)."""
     # puntos, canastas y tiros libres de más (o de menos) sobre los totales oficiales
     off = {("senesge01", 1953): (-133, -55, -23), ("risenar01", 1954): (-106, -37, -32), ("yardlge01", 1954): (-79, -30, -19),
            ("chrisca01", 1954): (-40, -11, -18), ("brianfr01", 1955): (-6, -2, -2), ("lloydea01", 1959): (2, 1, 0),
@@ -1100,7 +1100,7 @@ def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
            ("sandeto01", 1964): (1, 1, -1), ("warlebe01", 1964): (-1, 0, -1)}
     lines = {(g, p): (s, st, t) for g, p, s, st, t in q(gold, """
         SELECT game_id, player_id, season, season_type, team_abbr FROM fact_player_game WHERE player_id IS NOT NULL""")}
-    moved, changed, squared = set(), set(), set()
+    moved, changed, says_off = set(), set(), set()
     for game, player, fix, value, reason in load_corrections().itertuples(index=False):
         if fix == "null":
             who, params = ("", [game]) if player == "*" else ("AND player_id = ?", [game, player])
@@ -1112,8 +1112,8 @@ def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
             assert q(gold, f"SELECT {', '.join(columns)} FROM fact_player_game WHERE game_id = ? AND player_id = ?",
                      [game, player]) == [tuple(columns.values())], (game, player)
             changed.add((player, *lines[game, player]))
-            if "pts" in columns and "totales" in reason and "de otra fecha" not in reason:
-                squared.add((player, lines[game, player][0]))
+            if "de otra fecha" in reason:
+                says_off.add((player, lines[game, player][0]))
         elif fix == "team":
             assert lines[game, player][2] == value, (game, player)
             moved.add((player, *lines[game, player]))
@@ -1127,7 +1127,7 @@ def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
     assert [k[0] for k in moved if boxes[k] != official[k]] == ["jonesma01"]
     diff = {k: tuple(a - b for a, b in zip(boxes[k][1:], official[k][1:], strict=True)) for k in changed}
     assert len(changed) == 84 and {k[:2]: d for k, d in diff.items() if any(d)} == off
-    assert not squared & set(off)   # si el motivo dice que cuadra con sus totales, cuadra
+    assert says_off == set(off)
 
 
 def test_corrected_scores_and_missing_lines_complete_the_team_and_the_player(gold):
@@ -1177,8 +1177,23 @@ def test_players_add_up_to_the_score(gold):
 
 def test_lines_the_source_left_half_done(gold):
     """Líneas sin minutos en equipos que sí los tienen, casi todas de 1985 (revisión de Codex de la PR #31). George Johnson
-    recupera los minutos de sus 65 partidos, que suman justo los 800 oficiales. A Eddie Johnson, en Kansas City, no le
-    cuadran, y sus 0 no se creen: le faltan 83 robos."""
+    recupera los minutos de sus 65 partidos, que suman justo los 800 oficiales, y con él otros 15 jugadores. A Eddie
+    Johnson, en Kansas City, no le cuadran, y sus 0 no se creen: le faltan 83 robos."""
+    recovered = [("johnsge02", 1985, "NJN"), ("thompmy01", 1985, "POR"), ("jonesca01", 1985, "CHI"), ("willifr01", 1986, "WSB"),
+                 ("aingeda01", 1985, "BOS"), ("parisro01", 1985, "BOS"), ("mchalke01", 1985, "BOS"), ("paxsoji02", 1985, "POR"),
+                 ("kerseje01", 1985, "POR"), ("baileja01", 1985, "NYK"), ("jonesch01", 1985, "WSB"), ("glennmi01", 1985, "ATL"),
+                 ("johnsge03", 1986, "WSB"), ("willibu01", 1986, "NJN"), ("jonesan01", 1989, "DAL"), ("rambiku01", 1991, "PHO")]
+    for of_player in recovered:
+        assert q(gold, """SELECT COUNT(*) - COUNT(p.minutes), SUM(p.minutes) - ANY_VALUE(s.mp)
+                          FROM fact_player_game p JOIN fact_player_season s USING (player_id, season, season_type, team_abbr)
+                          WHERE s.stint > 0 AND season_type = 'regular' AND player_id = ? AND season = ? AND team_abbr = ?""",
+                 list(of_player)) == [(0, 0)], of_player
+    # triples intentados: el único de George Johnson fue el que metió en 0028400127 (los otros 45 partidos en los que
+    # la fuente da los suyos son 0 de verdad), y Charles Jones, en 0028400099, metió sus 3 tiros, todos de dos
+    assert q(gold, """SELECT COUNT(*) FILTER (WHERE fg3a = 0), SUM(fg3a), SUM(fg3) FROM fact_player_game
+                      WHERE player_id = 'johnsge02' AND season = 1985 AND season_type = 'regular'""") == [(45, 0, 1)]
+    assert q(gold, """SELECT player_id, fga, fg3a FROM fact_player_game WHERE (game_id = '0028400032' AND player_id = 'johnsge02')
+                      OR (game_id = '0028400099' AND player_id = 'jonesch02') ORDER BY 1""") == [("johnsge02", 0, 0), ("jonesch02", 3, 0)]
     assert q(gold, """SELECT COUNT(*), COUNT(minutes), SUM(minutes) FROM fact_player_game
                       WHERE player_id = 'johnsge02' AND season = 1985 AND season_type = 'regular'""") == [(65, 65, 800)]
     assert q(gold, """SELECT pts, minutes, trb, ast, stl, fg3a FROM fact_player_game

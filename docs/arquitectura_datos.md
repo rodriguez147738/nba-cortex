@@ -123,12 +123,14 @@ de tiro), se leen directamente de Bronze con DuckDB.
     los jugadores de un equipo están a 0 en un partido en tiros intentados, rebotes (y su desglose), asistencias, robos,
     tapones, pérdidas o faltas, esa columna es nula (Mikan, 0 rebotes en tres partidos de 1951). Se conserva si los
     partidos del equipo suman al menos su total oficial de la temporada, o los del propio jugador, justo el suyo: entonces
-    no falta nada y el 0 es real (Tiny Archibald, 0 tapones en los playoffs de 1981). Si falta algo, no se sabe en cuál de los partidos a 0: algún nulo, sobre todo en tapones, puede ser un 0 real. Un equipo
-    entero a 0 desde 1984 es real (Indiana, 0 robos en un partido de los playoffs de 1995). Lo que no se detecta: el dato
-    apuntado solo a algún jugador del equipo, con los demás a 0 (rebotes de Detroit en 1958).
+    no falta nada y el 0 es real (Tiny Archibald, 0 tapones en los playoffs de 1981). Si falta algo, no se sabe en cuál
+    de los partidos a 0: algún nulo, sobre todo en tapones, puede ser un 0 real. Un equipo entero a 0
+    desde 1984 es real (Indiana, 0 robos en un partido de los playoffs de 1995). Lo que no se detecta: el dato apuntado
+    solo a algún jugador del equipo, con los demás a 0 (rebotes de Detroit en 1958).
   - **Líneas a medias** (`null_zeros_in_incomplete_lines`): antes de 1997, si a un jugador le faltan los minutos y a sus
-    compañeros no, sus 0 solo se creen si sus partidos suman justo su total oficial o si los jugadores ya suman el total del
-    equipo en ese partido; si no, son nulos. Casi todas son de 1985 (Eddie Johnson, en Kansas City: 0 robos en 80 partidos).
+    compañeros no, sus 0 solo se creen si sus partidos suman justo su total oficial, si los jugadores ya suman el total del
+    equipo en ese partido o, en triples intentados, si todos sus tiros fueron canastas de dos; si no, son nulos. Casi todas
+    son de 1985 (Eddie Johnson, en Kansas City: 0 robos en 80 partidos).
   - **Más de 8 faltas** (el récord) son otro dato en la columna de faltas: nulas.
 - **Errores de origen corregidos**:
   - **Marcadores**: se usa Wyatt en lugar de Eoin cuando Eoin da un empate o cuando Wyatt y la suma de puntos de los
@@ -146,8 +148,9 @@ de tiro), se leen directamente de Bronze con DuckDB.
     compañero (29 de Ozell Jones, a Edgar Jones, en 1985), 5 al equipo rival, 23 de jugadores que no jugaron, marcas y
     columnas falsas, que pasan a nulo (Walt Bellamy, 38 tiros libres intentados; los puntos copiados en la columna de
     faltas), y 88 líneas con el valor que se demuestra con otras cuentas: las canastas y los tiros libres que la fuente
-    da a todo el equipo en ese partido, y casi siempre los totales oficiales del jugador en la temporada (si no, lo dice su motivo) (los 27 puntos de Sam Jones,
-    apuntados a K.C. Jones en 1963; los 32 de Terry Dischinger, que salían como 23). En el Warriors-Celtics del 14 de enero
+    da a todo el equipo en ese partido, y casi siempre los totales oficiales del jugador en la temporada (los 27 puntos
+    de Sam Jones, apuntados a K.C. Jones en 1963; los 32 de Terry Dischinger, que salían como 23). A 23 jugadores les
+    queda en la temporada otra diferencia, de otra fecha, y su motivo lo dice. En el Warriors-Celtics del 14 de enero
     de 1961, cuatro jugadores llevaban la línea del día anterior: se les quita. Los desempates de 1950, 1956 y 1957 siguen
     como temporada regular, aunque los totales oficiales no los cuentan.
   - **Líneas que faltan** (`data/reference/box_score_missing_lines.csv`): 178 de 35 jugadores, de 1985 a 1994, que la

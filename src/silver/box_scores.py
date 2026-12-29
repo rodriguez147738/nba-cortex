@@ -27,6 +27,7 @@ WHOLE_TEAM_ZERO_IS_REAL_SINCE = 1984
 UNRECORDED_IF_WHOLE_TEAM_ZERO = ("fga", "fta", "trb", "ast", "stl", "blk", "tov", "pf")
 INCOMPLETE_LINE_ZEROS = (*UNRECORDED_IF_WHOLE_TEAM_ZERO, "fg3a")
 THREE_POINT_LINE_SINCE = 1980
+ATTEMPTED_MADE = {"fga": "fg", "fg3a": "fg3", "fta": "ft"}
 # Desde 1997 hay jugada a jugada y quién jugó ya está comprobado (silver.player_game_evidence): un 0 en minutos son unos
 # segundos en pista. Antes es que no se apuntaron (Kareem Abdul-Jabbar, 53 puntos en 0 minutos, 0027100532)
 PLAY_BY_PLAY_SINCE = 1997
@@ -260,21 +261,23 @@ def recover_minutes(df: pd.DataFrame, team_minutes: pd.Series, bbref: pd.DataFra
     filled = minutes.fillna(gap.where((df["season"] < PLAY_BY_PLAY_SINCE) & gap.between(0, total / 5)))
     of_player = filled.groupby([df[k] for k in PLAYER_SEASON], dropna=False)
     exact = of_player.transform("sum").eq(_official(df, bbref, "mp")) & (of_player.transform("count") == of_player.transform("size"))
-    return minutes.where(minutes.notna() | ~exact, filled)
+    return minutes.where(minutes.notna() | ~exact.fillna(False).astype(bool), filled)
 
 
 def null_zeros_in_incomplete_lines(df: pd.DataFrame, bbref: pd.DataFrame, teams: pd.DataFrame) -> pd.DataFrame:
     """Antes de 1997, una línea sin minutos en un equipo en el que los demás sí los tienen está a medias, y sus 0 no son
-    fiables: NULL, salvo que en esa columna sus partidos sumen justo su total oficial con ese equipo (`bbref`) o que los
+    fiables: NULL, salvo que en esa columna sus partidos sumen justo su total oficial con ese equipo (`bbref`), que los
     jugadores ya sumen el total del equipo en ese partido (`teams`, por `game_id` y `franchise_id`; ahí un 0 es que no
-    consta). Son sobre todo de 1985 (Eddie Johnson, en Kansas City: 35 puntos, 0 rebotes y 0 asistencias en `0028400126`)."""
+    consta) o, en los triples intentados, que no fallara ningún tiro ni anotara ninguno. Son sobre todo de 1985 (Eddie
+    Johnson, en Kansas City: 35 puntos, 0 rebotes y 0 asistencias en `0028400126`)."""
     df = df.copy()
     team = df[["game_id", "franchise_id"]].merge(teams, on=["game_id", "franchise_id"], how="left").set_index(df.index)
     mates = df["minutes"].notna().groupby([df["game_id"], df["franchise_id"]], dropna=False).transform("sum")
     incomplete = (df["season"] < PLAY_BY_PLAY_SINCE) & df["minutes"].isna() & (mates >= 5)
     for col in INCOMPLETE_LINE_ZEROS:
-        if col == "fg3a":   # sin línea de tres, el 0 es real
-            incomplete = incomplete & (df["season"] >= THREE_POINT_LINE_SINCE)
+        if col == "fg3a":   # el 0 es real sin línea de tres, y si todos sus tiros fueron canastas de dos
+            only_twos = (df["fg3"].eq(0) & df["fga"].astype("Int64").eq(df["fg"])).fillna(False).astype(bool)
+            incomplete = incomplete & (df["season"] >= THREE_POINT_LINE_SINCE) & ~only_twos
         total = df[col].astype("Int64").groupby([df["game_id"], df["franchise_id"]], dropna=False).transform("sum")
         confirmed = (team[col].gt(0) & total.eq(team[col].astype("Int64"))).fillna(False)
         rows = incomplete & df[col].eq(0).fillna(False) & ~_all_recorded(df, col, bbref) & ~confirmed
@@ -290,8 +293,12 @@ def _official(df: pd.DataFrame, bbref: pd.DataFrame, col: str) -> pd.Series:
 def _all_recorded(df: pd.DataFrame, col: str, bbref: pd.DataFrame) -> pd.Series:
     """Si los partidos del jugador suman justo su total oficial: no le falta nada, y sus 0 son reales. Si suman de más, hay
     otro error suyo que puede tapar lo que falta (Richie Guerin, 1960: 247 faltas de 242, y 4 partidos a 0 en los que no
-    constan las de nadie)."""
-    values = df[col].astype("Int64").groupby([df[k] for k in PLAYER_SEASON], dropna=False).transform("sum")
+    constan las de nadie). Si en algún partido no constan los intentos, cuentan al menos los anotados (George Johnson, un
+    triple de un intento en todo 1985)."""
+    known = df[col].astype("Int64")
+    if col in ATTEMPTED_MADE:
+        known = known.fillna(df[ATTEMPTED_MADE[col]].astype("Int64"))
+    values = known.groupby([df[k] for k in PLAYER_SEASON], dropna=False).transform("sum")
     return values.eq(_official(df, bbref, col).astype("Int64")).fillna(False).astype(bool)
 
 
