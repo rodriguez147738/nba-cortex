@@ -28,6 +28,7 @@ import pandas as pd
 
 from src.common import bronze, paths
 from src.silver.box_scores import (
+    INCOMPLETE_LINE_ZEROS,
     UNRECORDED_IF_WHOLE_TEAM_ZERO,
     WHOLE_TEAM_ZERO_IS_REAL_SINCE,
     add_missing_lines,
@@ -597,7 +598,7 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         """
     ).df()
     bbref = con.execute(f"""SELECT season, season_type, player_id, team_abbr, g, mp, pts, fg, ft,
-                                   {', '.join(UNRECORDED_IF_WHOLE_TEAM_ZERO)} FROM silver_player_seasons""").df()
+                                   {', '.join(INCOMPLETE_LINE_ZEROS)} FROM silver_player_seasons""").df()
     persons = con.execute("SELECT player_id, nba_person_id FROM xref_players WHERE match_method <> 'alias'").df()
     df = apply_corrections(df, load_corrections(), persons)   # antes: un partido apuntado a otro no es uno de más
     df = drop_contradicted_by_bbref(df, bbref)
@@ -609,7 +610,7 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     teams = con.execute(f"""
         SELECT {bronze.gid('gameId')} AS game_id, CAST(teamId AS BIGINT) AS franchise_id, TRY_CAST(numMinutes AS DOUBLE) AS minutes,
                fieldGoalsAttempted AS fga, freeThrowsAttempted AS fta, reboundsTotal AS trb, assists AS ast, steals AS stl,
-               blocks AS blk, turnovers AS tov, foulsPersonal AS pf
+               blocks AS blk, turnovers AS tov, foulsPersonal AS pf, threePointersAttempted AS fg3a
         FROM {bronze.eoin('TeamStatistics')} QUALIFY ROW_NUMBER() OVER (PARTITION BY gameId, teamId) = 1""").df()
     df = null_zeros_in_incomplete_lines(df, bbref, teams)   # antes de completar los minutos: dicen qué línea está a medias
     df["minutes"] = recover_minutes(df, teams.groupby("game_id")["minutes"].max(), bbref)

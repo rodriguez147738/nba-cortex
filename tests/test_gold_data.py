@@ -1127,7 +1127,7 @@ def test_box_score_corrections_are_applied_and_square_the_season_totals(gold):
     assert [k[0] for k in moved if boxes[k] != official[k]] == ["jonesma01"]
     diff = {k: tuple(a - b for a, b in zip(boxes[k][1:], official[k][1:], strict=True)) for k in changed}
     assert len(changed) == 84 and {k[:2]: d for k, d in diff.items() if any(d)} == off
-    assert {k for k in squared if off.get(k, (0,))[0]} == set()   # si el motivo dice que cuadra, sus puntos cuadran
+    assert not squared & set(off)   # si el motivo dice que cuadra con sus totales, cuadra
 
 
 def test_corrected_scores_and_missing_lines_complete_the_team_and_the_player(gold):
@@ -1181,8 +1181,8 @@ def test_lines_the_source_left_half_done(gold):
     cuadran, y sus 0 no se creen: le faltan 83 robos."""
     assert q(gold, """SELECT COUNT(*), COUNT(minutes), SUM(minutes) FROM fact_player_game
                       WHERE player_id = 'johnsge02' AND season = 1985 AND season_type = 'regular'""") == [(65, 65, 800)]
-    assert q(gold, """SELECT pts, minutes, trb, ast, stl FROM fact_player_game
-                      WHERE game_id = '0028400126' AND player_id = 'johnsed03'""") == [(35, None, None, None, None)]
+    assert q(gold, """SELECT pts, minutes, trb, ast, stl, fg3a FROM fact_player_game
+                      WHERE game_id = '0028400126' AND player_id = 'johnsed03'""") == [(35, None, None, None, None, None)]
 
 
 def test_no_copied_lines_left(gold):
@@ -1206,8 +1206,8 @@ def test_no_copied_lines_left(gold):
 
 def test_unrecorded_zeros_and_impossible_marks_are_null(gold):
     """Antes de 1997, un 0 en minutos, salvo que se demuestre (Anthony Jones: sus compañeros suman ya los 240 y él, sus 131
-    oficiales); antes de 1984, un equipo entero a 0, salvo que los partidos del equipo o los del propio jugador sumen al
-    menos su total oficial de la temporada; más de 8 faltas; y lo que no puede ser: puntos que no salen de sus canastas o
+    oficiales); antes de 1984, un equipo entero a 0, salvo que los partidos del equipo sumen al menos su total
+    oficial de la temporada, o los del propio jugador, justo el suyo; más de 8 faltas; y lo que no puede ser: puntos que no salen de sus canastas o
     más minutos que el partido."""
     assert q(gold, "SELECT game_id, player_id FROM fact_player_game WHERE season < 1997 AND minutes = 0") == [("0028800623", "jonesan01")]
     assert q(gold, """SELECT COUNT(*) FROM fact_player_game p JOIN fact_team_game t USING (game_id, franchise_id)
@@ -1222,8 +1222,11 @@ def test_unrecorded_zeros_and_impossible_marks_are_null(gold):
             o AS (SELECT player_id, season, season_type, team_abbr, {c} AS own, SUM({c}) OVER (PARTITION BY season, season_type, team_abbr) AS team
                   FROM fact_player_season WHERE stint > 0)
             SELECT COUNT(*) FROM p LEFT JOIN o USING (player_id, season, season_type, team_abbr)
-            WHERE p.{c} = 0 AND p.game = 0 AND NOT COALESCE(p.team >= o.team, FALSE) AND NOT COALESCE(p.own >= o.own, FALSE)""")
+            WHERE p.{c} = 0 AND p.game = 0 AND NOT COALESCE(p.team >= o.team, FALSE) AND NOT COALESCE(p.own = o.own, FALSE)""")
         assert unproven == [(0,)], c
+    # a Guerin, en 1960, le sobran 5 faltas, y los 4 partidos a 0 son los que no traen las de nadie
+    assert q(gold, """SELECT COUNT(*) FILTER (WHERE pf = 0), COUNT(*) FILTER (WHERE pf IS NULL) FROM fact_player_game
+                      WHERE player_id = 'gueriri01' AND season = 1960 AND season_type = 'regular'""") == [(0, 4)]
     # Finales de 1981: a Archibald no le falta ningún tapón en los playoffs; a Bird, sí (revisión de Codex de la PR #31)
     assert q(gold, """SELECT player_id, blk FROM fact_player_game WHERE game_id = '0048000053'
                       AND player_id IN ('architi01', 'birdla01') ORDER BY 1""") == [("architi01", 0), ("birdla01", None)]

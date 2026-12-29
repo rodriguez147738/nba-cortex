@@ -85,7 +85,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 - En 1985 siguen sin minutos 80 partidos de Eddie Johnson (KCK), 76 de Charles Jones (PHO), 35 de Ozell Jones (SAS) y 14 de
   Marques Johnson y Derek Smith (LAC): los huecos de sus equipos no suman justo sus minutos oficiales. Los 0 de esos
   partidos que no se pueden demostrar son nulos.
-- Faltas, tiros libres intentados, rebotes o asistencias mal apuntados antes de 1997: en unos 160 casos, lo que le sobra o
+- Faltas, tiros libres intentados, rebotes o asistencias mal apuntados antes de 1997: en unos 80 casos, lo que le sobra o
   le falta al equipo (3 o más) coincide con lo que le sobra o le falta en la temporada a un solo jugador del partido. T-54
   solo corrige las 7 faltas de Adrian Smith (`0026600248`); el resto, por comprobar uno a uno.
 - Tras integrar T-54 y reconstruir Gold: volver a generar `src.ml.game_model` y `src.ml.playoff_sim` (Codex, revisión de la PR

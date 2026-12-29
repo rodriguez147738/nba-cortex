@@ -122,12 +122,12 @@ de tiro), se leen directamente de Bronze con DuckDB.
   - **Ceros de jugador no registrados** (`null_unrecorded_zeros` en `src/silver/box_scores.py`): antes de 1984, si todos
     los jugadores de un equipo están a 0 en un partido en tiros intentados, rebotes (y su desglose), asistencias, robos,
     tapones, pérdidas o faltas, esa columna es nula (Mikan, 0 rebotes en tres partidos de 1951). Se conserva si los
-    partidos del equipo, o los del propio jugador, suman al menos su total oficial de la temporada: entonces no falta nada
-    y el 0 es real (Tiny Archibald, 0 tapones en los playoffs de 1981). Si falta algo, no se sabe en cuál de los partidos a 0: algún nulo, sobre todo en tapones, puede ser un 0 real. Un equipo
+    partidos del equipo suman al menos su total oficial de la temporada, o los del propio jugador, justo el suyo: entonces
+    no falta nada y el 0 es real (Tiny Archibald, 0 tapones en los playoffs de 1981). Si falta algo, no se sabe en cuál de los partidos a 0: algún nulo, sobre todo en tapones, puede ser un 0 real. Un equipo
     entero a 0 desde 1984 es real (Indiana, 0 robos en un partido de los playoffs de 1995). Lo que no se detecta: el dato
     apuntado solo a algún jugador del equipo, con los demás a 0 (rebotes de Detroit en 1958).
   - **Líneas a medias** (`null_zeros_in_incomplete_lines`): antes de 1997, si a un jugador le faltan los minutos y a sus
-    compañeros no, sus 0 solo se creen si no le falta nada en sus totales oficiales o si los jugadores ya suman el total del
+    compañeros no, sus 0 solo se creen si sus partidos suman justo su total oficial o si los jugadores ya suman el total del
     equipo en ese partido; si no, son nulos. Casi todas son de 1985 (Eddie Johnson, en Kansas City: 0 robos en 80 partidos).
   - **Más de 8 faltas** (el récord) son otro dato en la columna de faltas: nulas.
 - **Errores de origen corregidos**:

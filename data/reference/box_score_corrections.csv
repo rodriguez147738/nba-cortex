@@ -137,7 +137,7 @@ game_id,player_id,fix,value,reason
 0026200110,joneskc01,set,pts=4 fg=2 ft=0,cambiadas con las de Sam Jones: es justo lo que le sobra a uno y le falta al otro en sus totales oficiales
 0026200110,jonessa01,set,pts=22 fg=9 ft=4,cambiadas con las de K.C. Jones: es justo lo que le sobra a uno y le falta al otro en sus totales oficiales
 0025800212,bayloel01,set,pts=27 fg=8 ft=11 fta=18,"cambiadas con las de Vern Mikkelsen: es justo lo que le sobra a Mikkelsen en sus totales oficiales (a él le falta aún un tiro libre más, de otra fecha)"
-0025800212,mikkeve01,set,pts=15 fg=5 ft=5 fta=8,cambiadas con las de Elgin Baylor: es justo lo que le sobra a uno y le falta al otro en sus totales oficiales
+0025800212,mikkeve01,set,pts=15 fg=5 ft=5 fta=8,cambiadas con las de Elgin Baylor: es justo lo que le sobra en sus totales oficiales
 0026200072,joneskc01,set,pts=8 fg=4 ft=0,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
 0026200242,dischte01,set,pts=32 fg=12 ft=8,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
 0026200242,sauldwo01,set,pts=11 fg=5 ft=1,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
@@ -176,15 +176,15 @@ game_id,player_id,fix,value,reason
 0025800163,joneskc01,set,pts=1 fg=0 ft=1,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
 0025800241,russebi01,set,pts=22 fg=8 ft=6,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
 0025800083,gueriri01,set,pts=23 fg=11 ft=1,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido solo puede ser de él y Ken Sears, por sus totales oficiales (a él le falta aún un tiro libre más, de otra fecha)"
-0025800083,searske01,set,pts=6 fg=3 ft=0,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido es justo lo de él y Richie Guerin en sus totales oficiales"
+0025800083,searske01,set,pts=6 fg=3 ft=0,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido solo puede ser de él y Richie Guerin; lo suyo es justo lo que le falta en sus totales oficiales"
 0025900075,hundlho01,set,pts=11 fg=5 ft=1,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
 0026000175,loscuji01,set,pts=0 fg=0 ft=0 fta=0 fga trb ast pf,"línea copiada entera del partido 0026000172: los puntos y los tiros libres intentados son justo los que le sobran en sus totales y, con los de Tom Sanders, los que le sobran al equipo"
-0026000175,sandeto01,set,pts=0 fg=0 ft=0 fta=0 fga trb ast pf,"línea copiada entera del partido 0026000172: los puntos y la canasta son justo los que le sobran al equipo sin la de Jim Loscutoff, y los puntos, los que le sobran en sus totales"
+0026000175,sandeto01,set,pts=0 fg=0 ft=0 fta=0 fga trb ast pf,"línea copiada entera del partido 0026000172: los puntos y la canasta son justo los que le sobran al equipo sin la de Jim Loscutoff, y los puntos, los que le sobran en sus totales (le faltan aún dos canastas y un tiro libre, de otra fecha)"
 0026000172,hattove01,drop,,"línea copiada entera del partido 0026000175: es el único sin minutos y, sin él, cuadran los minutos, las faltas, las canastas y los puntos del equipo"
 0026000019,hattove01,set,pts=2 fg=0 ft=2,"sus puntos no eran los de sus canastas; con sus dos tiros libres y los puntos de Tom Gola cuadran los del equipo"
 0026000019,golato01,set,pts=27 fg=9 ft=9,"los puntos que le faltan al equipo, con los de Vern Hatton, son justo los que le faltan a él en sus totales oficiales"
 0026100150,arizipa01,set,pts=18 fg=6 ft=6,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido solo puede ser de él y Al Attles, por sus totales oficiales (a él le falta aún un tiro libre más, de otra fecha)"
-0026100150,attleal01,set,pts=16 fg=5 ft=6,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido es justo lo de él y Paul Arizin en sus totales oficiales"
+0026100150,attleal01,set,pts=16 fg=5 ft=6,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido solo puede ser de él y Paul Arizin; lo suyo es justo lo que le falta en sus totales oficiales"
 0026200080,kerrre01,set,pts=17 fg=6 ft=5,"al equipo le sobra un tiro libre en ese partido, y es el único al que le sobran en sus totales oficiales (aún otro más, de otra fecha)"
 0026300172,ramsefr01,set,pts=4 fg=1 ft=2 fta=2,"línea copiada de Willie Naulls: lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
 0026300255,sandeto01,set,pts=5 fg=2 ft=1,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
