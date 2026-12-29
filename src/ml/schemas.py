@@ -181,3 +181,56 @@ INFORMED_METRICS = pa.DataFrameSchema(
     ],
     unique=["season", "target", "model"], strict=True, ordered=True,
 )
+
+COMBINED_VERSION = "rapm-combined-v1"
+COMBINED_ALPHA = 7000
+COMBINED_RANKING_SHARE = 0.45
+
+COMBINED = pa.DataFrameSchema(
+    {
+        "season": pa.Column(int, pa.Check.in_range(1997, 2026)),
+        "season_type": pa.Column(str, pa.Check.eq("regular")),
+        "player_id": pa.Column(str, pa.Check.str_length(min_value=1)),
+        "off_prior": pa.Column(float),
+        "def_prior": pa.Column(float),
+        "has_previous_rapm": pa.Column(bool),
+        "off_rapm": pa.Column(float),
+        "def_rapm": pa.Column(float),
+        "rapm": pa.Column(float),
+        "rapm_posterior_sd": pa.Column(float, pa.Check.gt(0)),
+        "alpha": pa.Column(int, pa.Check.eq(COMBINED_ALPHA)),
+        "off_poss": pa.Column(int, pa.Check.ge(0)),
+        "def_poss": pa.Column(int, pa.Check.ge(0)),
+        "team_poss": pa.Column(float, pa.Check.gt(0)),
+        "ranking_eligible": pa.Column(bool),
+        "model_version": pa.Column(str, pa.Check.eq(COMBINED_VERSION)),
+    },
+    checks=[
+        pa.Check(lambda d: d.season.ne(1997) | ~d.has_previous_rapm),
+        pa.Check(lambda d: (d.off_rapm + d.def_rapm - d.rapm).abs().lt(1e-9)),
+        pa.Check(lambda d: _centered(d, "off") and _centered(d, "def")),
+        pa.Check(lambda d: d.groupby("season").team_poss.nunique().eq(1).all()),
+        pa.Check(lambda d: d.ranking_eligible == ((d.off_poss + d.def_poss) / 2 >= COMBINED_RANKING_SHARE * d.team_poss)),
+    ],
+    unique=["season", "player_id"], strict=True, ordered=True,
+)
+
+COMBINED_METRICS = pa.DataFrameSchema(
+    {
+        "season": pa.Column(int, pa.Check.in_range(1998, 2026)),
+        "target": pa.Column(str, pa.Check.isin(["playoffs", "next_regular"])),
+        "model": pa.Column(str, pa.Check.isin(["pure", "blend", "previous", "closing", "combined"])),
+        "sse": pa.Column(float, pa.Check.ge(0)),
+        "within_sse": pa.Column(float, pa.Check.ge(0)),
+        "margin_sse": pa.Column(float, pa.Check.ge(0)),
+        "poss": pa.Column(float, pa.Check.gt(0)),
+        "games": pa.Column(int, pa.Check.gt(0)),
+        "model_version": pa.Column(str, pa.Check.eq(COMBINED_VERSION)),
+    },
+    checks=[
+        pa.Check(lambda d: d.target.ne("next_regular") | d.season.lt(2026)),
+        pa.Check(lambda d: d.groupby(["season", "target"]).model.nunique().eq(5).all()),
+        pa.Check(lambda d: d.groupby(["season", "target"])[["games", "poss"]].nunique().eq(1).all().all()),
+    ],
+    unique=["season", "target", "model"], strict=True, ordered=True,
+)
