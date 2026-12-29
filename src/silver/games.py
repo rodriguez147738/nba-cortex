@@ -41,6 +41,8 @@ from src.silver.box_scores import (
     null_impossible_fouls,
     null_unrecorded_minutes,
     null_unrecorded_zeros,
+    null_zeros_in_incomplete_lines,
+    recover_minutes,
     swap_side,
 )
 from src.silver.team_seasons import REBOUNDS, SHOOTING, group_is_consistent
@@ -471,7 +473,8 @@ def clean_impossible(df: pd.DataFrame) -> pd.DataFrame:
     - más aciertos que intentos (p. ej. 21 triples de 0 intentados): el intento no se registró;
     - más triples que canastas, más canastas de 2 que intentos de 2 o más triples intentados que tiros de campo
       intentados: el desglose de tiro es erróneo;
-    - puntos ≠ 2·FG + 3P + FT: las canastas son erróneas (los puntos cuadran con el marcador);
+    - puntos ≠ 2·FG + 3P + FT: las canastas son erróneas (los puntos cuadran con el marcador). Si no se conocen los
+      triples, cuando los puntos no caben entre 2·FG + FT y 3·FG + FT (Michael Adams, 0028700330: 1 punto sin anotar);
     - rebotes 0 + 0 con total conocido = desglose no registrado (antes de 1974). Cualquier otra incoherencia que
       quede (equipos ya reconciliados con sus jugadores; jugadores ya tratados en clean_player_rebounds) anula el
       desglose y conserva el total."""
@@ -487,6 +490,8 @@ def clean_impossible(df: pd.DataFrame) -> pd.DataFrame:
     df.loc[_mask(df["fg3a"] > df["fga"]), ["fga", "fg3a"]] = pd.NA
     if "pts" in df.columns:
         df.loc[_mask(2 * df["fg"] + df["fg3"] + df["ft"] != df["pts"]), ["fg", "fg3", "ft"]] = pd.NA
+        twos = 2 * df["fg"] + df["ft"]
+        df.loc[_mask(df["fg3"].isna() & ((df["pts"] < twos) | (df["pts"] > twos + df["fg"]))), ["fg", "ft"]] = pd.NA
     split = df["orb"] + df["drb"]
     no_split = _mask((split == 0) & (df["trb"] > 0))
     df.loc[no_split, ["orb", "drb"]] = pd.NA
@@ -591,7 +596,8 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         LEFT JOIN xref_teams t ON t.season = j.season AND t.franchise_id = j.franchise_id
         """
     ).df()
-    bbref = con.execute("SELECT season, season_type, player_id, team_abbr, g, pts, fg, ft FROM silver_player_seasons").df()
+    bbref = con.execute(f"""SELECT season, season_type, player_id, team_abbr, g, mp, pts, fg, ft,
+                                   {', '.join(UNRECORDED_IF_WHOLE_TEAM_ZERO)} FROM silver_player_seasons""").df()
     persons = con.execute("SELECT player_id, nba_person_id FROM xref_players WHERE match_method <> 'alias'").df()
     df = apply_corrections(df, load_corrections(), persons)   # antes: un partido apuntado a otro no es uno de más
     df = drop_contradicted_by_bbref(df, bbref)
@@ -600,7 +606,14 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     df = add_missing_lines(df, load_missing_lines(), persons)
     df["minutes"] = null_unrecorded_minutes(df)
     df = null_impossible_fouls(clean_impossible(clean_player_rebounds(clean_unrecorded_by_era(df))))
-    return null_unrecorded_zeros(df, con.execute(bbref_team_sums_sql(UNRECORDED_IF_WHOLE_TEAM_ZERO)).df())
+    teams = con.execute(f"""
+        SELECT {bronze.gid('gameId')} AS game_id, CAST(teamId AS BIGINT) AS franchise_id, TRY_CAST(numMinutes AS DOUBLE) AS minutes,
+               fieldGoalsAttempted AS fga, freeThrowsAttempted AS fta, reboundsTotal AS trb, assists AS ast, steals AS stl,
+               blocks AS blk, turnovers AS tov, foulsPersonal AS pf
+        FROM {bronze.eoin('TeamStatistics')} QUALIFY ROW_NUMBER() OVER (PARTITION BY gameId, teamId) = 1""").df()
+    df = null_zeros_in_incomplete_lines(df, bbref, teams)   # antes de completar los minutos: dicen qué línea está a medias
+    df["minutes"] = recover_minutes(df, teams.groupby("game_id")["minutes"].max(), bbref)
+    return null_unrecorded_zeros(df, con.execute(bbref_team_sums_sql(UNRECORDED_IF_WHOLE_TEAM_ZERO)).df(), bbref)
 
 
 def drop_contradicted_by_bbref(df: pd.DataFrame, bbref: pd.DataFrame,

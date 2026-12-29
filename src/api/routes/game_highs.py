@@ -7,7 +7,7 @@ fase, desde la que todos los años hay como mucho dos partidos sin la estadísti
 102 % de los totales oficiales. En los tapones y los triples solo cuenta lo segundo (hay partidos sin ninguno); en el +/-,
 que no tiene total oficial, lo primero; y los tiros de dos intentados piden también, desde 1980, los triples intentados.
 Antes puede faltar alguna marca: los 63 puntos de Joe Fulks en 1949 no están. Después solo faltan datos sueltos de algún
-jugador (en 1985, Eddie Johnson, de Kansas City, no tiene ningún robo).
+jugador (en 1985, no constan los robos de Eddie Johnson, de Kansas City).
 
 Sin las faltas personales: el tope es de seis, y la lista serían miles de partidos empatados.
 """

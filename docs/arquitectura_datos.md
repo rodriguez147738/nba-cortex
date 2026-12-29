@@ -116,14 +116,19 @@ de tiro), se leen directamente de Bronze con DuckDB.
     1980 siguen a 0: no existía la línea de tres.
   - **Minutos de jugador no registrados**: si todos los jugadores de un equipo tienen 0 minutos en un partido (Baylor,
     64 puntos en 1960) y, antes de 1997, cualquier 0 suelto (Jerry West, 49 puntos en 1965), los minutos son nulos; el
-    resto de su línea estadística se conserva. Desde 1997 un 0 son unos segundos en pista.
+    resto de su línea estadística se conserva. Desde 1997 un 0 son unos segundos en pista. Los que se pueden demostrar se
+    recuperan (`recover_minutes`): los del equipo menos los de sus compañeros, solo si así los partidos del jugador suman
+    justo sus minutos oficiales (87 líneas; George Johnson, 60 partidos de 1985).
   - **Ceros de jugador no registrados** (`null_unrecorded_zeros` en `src/silver/box_scores.py`): antes de 1984, si todos
     los jugadores de un equipo están a 0 en un partido en tiros intentados, rebotes (y su desglose), asistencias, robos,
     tapones, pérdidas o faltas, esa columna es nula (Mikan, 0 rebotes en tres partidos de 1951). Se conserva si los
-    partidos del equipo suman al menos su total oficial de la temporada: entonces no falta nada y el 0 es real. Si falta
-    algo, no se sabe en cuál de los partidos a 0: algún nulo, sobre todo en tapones, puede ser un 0 real. Un equipo
+    partidos del equipo, o los del propio jugador, suman al menos su total oficial de la temporada: entonces no falta nada
+    y el 0 es real (Tiny Archibald, 0 tapones en los playoffs de 1981). Si falta algo, no se sabe en cuál de los partidos a 0: algún nulo, sobre todo en tapones, puede ser un 0 real. Un equipo
     entero a 0 desde 1984 es real (Indiana, 0 robos en un partido de los playoffs de 1995). Lo que no se detecta: el dato
     apuntado solo a algún jugador del equipo, con los demás a 0 (rebotes de Detroit en 1958).
+  - **Líneas a medias** (`null_zeros_in_incomplete_lines`): antes de 1997, si a un jugador le faltan los minutos y a sus
+    compañeros no, sus 0 solo se creen si no le falta nada en sus totales oficiales o si los jugadores ya suman el total del
+    equipo en ese partido; si no, son nulos. Casi todas son de 1985 (Eddie Johnson, en Kansas City: 0 robos en 80 partidos).
   - **Más de 8 faltas** (el récord) son otro dato en la columna de faltas: nulas.
 - **Errores de origen corregidos**:
   - **Marcadores**: se usa Wyatt en lugar de Eoin cuando Eoin da un empate o cuando Wyatt y la suma de puntos de los
@@ -140,17 +145,17 @@ de tiro), se leen directamente de Bronze con DuckDB.
   - **Errores sueltos** (`data/reference/box_score_corrections.csv`, con el motivo de cada uno): 56 partidos apuntados a un
     compañero (29 de Ozell Jones, a Edgar Jones, en 1985), 5 al equipo rival, 23 de jugadores que no jugaron, marcas y
     columnas falsas, que pasan a nulo (Walt Bellamy, 38 tiros libres intentados; los puntos copiados en la columna de
-    faltas), y 86 líneas con el valor que se demuestra con otras cuentas: las canastas y los tiros libres que la fuente
-    da a todo el equipo en ese partido, y los totales oficiales del jugador en la temporada (los 27 puntos de Sam Jones,
+    faltas), y 88 líneas con el valor que se demuestra con otras cuentas: las canastas y los tiros libres que la fuente
+    da a todo el equipo en ese partido, y casi siempre los totales oficiales del jugador en la temporada (si no, lo dice su motivo) (los 27 puntos de Sam Jones,
     apuntados a K.C. Jones en 1963; los 32 de Terry Dischinger, que salían como 23). En el Warriors-Celtics del 14 de enero
     de 1961, cuatro jugadores llevaban la línea del día anterior: se les quita. Los desempates de 1950, 1956 y 1957 siguen
     como temporada regular, aunque los totales oficiales no los cuentan.
-  - **Líneas que faltan** (`data/reference/box_score_missing_lines.csv`): 177 de 35 jugadores, de 1985 a 1994, que la
+  - **Líneas que faltan** (`data/reference/box_score_missing_lines.csv`): 178 de 35 jugadores, de 1985 a 1994, que la
     fuente no trae (Isaac Austin, entero en Utah y en Philadelphia) o trae a cero. Cada una es el total de su equipo menos
     lo de sus compañeros, y solo está si es justo lo que le falta al jugador en sus totales oficiales; las columnas en las
     que no cuadra quedan nulas. Si del equipo solo constan los puntos y los tiros, el resto sale de los totales oficiales.
   - **Resultado**: los jugadores de cada equipo suman los puntos del marcador en todos los equipos-partido con box de
-    jugadores (143.512) menos 42, 38 de ellos de antes de 1965 (eran 222). Lo vigila `tests/test_gold_data.py`; los que
+    jugadores (143.512) menos 42, 38 de ellos de antes de 1965 (antes de T-54 eran 524). Lo vigila `tests/test_gold_data.py`; los que
     quedan, en los pendientes de `docs/TAREAS.md`. De antes de 1955 faltan además 3.542 equipos-partido sin box de jugadores.
   - **Victoria, localía y rival** de equipos y jugadores se derivan del partido consolidado, nunca de la fila de origen.
   - **Equipo del jugador**: en 1.997 partidos (sobre todo 2001 y 2022) Eoin no trae el equipo del jugador; se deduce

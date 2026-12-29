@@ -18,6 +18,7 @@ SCORES_CSV = "game_score_corrections.csv"
 MISSING_CSV = "box_score_missing_lines.csv"
 FIXES = ("player", "team", "drop", "null", "set")
 ALL_PLAYERS = "*"
+PLAYER_SEASON = ["player_id", "season", "season_type", "team_abbr"]
 MADE = ("pts", "fg", "ft")   # lo que la fuente copia: a una línea copiada le faltan casi siempre los minutos y el resto
 
 # Hasta 1983 un equipo entero a 0 es un dato que no se apuntó. Desde 1984 hay partidos de verdad sin robos o sin tapones,
@@ -40,7 +41,8 @@ def load_corrections() -> pd.DataFrame:
     - `drop`: no jugó;
     - `null`: esas columnas son falsas y su valor no se conoce;
     - `set` (`pts=18 fg=8 fta`): son falsas y su valor es el que cuadra con las canastas y tiros libres de todo el equipo
-      en el partido y con los totales oficiales del jugador; sin número, no se conoce."""
+      en el partido y, casi siempre, con los totales oficiales del jugador (si no, lo dice `reason`); sin número, no se
+      conoce."""
     df = pd.read_csv(paths.REFERENCE_DIR / CORRECTIONS_CSV, dtype=str, keep_default_na=False)
     if not set(df["fix"]) <= set(FIXES) or df.duplicated(["game_id", "player_id"]).any():
         raise ValueError(f"{CORRECTIONS_CSV}: arreglo desconocido o dos para el mismo jugador y partido")
@@ -58,6 +60,8 @@ def apply_corrections(df: pd.DataFrame, corrections: pd.DataFrame, persons: pd.D
     for fix in ("player", "team", "drop"):
         value = by_line.loc[by_line["fix"] == fix, "value"].reindex(keys)
         rows = value.notna().to_numpy()
+        if fix == "team":   # si ya está en ese equipo (la fuente lo ha arreglado), no se le cambia otra vez
+            rows = rows & (value.to_numpy() != df["team_abbr"].to_numpy())
         if not rows.any():
             continue
         value = value.to_numpy()[rows]
@@ -69,6 +73,9 @@ def apply_corrections(df: pd.DataFrame, corrections: pd.DataFrame, persons: pd.D
             df.loc[rows, "player_name"] = names.loc[person].to_numpy()
             df.loc[rows, "nba_person_id"], df.loc[rows, "player_id"] = person, value
         elif fix == "team":
+            rival = df.drop_duplicates(["game_id", "franchise_id"]).set_index(["game_id", "franchise_id"])["team_abbr"]
+            if (rival.reindex(pd.MultiIndex.from_frame(df.loc[rows, ["game_id", "opp_franchise_id"]])).to_numpy() != value).any():
+                raise ValueError(f"{CORRECTIONS_CSV}: `team` solo puede ser el rival de ese partido")
             df = swap_side(df, rows.nonzero()[0], value)
         else:
             df = df[~rows]
@@ -206,12 +213,13 @@ def bbref_team_sums_sql(columns) -> str:
     GROUP BY ALL"""
 
 
-def null_unrecorded_zeros(df: pd.DataFrame, bbref: pd.DataFrame) -> pd.DataFrame:
+def null_unrecorded_zeros(df: pd.DataFrame, bbref: pd.DataFrame, players: pd.DataFrame) -> pd.DataFrame:
     """Un 0 en todos los jugadores de un equipo, antes de 1984, es un dato que no se apuntó: NULL (los robos de 1974 a
     1983 en un tercio de los partidos). Se conserva si los partidos del equipo suman al menos su total oficial de esa
-    temporada (`bbref`, bbref_team_sums_sql): entonces no falta nada y el 0 es real. Si falta algo, no se sabe en cuál de
-    los partidos a 0, y alguno puede ser real, sobre todo sin tapones. Sin rebotes, tampoco se conocen los ofensivos ni
-    los defensivos."""
+    temporada (`bbref`, bbref_team_sums_sql) o, jugador a jugador, si los suyos suman el suyo (`players`, silver.player_seasons):
+    entonces no falta nada y el 0 es real (Tiny Archibald, 0 tapones en los playoffs de 1981). Si falta algo, no se sabe en
+    cuál de los partidos a 0, y alguno puede ser real, sobre todo sin tapones. Sin rebotes, tampoco se conocen los
+    ofensivos ni los defensivos."""
     df = df.copy()
     team_game = [df["game_id"], df["franchise_id"]]
     team_season = [df[k] for k in ("season", "season_type", "team_abbr")]
@@ -222,7 +230,7 @@ def null_unrecorded_zeros(df: pd.DataFrame, bbref: pd.DataFrame) -> pd.DataFrame
         values = df[col].astype("Int64")
         whole_team_zero = values.groupby(team_game, dropna=False).transform("sum").eq(0)
         all_recorded = values.groupby(team_season, dropna=False).transform("sum").ge(official[col].astype("Int64")).fillna(False)
-        rows = (old & whole_team_zero & ~all_recorded).astype(bool)
+        rows = (old & whole_team_zero & ~all_recorded).astype(bool) & ~_all_recorded(df, col, players)
         df.loc[rows, ["trb", "orb", "drb"] if col == "trb" else col] = pd.NA
     return df
 
@@ -234,6 +242,51 @@ def null_unrecorded_minutes(df: pd.DataFrame) -> pd.Series:
     zero = minutes.fillna(0).eq(0)
     whole_team = zero.groupby([df["game_id"], df["franchise_id"]], dropna=False).transform("all").astype(bool)
     return minutes.mask(whole_team | (zero & (df["season"] < PLAY_BY_PLAY_SINCE)))
+
+
+def recover_minutes(df: pd.DataFrame, team_minutes: pd.Series, bbref: pd.DataFrame) -> pd.Series:
+    """Minutos de antes de 1997 que la fuente trae a 0 o no trae y se pueden demostrar: los del equipo en ese partido
+    (`team_minutes`, por `game_id`: 240 y 25 más por prórroga) menos los de sus compañeros, si a nadie más le faltan o si
+    ellos ya los suman todos (entonces son 0). Solo si con ellos los partidos del jugador suman justo sus minutos
+    oficiales con ese equipo (`bbref`): los 60 partidos sin minutos de George Johnson en 1985, o los 0 de Anthony Jones en
+    `0028800623`."""
+    minutes, team = df["minutes"], [df["game_id"], df["franchise_id"]]
+    total = df["game_id"].map(team_minutes).astype(float)
+    known = minutes.groupby(team, dropna=False).transform("sum")
+    alone = minutes.isna().groupby(team, dropna=False).transform("sum") == 1
+    gap = (total - known).where((total >= 240) & ((total - 240) % 25 == 0) & (alone | (total == known)))
+    filled = minutes.fillna(gap.where((df["season"] < PLAY_BY_PLAY_SINCE) & gap.between(0, total / 5)))
+    of_player = filled.groupby([df[k] for k in PLAYER_SEASON], dropna=False)
+    exact = of_player.transform("sum").eq(_official(df, bbref, "mp")) & (of_player.transform("count") == of_player.transform("size"))
+    return minutes.where(minutes.notna() | ~exact, filled)
+
+
+def null_zeros_in_incomplete_lines(df: pd.DataFrame, bbref: pd.DataFrame, teams: pd.DataFrame) -> pd.DataFrame:
+    """Antes de 1997, una línea sin minutos en un equipo en el que los demás sí los tienen está a medias, y sus 0 no son
+    fiables: NULL si al jugador le falta algo de esa columna en sus totales oficiales con ese equipo (`bbref`), salvo que
+    los jugadores ya sumen el total del equipo en ese partido (`teams`, por `game_id` y `franchise_id`; ahí un 0 es que no
+    consta). Son sobre todo de 1985 (Eddie Johnson, en Kansas City: 35 puntos, 0 rebotes y 0 asistencias en `0028400126`)."""
+    df = df.copy()
+    team = df[["game_id", "franchise_id"]].merge(teams, on=["game_id", "franchise_id"], how="left").set_index(df.index)
+    mates = df["minutes"].notna().groupby([df["game_id"], df["franchise_id"]], dropna=False).transform("sum")
+    incomplete = (df["season"] < PLAY_BY_PLAY_SINCE) & df["minutes"].isna() & (mates >= 5)
+    for col in UNRECORDED_IF_WHOLE_TEAM_ZERO:
+        total = df[col].astype("Int64").groupby([df["game_id"], df["franchise_id"]], dropna=False).transform("sum")
+        confirmed = (team[col].gt(0) & total.eq(team[col].astype("Int64"))).fillna(False)
+        rows = incomplete & df[col].eq(0).fillna(False) & ~_all_recorded(df, col, bbref) & ~confirmed
+        df.loc[rows.astype(bool), ["trb", "orb", "drb"] if col == "trb" else col] = pd.NA
+    return df
+
+
+def _official(df: pd.DataFrame, bbref: pd.DataFrame, col: str) -> pd.Series:
+    """El total oficial de la temporada del jugador de cada fila con ese equipo; NULL si no tiene."""
+    return df[PLAYER_SEASON].merge(bbref[[*PLAYER_SEASON, col]], on=PLAYER_SEASON, how="left")[col].set_axis(df.index)
+
+
+def _all_recorded(df: pd.DataFrame, col: str, bbref: pd.DataFrame) -> pd.Series:
+    """Si los partidos del jugador suman al menos su total oficial: no le falta nada, y sus 0 son reales."""
+    values = df[col].astype("Int64").groupby([df[k] for k in PLAYER_SEASON], dropna=False).transform("sum")
+    return values.ge(_official(df, bbref, col).astype("Int64")).fillna(False).astype(bool)
 
 
 def null_impossible_fouls(df: pd.DataFrame) -> pd.DataFrame:

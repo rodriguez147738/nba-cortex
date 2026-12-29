@@ -83,8 +83,8 @@ TABLES = {
                          "`data/reference/box_score_corrections.csv` corregidos y las líneas que faltaban de "
                          "`data/reference/box_score_missing_lines.csv` (1985-1994). Los puntos de los jugadores suman el "
                          "marcador en todos los equipos-partido con box menos 42. NULL es que no se apuntó: también los 0 "
-                         "de antes de 1997 en minutos y los de todo un equipo antes de 1984 (salvo que no falte nada en sus "
-                         "totales de temporada). Partidos por jugador y temporada iguales a los de BBRef en 1997-2026 salvo 11 "
+                         "de antes de 1997 en minutos, los de todo un equipo antes de 1984 y los de una línea a medias (casi todas de "
+                         "1985), salvo que se demuestre que son reales. Partidos por jugador y temporada iguales a los de BBRef en 1997-2026 salvo 11 "
                          "de ~20.600 (un partido de más cada una). `player_id` es "
                          "nulo si no hay cruce."),
     "fact_player_season": ("1 fila por jugador, temporada, tipo y equipo", "season, season_type, player_id, team_abbr",

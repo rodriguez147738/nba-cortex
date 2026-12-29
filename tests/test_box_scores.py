@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from src.silver import box_scores
-from src.silver.games import null_unrecorded_team_zeros
+from src.silver.games import clean_impossible, null_unrecorded_team_zeros
 
 STATS = ["pts", "fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
 HOME, AWAY = 1, 2
@@ -121,9 +121,19 @@ def test_corrections_change_player_side_and_marks():
         box_scores.apply_corrections(lines, _corrections(("g1", "edgar", "player", "desconocido")), persons)
 
 
+def test_team_correction_moves_a_line_once_and_only_to_the_rival():
+    lines = pd.DataFrame([_line("bellamy", 20, 8, 4), _line("naulls", 9, 4, 1, team=AWAY)])
+    fix = _corrections(("g1", "naulls", "team", "AAA"))
+    out = box_scores.apply_corrections(lines, fix, None)
+    assert out.loc[1, ["franchise_id", "team_abbr", "is_home", "win"]].tolist() == [HOME, "AAA", True, True]
+    pd.testing.assert_frame_equal(box_scores.apply_corrections(out, fix, None), out)   # la fuente ya lo trae bien
+    with pytest.raises(ValueError, match="el rival"):
+        box_scores.apply_corrections(lines, _corrections(("g1", "naulls", "team", "CCC")), None)
+
+
 def test_corrections_file_is_sound(tmp_path, monkeypatch):
     df = box_scores.load_corrections()
-    assert len(df) == 196 and df["reason"].ne("").all() and df["game_id"].str.fullmatch(r"00[24]\d{7}").all()
+    assert len(df) == 198 and df["reason"].ne("").all() and df["game_id"].str.fullmatch(r"00[24]\d{7}").all()
     nulls = df[df["fix"] == "null"]
     assert set(" ".join(nulls["value"]).split()) <= set(STATS)
     assert df.loc[df["fix"] == "set", "value"].str.fullmatch(rf"(({'|'.join(['minutes', *STATS])})(=\d+)? ?)+").all()
@@ -144,15 +154,72 @@ def test_whole_team_zero_is_unrecorded_before_1984():
                           *team(1984, "g3", [0, 0], [0, 0]), *team(1980, "g4", [1, 1], [1, 1], trb=0, orb=0, drb=0)])
     official = pd.DataFrame({"season": [1983, 1984], "season_type": "regular", "team_abbr": "AAA",
                              **{c: [pd.NA, pd.NA] for c in box_scores.UNRECORDED_IF_WHOLE_TEAM_ZERO}, "stl": [5, 5], "blk": [1, 9]})
-    out = box_scores.null_unrecorded_zeros(lines, official).set_index("game_id")
+    players = _official_box([("a", 1983, 5), ("b", 1983, 1)])
+    out = box_scores.null_unrecorded_zeros(lines, official, players).set_index("game_id")
     assert out.loc["g1", "stl"].isna().all()            # faltan 3 robos en la temporada: ese 0 no se apuntó
     assert out.loc["g1", "blk"].tolist() == [0, 0]      # los tapones suman justo el total: el 0 es real
     assert out.loc["g2", "stl"].tolist() == [2, 0]      # un compañero tiene alguno: el 0 suelto se conserva
     assert out.loc["g3", "stl"].tolist() == [0, 0]      # desde 1984 los hay de verdad
     assert out.loc["g4", ["trb", "orb", "drb"]].isna().all(axis=None) and out.loc["g4", "ast"].tolist() == [1, 1]
     # si suman más que el total oficial tampoco falta nada (MIL 1983: 534 tapones frente a 532)
-    more = box_scores.null_unrecorded_zeros(lines, official.assign(stl=[1, 1])).set_index("game_id")
+    more = box_scores.null_unrecorded_zeros(lines, official.assign(stl=[1, 1]), players).set_index("game_id")
     assert more.loc["g1", "stl"].tolist() == [0, 0]
+    # y a quien ya suma su total oficial no le falta ninguno: su 0 es real (Tiny Archibald, playoffs de 1981)
+    own = box_scores.null_unrecorded_zeros(lines, official, _official_box([("a", 1983, 5), ("b", 1983, 0)])).set_index("game_id")
+    assert own.loc["g1", "stl"].isna().tolist() == [True, False]
+
+
+def _official_box(rows):
+    """Totales oficiales de robos con el equipo local; el resto de columnas, sin dato."""
+    return pd.DataFrame([{**dict.fromkeys(["mp", *box_scores.UNRECORDED_IF_WHOLE_TEAM_ZERO], pd.NA), "player_id": p, "season": s,
+                          "season_type": "regular", "team_abbr": "AAA", "stl": stl} for p, s, stl in rows])
+
+
+def test_zeros_of_an_incomplete_line_are_not_trusted():
+    """Eddie Johnson, 1985: sin minutos y con 0 robos en 80 partidos, y 83 robos en sus totales oficiales."""
+    mates = [_line(p, 10, 5, 0, season=1985, stl=0) for p in "abcde"]
+    lines = pd.DataFrame([*mates, _line("eddie", 35, 17, 1, season=1985, minutes=None, stl=0, trb=0, orb=0, drb=0, pf=0),
+                          _line("solo", 9, 4, 1, season=1985, minutes=None, stl=0, team=AWAY)])
+    official = _official_box([("eddie", 1985, 83), ("a", 1985, 9), ("solo", 1985, 9)]).assign(trb=[400, 1, 1], pf=[0, 1, 1])
+    teams = pd.DataFrame({"game_id": ["g1"], "franchise_id": [HOME], **dict.fromkeys(box_scores.UNRECORDED_IF_WHOLE_TEAM_ZERO, 0)})
+    out = box_scores.null_zeros_in_incomplete_lines(lines, official, teams).set_index("player_id")
+    assert out.loc["eddie", ["stl", "trb", "orb", "drb"]].isna().all() and out.loc["eddie", ["pts", "ast"]].tolist() == [35, 1]
+    assert out.loc["eddie", "pf"] == 0                            # no le falta ninguna falta
+    assert out.loc["a", "stl"] == 0 and out.loc["solo", "stl"] == 0   # con minutos, o en un equipo que no los tiene
+    full = box_scores.null_zeros_in_incomplete_lines(lines, official, teams.assign(trb=5, stl=5)).set_index("player_id")
+    assert full.loc["eddie", "trb"] == 0 and pd.isna(full.loc["eddie", "stl"])   # sus compañeros suman ya los 5 rebotes
+    old = box_scores.null_zeros_in_incomplete_lines(lines.assign(season=1997), official.assign(season=1997), teams)
+    assert old.set_index("player_id").loc["eddie", "stl"] == 0
+
+
+def test_minutes_are_recovered_only_if_the_season_adds_up():
+    """George Johnson, 1985: a su equipo le faltan justo los minutos que a él le faltan en la temporada."""
+    def game(name, *mine, mates=5, each=44.0, season=1985):
+        return [_line(f"m{i}", 0, 0, 0, game=name, season=season, minutes=each) for i in range(mates)] + [
+            _line(p, 0, 0, 0, game=name, season=season, minutes=m) for p, m in mine]
+
+    lines = pd.DataFrame([*game("g1", ("george", None)), *game("g2", ("george", 7.0)), *game("g3", ("george", None), each=48.0),
+                          *game("g4", ("eddie", None)), *game("g5", ("ana", None), ("bea", None)),
+                          *game("g6", ("cora", None), ("dina", None), each=53.0)]).astype({"minutes": float})
+    team = pd.Series({"g1": 240.0, "g2": 240.0, "g3": 240.0, "g4": 240.0, "g5": 240.0, "g6": 265.0})
+    official = _official_box([(p, 1985, 0) for p in ("george", "eddie", "ana", "bea", "cora", "dina")]).assign(
+        mp=[27, 21, 10, 10, 0, 3])
+    out = box_scores.recover_minutes(lines, team, official)
+    got = {(g, p): m for g, p, m in zip(lines["game_id"], lines["player_id"], out, strict=True) if not p.startswith("m")}
+    assert got["g1", "george"] == 20 and got["g3", "george"] == 0 and got["g2", "george"] == 7   # 20 + 7 + 0 = 27
+    assert pd.isna(got["g4", "eddie"])                                                            # 20, y son 21
+    assert pd.isna(got["g5", "ana"]) and pd.isna(got["g5", "bea"])                                # ¿de quién son los 20?
+    assert got["g6", "cora"] == 0 and pd.isna(got["g6", "dina"])                                  # el equipo ya los suma
+    assert box_scores.recover_minutes(lines, team.drop("g1"), official)[lines["player_id"] == "george"].isna().any()
+    assert box_scores.recover_minutes(lines.assign(season=1997), team, official.assign(season=1997)).equals(lines["minutes"])
+
+
+def test_points_that_no_shots_explain_leave_the_shots_unknown():
+    """Michael Adams, 0028700330: 1 punto, 0 canastas, 0 tiros libres y un triple imposible."""
+    lines = pd.DataFrame([_line("adams", 1, 0, 0, fga=4, fg3=1, fg3a=3), _line("bien", 7, 2, 2, fga=4, fg3=pd.NA, fg3a=pd.NA),
+                          _line("corto", 3, 2, 0, fga=4, fg3=pd.NA, fg3a=pd.NA)])
+    out = clean_impossible(lines.assign(fta=5))
+    assert out["fg"].isna().tolist() == out["ft"].isna().tolist() == [True, False, True] and out["pts"].tolist() == [1, 7, 3]
 
 
 def test_unrecorded_player_minutes_become_null():
@@ -212,7 +279,7 @@ def test_missing_lines_take_the_game_from_their_teammates():
 def test_score_and_missing_line_files_are_sound(tmp_path, monkeypatch):
     scores, missing = box_scores.load_score_corrections(), box_scores.load_missing_lines()
     assert len(scores) == 9 and scores["reason"].ne("").all() and (scores["home_pts"] != scores["away_pts"]).all()
-    assert len(missing) == 177 and missing["game_id"].str.fullmatch(r"00[24](8[4-9]|9[0-5])\d{5}").all()
+    assert len(missing) == 178 and missing["game_id"].str.fullmatch(r"00[24](8[4-9]|9[0-5])\d{5}").all()
     assert missing.columns.tolist() == ["game_id", "player_id", "team_abbr", "minutes", *STATS]
     assert missing[["pts", "fg", "fg3", "ft"]].notna().all().all()
     assert (missing["pts"] == 2 * missing["fg"] + missing["fg3"] + missing["ft"]).all()

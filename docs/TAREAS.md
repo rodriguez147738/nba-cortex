@@ -40,7 +40,7 @@ memoria y revisiones) · entrega final el 28-01-2027.
 | T-48 | API y web: quintetos All-NBA, All-Defensive y All-Rookie y All-Star de cada temporada, en el selector de premios (`/selections/{kind}`), con una tarjeta por quinteto o equipo y selector de temporada | F4 | Claude | Codex | hecha (PR #23) |
 | T-49 | API y web: todas las avanzadas de cada jugador en su propia tabla de la ficha (OWS, DWS, OBPM, DBPM, USG%, ORtg, DRtg, +/- en pista...), en temporada regular o playoffs y en promedios o totales, con la carrera al pie; en la básica, los tiros anotados e intentados por partido y el eFG%. Las mismas avanzadas, en los líderes de cada temporada | F4 | Claude | Codex | hecha (PR #24) |
 | T-50 | Gold, API y web: +/- en pista y On-Off de los playoffs desde 1997, calculados con los quintetos (`fact_player_playoff_on_off`), porque la fuente de los de temporada regular no los trae; en la ficha del jugador y en los líderes | F4 | Claude | Codex | hecha (PR #25) |
-| T-54 | Datos: los errores de la fuente en los box scores de jugador antiguos se corrigen en Silver y no en la API (decisión del usuario): `null` donde el 0 es un dato que no se apuntó (Jerry West, 49 puntos «en 0 minutos» en 1965), también en los equipos; 284 líneas copiadas a un compañero que no jugó, 61 partidos apuntados a otro jugador o al equipo rival y las marcas falsas (`data/reference/box_score_corrections.csv`), 9 marcadores (`game_score_corrections.csv`) y 177 líneas que faltaban (`box_score_missing_lines.csv`). Los jugadores suman el marcador en todos los equipos-partido con box de jugadores menos 42 (eran 222). La API, el MCP y la web pierden los parches que tenían | F4 | Claude | Codex | en revisión (PR #31) |
+| T-54 | Datos: los errores de la fuente en los box scores de jugador antiguos se corrigen en Silver y no en la API (decisión del usuario): `null` donde el 0 es un dato que no se apuntó (Jerry West, 49 puntos «en 0 minutos» en 1965), también en los equipos; 284 líneas copiadas a un compañero que no jugó, 61 partidos apuntados a otro jugador o al equipo rival y las marcas falsas (`data/reference/box_score_corrections.csv`), 9 marcadores (`game_score_corrections.csv`) y 178 líneas que faltaban (`box_score_missing_lines.csv`). Los jugadores suman el marcador en todos los equipos-partido con box de jugadores menos 42 (eran 524). La API, el MCP y la web pierden los parches que tenían | F4 | Claude | Codex | en revisión (PR #31) |
 | T-55 | API y web: sección «Históricos» (`/historicos`), con los récords en temporada regular y en playoffs: los totales de toda la carrera (con las victorias), los mejores promedios de una temporada y las mejores marcas en un partido (`/career-leaders`, `/season-highs` y `/game-highs`). Nuevos mínimos de partidos, los mismos en Líderes: 55 en las temporadas de 82, 45 en 2020 y 2021, 42 en 2012, 30 en 1999 y el 65 % hasta 1967 | F4 | Claude | Codex | hecha (PR #29) |
 
 ## Fase 2 — Inteligencia: premios, importancia y agente (5 – 20 ene)
@@ -82,8 +82,14 @@ memoria y revisiones) · entrega final el 28-01-2027.
     por jugador y partido. `0025600004` (STL, 1956-57): faltan los 4 puntos de Bob Schafer, que BBRef cuenta en SYR.
   - `0029600070` (CLE-DEN, 10-11-1996): el marcador real es 101-86 y faltan los 7 puntos de Marciulionis. `0029800661` (NJN,
     1999): a David Vaughn le sobran 4. Corregirlos obliga a rehacer los quintetos (`fact_lineup_stint`).
-- En 1985, cuatro jugadores (Eddie Johnson en KCK, Charles Jones en PHO, George Johnson en NJN y Ozell Jones) no
-  tienen minutos en 251 partidos; en ellos, sus 0 en rebotes, asistencias o faltas tampoco son fiables.
+- En 1985 siguen sin minutos 80 partidos de Eddie Johnson (KCK), 76 de Charles Jones (PHO), 35 de Ozell Jones (SAS) y 14 de
+  Marques Johnson y Derek Smith (LAC): los huecos de sus equipos no suman justo sus minutos oficiales. Los 0 de esos
+  partidos que no se pueden demostrar son nulos.
+- Faltas, tiros libres intentados, rebotes o asistencias mal apuntados antes de 1997: en unos 160 casos, lo que le sobra o
+  le falta al equipo (3 o más) coincide con lo que le sobra o le falta en la temporada a un solo jugador del partido. T-54
+  solo corrige las 7 faltas de Adrian Smith (`0026600248`); el resto, por comprobar uno a uno.
+- Tras integrar T-54 y reconstruir Gold: volver a generar `src.ml.game_model` y `src.ml.playoff_sim` (Codex, revisión de la PR
+  #31). Los 9 marcadores cambian `po_margin`, `srs` o `recent_margin` en 61 partidos de antes de 1997. RAPM y quintetos, no.
 - Ceros sin registrar que T-54 no detecta (revisiones de T-40), para conciliar en Silver con los totales de Basketball-Reference:
   - Un dato anotado solo al líder del equipo y 0 a sus compañeros, en 1955-82: rebotes en `1958-R1-DET-CIN` (Clyde
     Lovellette 0 frente a 21), asistencias en `1962-R1-DET-CIN` y pérdidas en `1981-R1-PHI-IND`.

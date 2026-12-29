@@ -43,6 +43,7 @@ game_id,player_id,team_abbr,minutes,pts,fg,fga,fg3,fg3a,ft,fta,orb,drb,trb,ast,s
 0028400792,johnsma01,LAC,,32,13,19,0,,6,7,,,,,,,,
 0028400808,johnsge02,NJN,,0,0,,0,,0,0,,,,,,,,
 0028400823,johnsma01,LAC,,14,7,16,0,,0,0,,,,,,,,
+0028400826,johnsge02,NJN,1,0,0,0,0,,0,0,,,,0,,,,0
 0028400836,jonesoz01,SAS,,2,1,1,0,0,0,0,,,,,,,,
 0028400841,johnsma01,LAC,,15,7,16,0,,1,3,,,,,,,,
 0028400847,johnsge02,NJN,,0,0,,0,,0,0,,,,,,,,
