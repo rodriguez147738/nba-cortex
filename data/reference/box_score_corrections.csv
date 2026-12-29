@@ -1,4 +1,10 @@
 game_id,player_id,fix,value,reason
+0028400275,jonesed01,player,jonesoz01,apuntado a un compañero: a uno le sobra el partido en sus totales y al otro le falta
+0028400569,jonesed01,player,jonesoz01,apuntado a un compañero: a uno le sobra el partido en sus totales y al otro le falta
+0028400656,jonesed01,player,jonesoz01,apuntado a un compañero: a uno le sobra el partido en sus totales y al otro le falta
+0028400809,jonesed01,player,jonesoz01,apuntado a un compañero: a uno le sobra el partido en sus totales y al otro le falta
+0028400927,jonesed01,player,jonesoz01,apuntado a un compañero: a uno le sobra el partido en sus totales y al otro le falta
+0028400772,wilkida01,player,jonesma01,apuntado a un compañero: a uno le sobra el partido en sus totales y al otro le falta
 0028400039,jonesed01,player,jonesoz01,apuntado a un compañero: a uno le sobra el partido en sus totales y al otro le falta
 0028400040,jonesed01,player,jonesoz01,apuntado a un compañero: a uno le sobra el partido en sus totales y al otro le falta
 0028400112,jonesed01,player,jonesoz01,apuntado a un compañero: a uno le sobra el partido en sus totales y al otro le falta
@@ -104,3 +110,86 @@ game_id,player_id,fix,value,reason
 0025800054,johnsne01,set,pts=0 fg=0 ft=0 pf=0,"traía las canastas y las faltas de Andy Johnson: es justo lo que le sobra en sus totales"
 0027400624,jacksgr01,set,minutes=4 pts=0 fg=0 fga=0 ft=0 fta=0,"traía los puntos de Phil Jackson, del rival; con el resto de sus partidos ya suma sus totales, salvo 4 minutos, los que le faltan al equipo"
 0029400099,millean01,set,orb=3 drb=1 trb=4,"solo constaban los 3 ofensivos: es justo lo que le falta en sus totales"
+0025800116,mcmahja01,set,pts=16 fg=7 ft=2,"el hueco del partido con el marcador es justo lo que le falta en sus totales oficiales"
+0025800116,hagancl01,set,pts=16 fg=7 ft=2,"el hueco del partido con el marcador es justo lo que le falta en sus totales oficiales"
+0026000223,jordoph01,set,pts=26 fg=10 ft=6,"el hueco del partido con el marcador es justo lo que le falta en sus totales oficiales"
+0026100008,stithsa01,set,pts=0 fg=0 ft=0,"el hueco del partido con el marcador es justo lo que le sobra en sus totales oficiales"
+0046200313,bockhbu01,set,pts=12 fg=5 ft=2,"el hueco del partido con el marcador es justo lo que le falta en sus totales oficiales"
+0046200321,beatyze01,set,pts=0 fg=0 ft=0,"el hueco del partido con el marcador es justo lo que le sobra en sus totales oficiales"
+0046300224,stavela01,set,pts=3 fg=1 ft=1,"el hueco del partido con el marcador es justo lo que le sobra en sus totales oficiales"
+0026300044,kojisdo01,set,pts=9 fg=3 ft=3,"el hueco del partido con el marcador es justo lo que le sobra en sus totales oficiales"
+0026500269,stallda01,set,pts=21 fg=8 ft=5,"el hueco del partido con el marcador es justo lo que le sobra en sus totales oficiales"
+0026500269,golato01,set,pts=3 fg=1 ft=1,"el hueco del partido con el marcador es justo lo que le sobra en sus totales oficiales"
+0049300052,davisan01,set,pts=1 fg=0 ft=1,"el hueco del partido con el marcador es justo lo que le falta en sus totales oficiales"
+0026200019,wileyge01,set,pts=2 fg=1 ft=0,"el hueco del partido con el marcador es justo lo que le sobra en sus totales oficiales"
+0026200238,jolifho01,set,pts=0 fg=0 ft=0,"los jugadores de los Lakers suman 46 puntos más que el marcador, y es justo lo que les sobra entre todos en sus totales"
+0026200238,selvyfr01,set,pts=4 fg=2 ft=0,"los jugadores de los Lakers suman 46 puntos más que el marcador, y es justo lo que les sobra entre todos en sus totales"
+0026200238,larusru01,set,pts=8 fg=4 ft=0,"los jugadores de los Lakers suman 46 puntos más que el marcador, y es justo lo que les sobra entre todos en sus totales"
+0026200238,westje01,set,pts=33 fg=11 ft=11,"los jugadores de los Lakers suman 46 puntos más que el marcador, y es justo lo que les sobra entre todos en sus totales"
+0026200238,krebsji01,set,pts=9 fg=2 ft=5,"los jugadores de los Lakers suman 46 puntos más que el marcador, y es justo lo que les sobra entre todos en sus totales"
+0026200238,hundlho01,set,pts=3 fg=1 ft=1,"los jugadores de los Lakers suman 46 puntos más que el marcador, y es justo lo que les sobra entre todos en sus totales"
+0026200238,barnedi01,set,pts=17 fg=4 ft=9,"los jugadores de los Lakers suman 46 puntos más que el marcador, y es justo lo que les sobra entre todos en sus totales"
+0026000175,johnsan01,set,pts=0 fg=0 ft=0,"línea copiada del partido 0026000172: los puntos son justo los que le sobran en sus totales y los que le sobran al equipo"
+0026000175,conlied01,set,pts=0 fg=0 ft=0,"línea copiada del partido 0026000172: los puntos son justo los que le sobran en sus totales y los que le sobran al equipo"
+0028400772,jonesma01,set,fg=0 fga=2 ft=2 fta=4 pf=1 orb drb trb blk tov,sus dos puntos fueron tiros libres: el hueco del partido es justo lo que le falta en sus totales oficiales
+0026200221,joneskc01,set,pts=1 fg=0 ft=1,cambiadas con las de Sam Jones: es justo lo que le sobra a uno y le falta al otro en sus totales oficiales
+0026200221,jonessa01,set,pts=27 fg=13 ft=1,cambiadas con las de K.C. Jones: es justo lo que le sobra a uno y le falta al otro en sus totales oficiales
+0026200110,joneskc01,set,pts=4 fg=2 ft=0,cambiadas con las de Sam Jones: es justo lo que le sobra a uno y le falta al otro en sus totales oficiales
+0026200110,jonessa01,set,pts=22 fg=9 ft=4,cambiadas con las de K.C. Jones: es justo lo que le sobra a uno y le falta al otro en sus totales oficiales
+0025800212,bayloel01,set,pts=27 fg=8 ft=11 fta=18,cambiadas con las de Vern Mikkelsen: es justo lo que le sobra a uno y le falta al otro en sus totales oficiales
+0025800212,mikkeve01,set,pts=15 fg=5 ft=5 fta=8,cambiadas con las de Elgin Baylor: es justo lo que le sobra a uno y le falta al otro en sus totales oficiales
+0026200072,joneskc01,set,pts=8 fg=4 ft=0,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026200242,dischte01,set,pts=32 fg=12 ft=8,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026200242,sauldwo01,set,pts=11 fg=5 ft=1,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026200059,heinsto01,set,pts=27 fg=9 ft=9,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026200047,eganjo01,set,pts=18 fg=6 ft=6,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026200117,meschto01,set,pts=27 fg=11 ft=5,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026300325,howelba01,set,pts=25 fg=8 ft=9,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026300213,phillga01,set,pts=15 fg=6 ft=3,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026300171,warlebe01,set,pts=3 fg=0 ft=3,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0025800223,lloydea01,set,pts=6 fg=3 ft=0,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0025500263,yardlge01,set,pts=22 fg=9 ft=4,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026000019,davisra01,set,pts=14 fg=7 ft=0,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0025400107,brianfr01,set,pts=8 fg=0 ft=8,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0025300044,chrisca01,set,pts=10 fg=5 ft=0,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0025300044,risenar01,set,pts=1 fg=0 ft=1,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026200238,howelba01,set,pts=23 fg=5 ft=13,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026200238,scottra01,set,pts=12 fg=5 ft=2,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026200238,ohldo01,set,pts=17 fg=5 ft=7,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026200238,dukeswa01,set,pts=5 fg=1 ft=3,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026200238,ferrybo01,set,pts=28 fg=12 ft=4,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026200238,morelja01,set,pts=3 fg=1 ft=1,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026200238,joneswi01,set,pts=19 fg=8 ft=3,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026300357,barnedi01,set,pts=15 fg=5 ft=5,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026300357,larusru01,set,pts=16 fg=7 ft=2,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026300349,larusru01,set,pts=19 fg=6 ft=7 fta,"los tiros de su equipo estaban mal repartidos; así cuadran el marcador, las canastas y tiros libres del equipo y sus totales oficiales"
+0026200087,debusda01,set,pts=8 fg=2 ft=4 fta,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026200084,phillga01,set,pts=4 fg=2 ft=0,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026200067,mcgilbi01,set,pts=4 fg=2 ft=0,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026300057,morelja01,set,pts=8 fg=3 ft=2,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026300199,attleal01,set,pts=5 fg=2 ft=1,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026300181,joneskc01,set,pts=6 fg=3 ft=0,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026100069,lacoufr01,set,pts=4 fg=1 ft=2,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0025800115,shuege01,set,pts=11 fg=3 ft=5,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0025800098,mccarjo01,set,pts=14 fg=5 ft=4 fta,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0028400667,kitegr01,set,minutes=9 pts=2 fg=1 fga=3 ft=0,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0025800163,joneskc01,set,pts=1 fg=0 ft=1,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0025800241,russebi01,set,pts=22 fg=8 ft=6,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0025800083,gueriri01,set,pts=23 fg=11 ft=1,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido es justo lo de él y Ken Sears en sus totales oficiales"
+0025800083,searske01,set,pts=6 fg=3 ft=0,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido es justo lo de él y Richie Guerin en sus totales oficiales"
+0025900075,hundlho01,set,pts=11 fg=5 ft=1,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026000175,loscuji01,set,pts=0 fg=0 ft=0 fta=0,parte de lo que le sobra al equipo en ese partido es justo lo suyo en sus totales oficiales
+0026000172,grabojo01,set,pts=0 fg=0 ft=0,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026000019,hattove01,set,pts=2 fg=0 ft=2,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0026000019,golato01,set,pts=27 fg=9 ft=9,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026100150,arizipa01,set,pts=18 fg=6 ft=6,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido es justo lo de él y Al Attles en sus totales oficiales"
+0026100150,attleal01,set,pts=16 fg=5 ft=6,"lo que le falta al equipo en canastas, tiros libres y puntos de ese partido es justo lo de él y Paul Arizin en sus totales oficiales"
+0026200080,kerrre01,set,pts=17 fg=6 ft=5,"lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026300172,ramsefr01,set,pts=4 fg=1 ft=2 fta=2,"línea copiada de Willie Naulls: lo que le falta o le sobra al equipo en canastas, tiros libres y puntos de ese partido es justo lo suyo en sus totales oficiales"
+0026300255,sandeto01,set,pts=5 fg=2 ft=1,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0025500110,hennela01,set,pts=1 fg=0 ft=1,línea copiada de Ernie Beck: las tres canastas son justo las que le sobran al equipo y a él en sus totales oficiales
+0025300069,yardlge01,set,pts=7 fg=2 ft=3,"sus puntos no eran los de sus canastas; con estos cuadran las canastas, los tiros libres y los puntos del equipo"
+0025200013,senesge01,set,pts=2 fg=0 ft=2 fta=2,metió los dos tiros libres que lanzó: con ellos cuadran los tiros libres y los puntos del equipo
+0025700139,gueriri01,set,fg=7 ft=12,"con estas canastas y tiros libres, los mismos puntos y cuadran los del equipo y los de sus totales oficiales"
+0026200003,greenjo01,set,fg=11 ft=0,"con estas canastas y tiros libres, los mismos puntos y cuadran los del equipo y los de sus totales oficiales"
+0046200321,farmemi01,set,fg=3 ft=1,"con estas canastas y tiros libres, los mismos puntos y cuadran los del equipo y los de sus totales oficiales"

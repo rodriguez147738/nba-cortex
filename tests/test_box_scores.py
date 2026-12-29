@@ -123,10 +123,10 @@ def test_corrections_change_player_side_and_marks():
 
 def test_corrections_file_is_sound(tmp_path, monkeypatch):
     df = box_scores.load_corrections()
-    assert len(df) == 105 and df["reason"].ne("").all() and df["game_id"].str.fullmatch(r"00[24]\d{7}").all()
+    assert len(df) == 194 and df["reason"].ne("").all() and df["game_id"].str.fullmatch(r"00[24]\d{7}").all()
     nulls = df[df["fix"] == "null"]
     assert set(" ".join(nulls["value"]).split()) <= set(STATS)
-    assert df.loc[df["fix"] == "set", "value"].str.fullmatch(rf"(({'|'.join(['minutes', *STATS])})=\d+ ?)+").all()
+    assert df.loc[df["fix"] == "set", "value"].str.fullmatch(rf"(({'|'.join(['minutes', *STATS])})(=\d+)? ?)+").all()
     assert df.loc[df["fix"] == "team", "value"].str.fullmatch("[A-Z]{3}").all()
     monkeypatch.setattr(box_scores.paths, "REFERENCE_DIR", tmp_path)
     for bad, error in ((["g1,a,quitar,,x"], "arreglo desconocido"), (["g1,a,drop,,x", "g1,a,null,pf,x"], "dos para el mismo"),
@@ -177,3 +177,47 @@ def test_team_zeros_that_were_not_recorded_become_null():
     assert out.isna().to_dict("list") == {
         "season": [False] * 4, "trb": [True, False, False, False], "ast": [False, True, False, False],
         "pf": [False, False, True, False], "stl": [True, True, False, False], "blk": [True, False, True, False]}
+
+
+def test_scores_that_contradict_everything_are_corrected():
+    games = pd.concat([_games(100, 80, "g1"), _games(90, 95, "g2")]).set_axis([7, 7])   # un índice cualquiera
+    games["home_win"] = games["home_pts"] > games["away_pts"]
+    out = box_scores.correct_scores(games, pd.DataFrame({"game_id": ["g2", "g9"], "home_pts": [97, 1], "away_pts": [95, 0],
+                                                         "reason": "motivo"}))
+    assert out[["home_pts", "away_pts", "home_win"]].to_numpy().tolist() == [[100, 80, True], [97, 95, True]]
+    assert out["home_pts"].dtype.kind == "i" and out.index.tolist() == [7, 7] and games["home_pts"].tolist() == [100, 90]
+
+
+def test_missing_lines_take_the_game_from_their_teammates():
+    lines = pd.DataFrame([_line("eaton", 6, 3, 0, trb=9), _line("rival", 10, 5, 0, team=AWAY), _line("austin", 4, 2, 0, game="g2"),
+                          _line("eaton", 8, 4, 0, game="g2")]).assign(
+        game_date=pd.Timestamp("1980-01-02"), starter=pd.array([True, None, None, True], dtype="boolean"))
+    persons = lines.loc[[2], ["player_id", "nba_person_id"]]
+    missing = pd.DataFrame({"game_id": ["g1", "g2"], "player_id": "austin", "team_abbr": "AAA", "minutes": [3, 9], "pts": [2, 9],
+                            "fg": [1, 9], "ft": [0, 9], "trb": [None, 9]})
+    out = box_scores.add_missing_lines(lines, missing, persons)
+    assert len(out) == 5 and out.iloc[:4]["pts"].tolist() == [6, 10, 4, 8]   # en g2 ya estaba: la línea de la fuente manda
+    austin = out.iloc[4]
+    assert austin[["game_id", "season", "player_name", "franchise_id", "opp_franchise_id", "is_home", "win", "minutes", "pts",
+                   "fg"]].tolist() == ["g1", 1980, "Austin", HOME, AWAY, True, True, 3, 2, 1]
+    assert austin[["trb", "ast", "starter"]].isna().all()                    # lo que no consta, NULL
+    assert out["starter"].dtype == "boolean" and out["is_home"].dtype == bool
+    assert box_scores.add_missing_lines(lines, missing[1:], persons).equals(lines)
+    for wrong in ({"game_id": "g9"}, {"team_abbr": "CCC"}, {"player_id": "nadie"}):
+        with pytest.raises(ValueError, match="no se encuentran"):
+            box_scores.add_missing_lines(lines, missing[:1].assign(**wrong), persons)
+
+
+def test_score_and_missing_line_files_are_sound(tmp_path, monkeypatch):
+    scores, missing = box_scores.load_score_corrections(), box_scores.load_missing_lines()
+    assert len(scores) == 9 and scores["reason"].ne("").all() and (scores["home_pts"] != scores["away_pts"]).all()
+    assert len(missing) == 177 and missing["game_id"].str.fullmatch(r"00[24](8[4-9]|9[0-5])\d{5}").all()
+    assert missing.columns.tolist() == ["game_id", "player_id", "team_abbr", "minutes", *STATS]
+    assert missing[["pts", "fg", "fg3", "ft"]].notna().all().all()
+    assert (missing["pts"] == 2 * missing["fg"] + missing["fg3"] + missing["ft"]).all()
+    assert not (missing["minutes"] <= 0).any() and not (missing[STATS] < 0).any().any()
+    monkeypatch.setattr(box_scores.paths, "REFERENCE_DIR", tmp_path)
+    for name, load in ((box_scores.SCORES_CSV, box_scores.load_score_corrections), (box_scores.MISSING_CSV, box_scores.load_missing_lines)):
+        (tmp_path / name).write_text("game_id,player_id\ng1,a\ng1,a\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=name):
+            load()

@@ -686,10 +686,11 @@ def test_career_wins_never_exceed_the_games_with_box_score(client, season_type):
         # Dwight Jones y Ollie Johnson: una línea copiada que cabía en sus partidos; Don Henriksen: los 14 partidos anulados
         # de Baltimore en 1955, que tapaban los que sobran de Rochester. Clemon Johnson: la copia era la de George. Mychal y
         # Bernard Thompson, Ozell Jones: partidos apuntados a un compañero (y uno de Dwight Jones, al rival). Bobby Lewis: 78
-        # partidos en 1970, los que cuadran con sus minutos, y no los 73 de sus totales
-        known = {"hendece01": (8, 0), "johnsma01": (372, 12), "jonesdw01": (344, 2), "johnsol01": (287, 1),
+        # partidos en 1970, los que cuadran con sus minutos, y no los 73 de sus totales. Marques Johnson: 12 partidos de
+        # 1985 que no estaban en la fuente
+        known = {"hendece01": (8, 0), "johnsma01": (376, 0), "jonesdw01": (344, 2), "johnsol01": (287, 1),
                  "henrido01": (25, 82), "johnscl01": (415, 1), "thompmy01": (562, 0), "thompbe01": (100, 0),
-                 "jonesoz01": (24, 13), "lewisbo01": (96, 0)}
+                 "jonesoz01": (35, 0), "lewisbo01": (96, 0)}
         assert {p: (wins[p]["value"], wins[p]["games_missing"]) for p in known} == known
 
 

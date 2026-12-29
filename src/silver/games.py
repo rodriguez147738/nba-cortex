@@ -30,10 +30,14 @@ from src.common import bronze, paths
 from src.silver.box_scores import (
     UNRECORDED_IF_WHOLE_TEAM_ZERO,
     WHOLE_TEAM_ZERO_IS_REAL_SINCE,
+    add_missing_lines,
     apply_corrections,
     bbref_team_sums_sql,
+    correct_scores,
     drop_copied_lines,
     load_corrections,
+    load_missing_lines,
+    load_score_corrections,
     null_impossible_fouls,
     null_unrecorded_minutes,
     null_unrecorded_zeros,
@@ -45,7 +49,7 @@ TEAM_ABBR_JOIN = "LEFT JOIN xref_teams {a} ON {a}.season = {t}.season AND {a}.fr
 
 
 def build_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    return con.execute(
+    games = con.execute(
         f"""
         WITH e AS (
             SELECT {bronze.gid('gameId')} AS game_id, {bronze.season_sql('gameId')} AS season,
@@ -110,6 +114,7 @@ def build_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         ORDER BY u.game_date, u.game_id
         """
     ).df()
+    return correct_scores(games, load_score_corrections())
 
 
 _BOX = ["fg", "fga", "fg3", "fg3a", "ft", "fta", "orb", "drb", "trb", "ast", "stl", "blk", "tov", "pf"]
@@ -587,11 +592,12 @@ def build_player_games(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
         """
     ).df()
     bbref = con.execute("SELECT season, season_type, player_id, team_abbr, g, pts, fg, ft FROM silver_player_seasons").df()
-    df = drop_contradicted_by_bbref(df, bbref)
     persons = con.execute("SELECT player_id, nba_person_id FROM xref_players WHERE match_method <> 'alias'").df()
-    df = apply_corrections(df, load_corrections(), persons)
+    df = apply_corrections(df, load_corrections(), persons)   # antes: un partido apuntado a otro no es uno de más
+    df = drop_contradicted_by_bbref(df, bbref)
     df = drop_copied_lines(df, con.execute("SELECT * FROM silver_games").df(), bbref)
     df["starter"] = validate_starters(df)
+    df = add_missing_lines(df, load_missing_lines(), persons)
     df["minutes"] = null_unrecorded_minutes(df)
     df = null_impossible_fouls(clean_impossible(clean_player_rebounds(clean_unrecorded_by_era(df))))
     return null_unrecorded_zeros(df, con.execute(bbref_team_sums_sql(UNRECORDED_IF_WHOLE_TEAM_ZERO)).df())

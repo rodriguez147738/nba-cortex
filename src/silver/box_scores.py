@@ -1,9 +1,10 @@
 """Errores de la fuente en las líneas de jugador de los box scores antiguos: se corrigen aquí, no en la API (T-54).
 
 Eoin se equivoca de jugador (copia la línea de uno en otro que no jugó, o se la apunta a un compañero o al equipo rival),
-trae marcas imposibles y guarda como 0 lo que en su día no se apuntó. Nada se inventa: se quita lo que sobra, se cambia de
-dueño o de valor lo que cuadra justo en los totales oficiales y pasa a NULL lo que no se sabe. Los errores sueltos, uno a uno, en
-`data/reference/box_score_corrections.csv` (`load_corrections`); los que siguen una regla, en las demás funciones.
+trae marcas imposibles, guarda como 0 lo que en su día no se apuntó y se deja líneas. Nada se inventa: se quita lo que
+sobra, se cambia de dueño o de valor o se añade lo que cuadra con otras cuentas (el equipo en ese partido y los totales
+oficiales) y pasa a NULL lo que no se sabe. Los errores sueltos, uno a uno, en `data/reference/` (`load_corrections`,
+`load_score_corrections` y `load_missing_lines`); los que siguen una regla, en las demás funciones.
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ import pandas as pd
 from src.common import paths
 
 CORRECTIONS_CSV = "box_score_corrections.csv"
+SCORES_CSV = "game_score_corrections.csv"
+MISSING_CSV = "box_score_missing_lines.csv"
 FIXES = ("player", "team", "drop", "null", "set")
 ALL_PLAYERS = "*"
 MADE = ("pts", "fg", "ft")   # lo que la fuente copia: a una línea copiada le faltan casi siempre los minutos y el resto
@@ -36,7 +39,8 @@ def load_corrections() -> pd.DataFrame:
     - `team`: el jugador jugó con el equipo rival;
     - `drop`: no jugó;
     - `null`: esas columnas son falsas y su valor no se conoce;
-    - `set` (`pts=18 fg=8`): son falsas y su valor es justo lo que falta en sus totales, con todos los demás partidos."""
+    - `set` (`pts=18 fg=8 fta`): son falsas y su valor es el que cuadra con las canastas y tiros libres de todo el equipo
+      en el partido y con los totales oficiales del jugador; sin número, no se conoce."""
     df = pd.read_csv(paths.REFERENCE_DIR / CORRECTIONS_CSV, dtype=str, keep_default_na=False)
     if not set(df["fix"]) <= set(FIXES) or df.duplicated(["game_id", "player_id"]).any():
         raise ValueError(f"{CORRECTIONS_CSV}: arreglo desconocido o dos para el mismo jugador y partido")
@@ -78,6 +82,26 @@ def apply_corrections(df: pd.DataFrame, corrections: pd.DataFrame, persons: pd.D
     return df.reset_index(drop=True)
 
 
+def load_score_corrections() -> pd.DataFrame:
+    """Marcadores que contradicen a la vez las canastas del equipo, la suma de sus cuartos y la de sus jugadores (de los
+    cuartos no hay datos en 1951), y también sus totales oficiales: el Lakers-Hawks de los playoffs de 1969 (80 puntos de
+    los Lakers en vez de 86) o los dos Lakers-Celtics de enero de 1964, uno con el marcador del otro."""
+    df = pd.read_csv(paths.REFERENCE_DIR / SCORES_CSV, dtype={"game_id": str})
+    if df["game_id"].duplicated().any():
+        raise ValueError(f"{SCORES_CSV}: dos marcadores para el mismo partido")
+    return df
+
+
+def correct_scores(games: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
+    """Pone los marcadores de `load_score_corrections`. Ninguno cambia el ganador."""
+    games = games.copy()
+    new = scores.set_index("game_id").reindex(games["game_id"])
+    for side in ("home_pts", "away_pts"):
+        games[side] = new[side].reset_index(drop=True).set_axis(games.index).fillna(games[side]).astype(int)
+    games["home_win"] = games["home_pts"] > games["away_pts"]
+    return games
+
+
 def swap_side(df: pd.DataFrame, idx, team_abbr) -> pd.DataFrame:
     """Pasa al equipo rival las filas de las posiciones `idx`; `team_abbr`, la abreviatura del rival en cada una."""
     df = df.copy()
@@ -100,15 +124,16 @@ def drop_copied_lines(df: pd.DataFrame, games: pd.DataFrame, bbref: pd.DataFrame
     La delatan dos cuentas independientes: los jugadores del equipo suman justo esos puntos más que el marcador, y al
     jugador le sobran esa temporada, sobre sus totales oficiales con ese equipo (0 si no tiene: Frank Radovich, BOS 1961),
     al menos los puntos, canastas y tiros libres de la línea. Además, le sobra algún partido o la línea es la de un
-    compañero sin minutos ni rebotes, que la fuente casi nunca copia: en los años a los que les faltan partidos, el
-    sobrante solo puede ser de otra fecha (Tom Meschery, 0026300102: 23 minutos y 3 rebotes). Si cumplen varias, sobra la
-    que no tiene minutos; si no, la que no tiene rebotes; y si tampoco, la de a quien le sobran más puntos.
+    compañero, sin minutos ni rebotes (la fuente casi nunca los copia) o idéntica en todo: en los años a los que les
+    faltan partidos, el sobrante solo puede ser de otra fecha (Tom Meschery, 0026300102: 23 minutos y 3 rebotes). Si
+    cumplen varias, sobra la que no tiene minutos; si no, la que no tiene rebotes; y si tampoco, la de a quien le sobran
+    más puntos.
 
     `games`: silver.games (el marcador); `bbref`: silver.player_seasons. Desde 1997 no se toca nada: un equipo suma 4
     puntos de más (0029800661), pero el jugador que cumple las dos cuentas sale en el jugada a jugada."""
     con = duckdb.connect()
-    con.register("pg", df[["game_id", "season", "season_type", "player_id", "franchise_id", "team_abbr", "minutes", "trb",
-                           *MADE]].assign(_row=range(len(df))))
+    con.register("pg", df[["game_id", "season", "season_type", "player_id", "franchise_id", "team_abbr", "minutes", "fga",
+                           "fta", "trb", "ast", "pf", *MADE]].assign(_row=range(len(df))))
     con.register("games", games)
     con.register("bbref", bbref)
     drop = con.execute(
@@ -127,15 +152,45 @@ def drop_copied_lines(df: pd.DataFrame, games: pd.DataFrame, bbref: pd.DataFrame
         JOIN surplus s USING (player_id, season, season_type, team_abbr)
         WHERE pg.season < {PLAY_BY_PLAY_SINCE} AND pg.pts = e.pts
           AND s.pts >= pg.pts AND s.fg >= COALESCE(pg.fg, 0) AND s.ft >= COALESCE(pg.ft, 0)
-          AND (s.g > 0 OR (COALESCE(pg.minutes, 0) = 0 AND COALESCE(pg.trb, 0) = 0
-                           AND EXISTS (FROM pg AS mate WHERE mate.game_id = pg.game_id AND mate.franchise_id = pg.franchise_id
-                                       AND mate._row <> pg._row AND (mate.pts, mate.fg, mate.ft) = (pg.pts, pg.fg, pg.ft))))
+          AND (s.g > 0 OR EXISTS (
+              FROM pg AS mate WHERE mate.game_id = pg.game_id AND mate.franchise_id = pg.franchise_id AND mate._row <> pg._row
+              AND (mate.pts, mate.fg, mate.ft) = (pg.pts, pg.fg, pg.ft) AND COALESCE(pg.minutes, 0) = 0
+              AND (COALESCE(pg.trb, 0) = 0 OR (mate.fga, mate.fta, mate.trb, mate.ast, mate.pf)
+                                              = (pg.fga, pg.fta, pg.trb, pg.ast, pg.pf))))
         QUALIFY ROW_NUMBER() OVER (PARTITION BY game_id, franchise_id ORDER BY COALESCE(pg.minutes, 0) > 0,
                                    COALESCE(pg.trb, 0) > 0, s.pts DESC, pg.player_id) = 1
         """
     ).df()["_row"]
     con.close()
     return df.drop(index=df.index[drop]).reset_index(drop=True)
+
+
+def load_missing_lines() -> pd.DataFrame:
+    """Líneas de jugadores que jugaron y no salen en la fuente (Isaac Austin en Utah, 1992 y 1993). Cada una es el total
+    de su equipo en ese partido menos lo de sus compañeros, y solo está si eso cuadra con lo que le falta al jugador en
+    sus totales oficiales de la temporada: todas las columnas que cuadran, y las demás vacías."""
+    df = pd.read_csv(paths.REFERENCE_DIR / MISSING_CSV, dtype={"game_id": str})
+    if df.duplicated(["game_id", "player_id"]).any():
+        raise ValueError(f"{MISSING_CSV}: dos líneas del mismo jugador en un partido")
+    return df
+
+
+def add_missing_lines(df: pd.DataFrame, lines: pd.DataFrame, persons: pd.DataFrame) -> pd.DataFrame:
+    """Añade las líneas de `load_missing_lines` a los partidos en los que el jugador no está (si está, la fuente ya la
+    trae). La fecha, el rival y el resultado son los de sus compañeros. `persons`: como en `apply_corrections`."""
+    lines = lines[~pd.MultiIndex.from_frame(lines[["game_id", "player_id"]])
+                  .isin(pd.MultiIndex.from_frame(df[["game_id", "player_id"]]))]
+    team_game = ["season", "season_type", "game_date", "game_id", "team_abbr", "franchise_id", "opp_franchise_id",
+                 "is_home", "win"]
+    names = df.drop_duplicates("nba_person_id")[["nba_person_id", "player_name"]]
+    new = (lines.merge(df[df["game_id"].isin(lines["game_id"])][team_game].drop_duplicates(), on=["game_id", "team_abbr"])
+           .merge(persons, on="player_id").merge(names, on="nba_person_id"))
+    if len(new) != len(lines):
+        raise ValueError(f"{MISSING_CSV}: hay partidos, equipos o jugadores que no se encuentran")
+    if new.empty:
+        return df
+    df = pd.concat([df, new.reindex(columns=df.columns)], ignore_index=True)
+    return df.assign(starter=df["starter"].astype("boolean"))   # quién fue titular tampoco se sabe
 
 
 def bbref_team_sums_sql(columns) -> str:
