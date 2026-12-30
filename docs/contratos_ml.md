@@ -518,7 +518,7 @@ temporada (semilla 42). La elección del modelo tuvo en cuenta estos resultados.
 La evaluación retrospectiva condicionada a quintetos reales no permite inferir el
 efecto causal de una baja ni el rendimiento de una predicción antes del partido.
 
-### T-57 · RAPM defensivo de cierre
+### T-57 y T-58 · RAPM de cierre
 
 `python -m src.ml.rapm_defense` genera `data/ml/rapm_defense/players.parquet`.
 Lee Gold en modo de solo lectura y los dos Parquet de jugada a jugada de Bronze
@@ -532,14 +532,23 @@ La clave es `(season, player_id)`, también para traspasados. El contrato Pander
 | `off_rapm`, `def_rapm` | Ataque y defensa originales de `rapm-combined-v1`. |
 | `def_a` | Defensa A, con estadísticas, cambio histórico, tiros al aro y corrección del triple. |
 | `def_b` | Defensa B, con las variables de A y memoria defensiva. Ajuste independiente del de A. |
+| `off_corrected` | Ataque de v1 más la corrección ofensiva de T-58, centrado por `off_poss`. |
 | `off_poss`, `def_poss`, `team_poss` | Posesiones individuales en cada lado y media por equipo según T-56. |
 | `ranking_eligible` | La media de ambas exposiciones alcanza el 45 % de `team_poss`. |
-| `model_version` | `rapm-defense-v1`. |
+| `model_version` | `rapm-defense-v2`. T-58 amplía la tabla de T-57 conservando sus valores anteriores. |
 
 Un valor defensivo positivo representa mejor defensa. La unidad son puntos por
 100 posesiones respecto al jugador medio en pista de esa temporada. Se centra
 cada columna por separado ponderada por las posesiones de su lado, antes del
 filtro de elegibilidad.
+
+La corrección de ataque se estima en una ridge independiente con siete variables
+simultáneas. Se suman con signo positivo sobre el quinteto atacante el ataque de v1,
+la diferencia de ataque entre el ajuste histórico y v1, y las tasas `usg_pct`,
+`ast_pct`, `orb_pct`, `tov_pct` y `ts_pct`. Las tasas se atenúan con
+`mp / (mp + 200)` y se estandarizan por temporada y posesiones de ataque.
+Predictores y residuo de v1 se centran por equipo atacante y partido. Si falta
+el jugador en origen, su ataque es −1 y su corrección es cero.
 
 **Publicación retrospectiva.** Cada variante usa un único ajuste ridge con
 penalización 50.000 sobre las 29 transiciones de regular de 1997 → 1998 a
@@ -550,14 +559,28 @@ Se prohíbe usar la tabla publicada como entrada de un pronóstico histórico.
 transiciones terminadas en cada cierre y las variables disponibles en su origen.
 El comando muestra los cambios de error dentro de los partidos y del RMSE del
 margen frente a v1 por destino. Solo la regular actualiza memoria y calibración.
-El [estudio de T-57](estudio_rapm_defensa.md) detalla las fórmulas y los IC95.
+El [estudio de T-57 y T-58](estudio_rapm_defensa.md) detalla las fórmulas y los IC95.
 
-**Usos y límites.** B se reserva para fichas y como referencia previa de T-22.
-La importancia se medirá en todos los partidos de cada serie, mostrando si cambia
-el orden con v1. A corresponde al DPOY y a la defensa del MVP, cuyo ataque de v1
-se recalibrará en T-20. La memoria cambia el líder en 7 de 30 temporadas. El
-simulador no usa esta tabla. El error individual ronda ±1,7 y medio punto es
-un empate práctico. Hay menos información al empezar la memoria en 1997 y en
-los dos primeros años de cada carrera. Parte de la memoria depende del equipo.
-No se observa un sesgo claro de B por posición, aunque puede infravalorar a
-algunos exteriores. La primera evaluación independiente será la de 2026-27.
+**Usos desde 1997.** Las sumas se calculan al consumir la tabla.
+
+| Uso | Valoración |
+|---|---|
+| Fichas y ranking histórico de impacto | `off_corrected + def_b`. Se descarta publicar el ranking anterior con ataque de v1 y defensa B. |
+| T-22, referencia previa | `off_corrected + def_b`, contrastada con `off_rapm + def_rapm`. |
+| T-20, MVP | `off_corrected + def_a`, sin recalibración adicional. |
+| T-21, DPOY | `def_a`. |
+
+T-22 debe valorar lo ocurrido en todos los partidos y tramos de la serie y
+ponderar por las posesiones realmente jugadas. La referencia previa pesa menos
+en jugadores de primer y segundo año. Mostrar también el orden con v1 y por posición.
+
+**Límites.** En el diagnóstico por posición de la auditoría, el error residual
+del total con B en puntos por 100 posesiones es
++0,29 en bases y −0,44 en pívots en la regular siguiente, y +1,36 y −1,51 en playoffs.
+Comparar dentro de una posición es más fiable. El impacto se refiere a la media
+de cada temporada. El z-score depende de la dispersión de esa liga. Agrupar
+diferencias pequeñas como empates, incluido el primer puesto histórico.
+La incertidumbre defensiva ronda ±1,7. La memoria arranca en 1997 y depende del equipo.
+El error del margen aumenta y el simulador no usa esta tabla. La auditoría exploró
+cinco correcciones de ataque en estas temporadas. La primera prueba independiente
+será la de 2026-27.

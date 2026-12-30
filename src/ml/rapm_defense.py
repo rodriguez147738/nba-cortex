@@ -1,4 +1,4 @@
-"""T-57. python -m src.ml.rapm_defense publica A/B retrospectivas y valida solo con el pasado."""
+"""T-57/T-58. python -m src.ml.rapm_defense publica ataque y defensas y valida solo con el pasado."""
 
 from dataclasses import dataclass
 
@@ -18,9 +18,11 @@ from src.ml.schemas import COMBINED_ALPHA, DEFENSE, DEFENSE_VERSION
 
 OUTPUT = paths.DATA_DIR / "ml" / "rapm_defense" / "players.parquet"
 BOX = ["blk_pct", "stl_pct", "drb_pct", "pf_per100"]
+OFF_BOX = ["usg_pct", "ast_pct", "orb_pct", "tov_pct", "ts_pct"]
+OFF = ["off_rapm", "history_off_change", *OFF_BOX]
 A = ["def_rapm", *BOX, "history_change", "rim", "luck"]
 B = [*A, "memory"]
-FEATURES = {"A": A, "B": B}
+DEFENSE_FEATURES = {"A": A, "B": B}
 ALPHA = 50_000
 FIRST_VALIDATION = 2002
 
@@ -44,10 +46,23 @@ class Study:
         return self.temporal[max(self.closings)]
 
 
-def box_features(con, year, ids, weight):
+def standardize(raw, columns, weight):
+    """Atenúa por minutos y estandariza por las posesiones del lado correspondiente."""
+    result = pd.DataFrame(index=raw.index)
+    for col in columns:
+        x = raw[col]
+        avg = np.average(x[x.notna()], weights=weight[x.notna()])
+        x = (x.fillna(avg) - avg) * raw.mp.fillna(0) / (raw.mp.fillna(0) + 200)
+        x -= np.average(x, weights=weight)
+        result[col] = x / max(np.sqrt(np.average(x**2, weights=weight)), 1e-8)
+    return result
+
+
+def box_features(con, year, ids, off, defense):
     raw = (
         con.execute(
-            """SELECT player_id, mp, blk_pct, stl_pct, drb_pct, pf_per100
+            """SELECT player_id, mp, blk_pct, stl_pct, drb_pct, pf_per100,
+                      usg_pct, ast_pct, orb_pct, tov_pct, ts_pct
            FROM obt_player_season WHERE season = ? AND season_complete""",
             [year],
         )
@@ -55,14 +70,7 @@ def box_features(con, year, ids, weight):
         .set_index("player_id")
         .reindex(ids)
     )
-    result = pd.DataFrame(index=ids)
-    for col in BOX:
-        x = raw[col]
-        avg = np.average(x[x.notna()], weights=weight[x.notna()])
-        x = (x.fillna(avg) - avg) * raw.mp.fillna(0) / (raw.mp.fillna(0) + 200)
-        x -= np.average(x, weights=weight)
-        result[col] = x / max(np.sqrt(np.average(x**2, weights=weight)), 1e-8)
-    return result
+    return standardize(raw, BOX, defense).join(standardize(raw, OFF_BOX, off))
 
 
 def seasons(con):
@@ -96,7 +104,8 @@ def seasons(con):
             team_poss=team_poss,
             ranking_eligible=v1.ranking_eligible(off, defense, team_poss),
             history_change=history.def_rapm - players.def_rapm,
-        ).join(box_features(con, year, ids, defense))
+            history_off_change=history.off_rapm - players.off_rapm,
+        ).join(box_features(con, year, ids, off, defense))
         matched = shots.match(con, year)
         attempts = matched[matched.game_id.isin(stints.game_id) & matched.stint_number.notna()]
         alpha = signals.prior_alpha(losses, year)
@@ -135,14 +144,26 @@ def memory_value(totals, ids):
     return aligned.numerator / (aligned.denominator + 5000)
 
 
-def calibrate(gram, rhs):
-    """Dos ridge independientes. A es el bloque de B anterior a la columna de memoria."""
-    result = {}
-    for name, columns in FEATURES.items():
+class Calibration:
+    """Acumula las transiciones de un lado. Cada ridge se resuelve desde sus propias columnas."""
+
+    def __init__(self, columns):
+        self.columns = columns
+        self.gram = np.zeros((len(columns), len(columns)))
+        self.rhs = np.zeros(len(columns))
+
+    def update(self, data, design, residual):
+        x = np.column_stack([within(data, col) for col in design.T])
+        self.gram += x.T @ (data.weight[:, None] * x)
+        self.rhs += x.T @ (data.weight * residual)
+
+    def fit(self, columns):
+        # A usa el bloque de B anterior a la memoria, con su propia resolución.
         k = len(columns)
-        beta = np.linalg.solve(gram[:k, :k] + ALPHA * np.eye(k), rhs[:k])
-        result[name] = pd.Series(beta, index=columns)
-    return result
+        if self.columns[:k] != columns:
+            raise ValueError("Las variables no coinciden con el diseño acumulado")
+        beta = np.linalg.solve(self.gram[:k, :k] + ALPHA * np.eye(k), self.rhs[:k])
+        return pd.Series(beta, index=columns)
 
 
 def evaluate(origin, data, coefficients, target, rows):
@@ -151,12 +172,15 @@ def evaluate(origin, data, coefficients, target, rows):
     impact = v1._aligned(origin.players, ids, (-1.0, -0.5)).to_numpy().T.ravel()
     prediction = data.x[:, :2] @ origin.base + data.x[:, 2:] @ impact
     residual = within(data, data.y - prediction)
-    defense = data.x[:, 2 + len(ids) :]
-    design = defense @ origin.players[B].reindex(ids).fillna(0).to_numpy()
+    # El diseño de RAPM ya codifica +1 para el atacante y −1 para el defensor.
+    offense = data.x[:, 2 : 2 + len(ids)] @ origin.players[OFF].reindex(ids).fillna(0).to_numpy()
+    defense = data.x[:, 2 + len(ids) :] @ origin.players[B].reindex(ids).fillna(0).to_numpy()
     if coefficients is not None:
-        estimates = {"v1": prediction}
-        for model, beta in coefficients.items():
-            estimates[model] = prediction + design[:, : len(beta)] @ beta.to_numpy()
+        correction = offense @ coefficients["off"].to_numpy()
+        estimates = {"v1": prediction, "off": prediction + correction}
+        for model, columns in DEFENSE_FEATURES.items():
+            estimates[model] = prediction + defense[:, : len(columns)] @ coefficients[model].to_numpy()
+            estimates[f"off_{model}"] = estimates[model] + correction
         for model, values in estimates.items():
             _, margin = informed.errors(data, slice(None), values)
             rows.append(
@@ -169,29 +193,31 @@ def evaluate(origin, data, coefficients, target, rows):
                     "margin_sse": margin,
                 }
             )
-    return residual, design
+    return residual, offense, defense
 
 
 def measure(inputs, playoffs):
     """Evalúa cada destino con su origen congelado antes de incorporar la regular recién terminada."""
     closings, temporal, rows = {}, {}, []
     memory = pd.DataFrame(columns=["numerator", "denominator"], dtype=float)
-    gram = np.zeros((len(B), len(B)))
-    rhs = np.zeros(len(B))
+    attack_fit = Calibration(OFF)
+    defense_fit = Calibration(B)
     for closing, data in inputs:
         year = closing.year
         if year != 1997 + len(closings):
             raise ValueError("Se necesita una regular consecutiva por año desde 1997")
         if closings:
-            residual, design = evaluate(closings[year - 1], data, temporal.get(year - 1), "next_regular", rows)
-            x = np.column_stack([within(data, col) for col in design.T])
-            gram += x.T @ (data.weight[:, None] * x)
-            rhs += x.T @ (data.weight * residual)
+            residual, offense, defense = evaluate(
+                closings[year - 1], data, temporal.get(year - 1), "next_regular", rows
+            )
+            # Ambos lados explican el mismo error de v1, sin corregir primero el otro lado.
+            attack_fit.update(data, offense, residual)
+            defense_fit.update(data, defense, residual)
             memory = memory.add(memory_terms(data, residual), fill_value=0)
         players = closing.players.assign(memory=memory_value(memory, closing.players.index))
         closings[year] = Closing(year, players, closing.base)
         if year >= FIRST_VALIDATION:
-            temporal[year] = calibrate(gram, rhs)
+            temporal[year] = {"A": defense_fit.fit(A), "B": defense_fit.fit(B), "off": attack_fit.fit(OFF)}
             evaluate(closings[year], playoffs(year), temporal[year], "playoffs", rows)
     return Study(closings, temporal, pd.DataFrame(rows))
 
@@ -204,8 +230,10 @@ def publication(result):
         frame = players.assign(
             season=year, season_type="regular", player_id=players.index, model_version=DEFENSE_VERSION
         )
-        for model, beta in result.published.items():
-            defense = players.def_rapm + players[beta.index] @ beta
+        offense = players.off_rapm + players[OFF] @ result.published["off"]
+        frame["off_corrected"] = offense - np.average(offense, weights=players.off_poss)
+        for model, columns in DEFENSE_FEATURES.items():
+            defense = players.def_rapm + players[columns] @ result.published[model]
             frame[f"def_{model.lower()}"] = defense - np.average(defense, weights=players.def_poss)
         frames.append(frame[list(DEFENSE.columns)])
     return DEFENSE.validate(pd.concat(frames, ignore_index=True))
@@ -225,7 +253,7 @@ def compare(scores):
         margin_sse = pivot["margin_sse"]
         base = within_sse["v1"].to_numpy()
         margin = margin_sse["v1"].to_numpy()
-        for model in FEATURES:
+        for model in within_sse.columns.drop("v1"):
             new = within_sse[model].to_numpy()
             delta = 100 * (new[ix].sum(1) / base[ix].sum(1) - 1)
             other = margin_sse[model].to_numpy()

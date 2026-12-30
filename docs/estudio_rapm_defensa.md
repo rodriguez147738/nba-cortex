@@ -1,6 +1,6 @@
-# T-57 · Valoración defensiva de cierre, 1997–2026
+# T-57 y T-58 · Valoración de ataque y defensa al cierre, 1997–2026
 
-Se publican dos estimaciones retrospectivas de la defensa por 100 posesiones.
+Se publican un ataque corregido y dos estimaciones retrospectivas de la defensa por 100 posesiones.
 **A** sirve para valorar la temporada de cara a los premios. **B** añade memoria
 defensiva para las fichas y como referencia previa al interpretar una serie.
 La unidad de observación sigue siendo la temporada regular de un jugador.
@@ -22,7 +22,7 @@ de 1997 y de 2026 siguen teniendo jugadores y estilos distintos.
 **La tabla publicada es retrospectiva.** Solo los coeficientes pueden incorporar
 información posterior al cierre valorado. La prueba temporal se calcula aparte.
 El comando `python -m src.ml.rapm_defense` reproduce la tabla, imprime los coeficientes
-y muestra la validación. Véase el [contrato de T-57](contratos_ml.md#t-57--rapm-defensivo-de-cierre).
+y muestra la validación. Véase el [contrato de T-57 y T-58](contratos_ml.md#t-57-y-t-58--rapm-de-cierre).
 
 ## Qué conoce el modelo en cada cierre
 
@@ -85,12 +85,12 @@ Se empieza en cero, sin descuento por antigüedad ni estandarización. Un valor 
 indica que con ese defensor el rival anotó menos de lo previsto. Al ajustar s → s+1
 se conserva la memoria disponible en s. Los resultados de s+1 se incorporan después.
 
-## Ajuste y comprobación
+## Ajustes defensivos de T-57
 
 Se estima una ridge por variante, con todas sus columnas simultáneamente y penalización
 50.000 hacia corrección cero. Se suman los valores del quinteto defensor con signo
 negativo. Se centra cada predictor y el residuo de v1 dentro del partido por equipo
-atacante, ponderando por posesiones. Se corrige solo la defensa. Al publicar se resta
+atacante, ponderando por posesiones. En T-57 se corrige solo la defensa. Al publicar se resta
 la media de cada defensa por temporada ponderada por posesiones defensivas de toda la
 liga, antes de filtrar por participación. El centrado mantiene el orden de los jugadores.
 
@@ -131,28 +131,108 @@ al cambiar los quintetos dentro de un partido. El margen conserva las diferencia
 entre equipos. La auditoría encontró que por cada punto de margen previsto por v1 se
 observaban 0,71 en la regular siguiente y 0,83 en playoffs. Aumentar la valoración
 de los buenos defensores puede ampliar diferencias entre equipos que v1 ya exagera.
-La mejora individual es pequeña y en playoffs no resulta concluyente.
+Con el ataque de v1 la mejora individual es pequeña y en playoffs no resulta concluyente.
+
+## Corrección ofensiva de T-58
+
+Un punto anotado vale lo mismo que uno evitado. El problema al sumar ataque y
+defensa era la diferencia entre sus escalas estimadas. Según la auditoría de la
+PR #32, con coeficientes comunes se confirman 1,11 [1,06, 1,15] puntos por cada
+punto de ataque de v1 y 1,01 [0,96, 1,06] por cada punto de defensa B. El
+desequilibrio estimado es del 10 % [4 %, 15 %]. El 13 % del estudio anterior
+correspondía a la ventana de cinco transiciones.
+
+El ataque de v1 se quedaba corto con los grandes atacantes, infravaloraba a los
+bases y sobrevaloraba a los pívots. En estos últimos el error de la defensa de v1
+compensaba parte del sesgo. Al corregir solo la defensa la diferencia se hizo
+más visible.
+
+### Cálculo
+
+Una ridge independiente de las defensas ajusta las siete variables ofensivas a la
+vez con penalización 50.000. Predice el mismo residuo de v1 que A y B. El cambio
+histórico se calcula restando el ataque de v1 al del ajuste histórico ya estimado
+en T-57. Las cinco tasas se atenúan por minutos igual que las defensivas, con
+media y desviación ponderadas por posesiones de ataque.
+
+| Variable | Coeficiente común de la corrección |
+|---|---:|
+| Ataque v1, `off_rapm` | −0,1808 |
+| Cambio histórico de ataque | 1,2966 |
+| Uso, `usg_pct` | 0,2723 |
+| Asistencias, `ast_pct` | 0,3820 |
+| Rebote ofensivo, `orb_pct` | −0,0436 |
+| Pérdidas, `tov_pct` | −0,0703 |
+| Acierto verdadero, `ts_pct` | 0,1339 |
+
+Se suman las variables de los cinco atacantes con signo positivo y se centran
+por equipo atacante y partido con peso por posesiones. A cada jugador se le suma
+la corrección al ataque original. La publicación resta después la media de ataque
+de su temporada ponderada por posesiones ofensivas de toda la liga. La desviación
+típica entre elegibles varía entre 2,0645 y 2,6151. Un jugador ausente en origen
+recibe −1 en ataque y corrección cero al evaluar.
+
+### Validación temporal de T-58 frente a v1
+
+Se mantienen los destinos, el corte temporal, el centrado para publicación y el
+remuestreo de T-57. Las tres filas usan el mismo ataque corregido.
+
+| Defensa | Error dentro del partido en regular siguiente, % [IC95] | En playoffs, % [IC95] | Cambio del RMSE del margen en playoffs, puntos [IC95] |
+|---|---:|---:|---:|
+| v1 | −0,0108 [−0,0163, −0,0057] | −0,0108 [−0,0241, +0,0010] | +0,0580 [+0,0240, +0,0892] |
+| A | −0,0319 [−0,0399, −0,0241] | −0,0219 [−0,0405, −0,0021] | +0,0767 [+0,0275, +0,1256] |
+| B | −0,0364 [−0,0450, −0,0283] | −0,0263 [−0,0468, −0,0055] | +0,0919 [+0,0317, +0,1530] |
+
+Con A y B mejora la comparación entre quintetos de un mismo partido en ambas
+fases. El error del margen aumenta en las tres combinaciones. Estas valoraciones
+quedan fuera de la estimación de fuerza de equipo y del simulador.
+
+### Sesgo por posición
+
+La auditoría de Claude estimó el error residual en el impacto total por 100
+posesiones. Un valor positivo indica infravaloración. Para este diagnóstico
+se excluyeron del ajuste la transición evaluada y sus dos vecinas. El resto
+puede incluir años posteriores. La validación temporal de la tabla anterior
+usa exclusivamente el pasado.
+
+| Valoración y destino | Bases | Pívots |
+|---|---:|---:|
+| v1 completo, regular siguiente | +0,49 | −0,08 |
+| Ataque de v1 + B, regular siguiente | +0,69 | −0,71 |
+| Ataque corregido + B, regular siguiente | +0,29 | −0,44 |
+| Ataque corregido + B, playoffs | +1,36 | −1,51 |
+
+La corrección reduce la distancia en regular. En playoffs el sesgo sigue siendo
+importante. Comparar dentro de una posición es más fiable que entre posiciones.
+La posición sirve para diagnosticar el error y no interviene en la valoración.
 
 ## Decisiones de uso
 
 | Uso | Decisión |
 |---|---|
-| Fichas | B, con un decimal, incertidumbre y v1 como referencia. |
+| Fichas | Ataque corregido y defensa B, con un decimal, incertidumbre y v1 como referencia. |
+| Ranking histórico de impacto | Ataque corregido + B. Se descarta el ranking provisional con ataque de v1 + B. |
 | DPOY · T-21 | A desde 1997. Antes se mantiene el índice estadístico por falta de quintetos. |
-| MVP · T-20 | Combinar la defensa A con el ataque de v1 tras recalibrarlo en T-20. |
-| Importancia por serie · T-22 | Usar B como referencia previa y contrastar el orden con v1. Medir lo ocurrido en todos los partidos y tramos de la serie. |
+| MVP · T-20 | Ataque corregido + defensa A. La calibración queda resuelta en T-58. |
+| Importancia por serie · T-22 | Ataque corregido + B como referencia previa. Mostrar el orden también con v1 completo y dentro de cada posición. |
 | Simulador | Se mantiene sin cambios y no consume esta tabla. |
 
 Los premios valoran la temporada. La memoria añade errores de campañas anteriores
-y cambia el primer puesto entre A y B en 7 de 30 temporadas. Para el MVP, la
-auditoría estima que cada punto de ataque previsto por v1 se confirma en 1,11
-[1,06, 1,15], frente a 0,98 [0,93, 1,03] de defensa B. Sumarlos directamente
-daría a la defensa cerca de un 13 % de peso de más. La recalibración queda para T-20.
+y cambia el primer puesto defensivo entre A y B en 7 de 30 temporadas. En T-22
+manda lo observado en todos los partidos y tramos de la serie. Las valoraciones
+son tasas por 100 posesiones, así que hay que tener en cuenta las posesiones que
+jugó cada jugador en la serie. La referencia previa debe pesar menos en el primer
+y segundo año de carrera.
 
 ## Límites
 
-- El error individual ronda ±1,7 puntos por 100 posesiones. Medio punto de diferencia
-  es un empate práctico. En 2026, Wembanyama encabeza las tres estimaciones. Frente
+- El impacto total compara con la media en pista de cada temporada. No permite
+  estimar el nivel de una liga frente a otra. El z-score mide lo excepcional que
+  fue alguien respecto a los elegibles de su liga y depende de lo igualada que estuviera.
+- El error defensivo individual ronda ±1,7 puntos por 100 posesiones. Medio punto
+  de diferencia es un empate práctico. En impacto total el primer puesto histórico
+  es incierto. Conviene presentar grupos de jugadores con resultados similares.
+  En 2026, Wembanyama encabeza las tres estimaciones defensivas. Frente
   a +5,6 de v1, la lectura prudente de los estudios defensivos es entre +7 y +9.
 - La memoria empieza en cero en 1997. Los primeros cierres disponen de menos historia.
   También son menos fiables los jugadores de primer y segundo año.
@@ -165,4 +245,5 @@ daría a la defensa cerca de un 13 % de peso de más. La recalibración queda pa
   la contribución del equipo en una serie.
 - La validación no es independiente. Se eligieron las señales y la calibración común
   con estas mismas temporadas. Los casos de Gobert y Wembanyama motivaron la exploración
-  de la memoria. La primera prueba limpia será la de 2026-27 cuando termine.
+  de la memoria. Claude probó cinco correcciones del ataque en estas temporadas.
+  La primera prueba limpia será la de 2026-27 cuando termine.
