@@ -236,7 +236,7 @@ COMBINED_METRICS = pa.DataFrameSchema(
 )
 
 
-DEFENSE_VERSION = "rapm-defense-v1"
+DEFENSE_VERSION = "rapm-defense-v2"
 
 DEFENSE = pa.DataFrameSchema(
     {
@@ -247,6 +247,7 @@ DEFENSE = pa.DataFrameSchema(
         "def_rapm": pa.Column(float),
         "def_a": pa.Column(float),
         "def_b": pa.Column(float),
+        "off_corrected": pa.Column(float),
         "off_poss": pa.Column(int, pa.Check.ge(0)),
         "def_poss": pa.Column(int, pa.Check.ge(0)),
         "team_poss": pa.Column(float, pa.Check.gt(0)),
@@ -257,6 +258,7 @@ DEFENSE = pa.DataFrameSchema(
         pa.Check(lambda d: _centered(d, "off") and _centered(d, "def")),
         pa.Check(lambda d: _centered(d.assign(def_rapm=d.def_a), "def")),
         pa.Check(lambda d: _centered(d.assign(def_rapm=d.def_b), "def")),
+        pa.Check(lambda d: _centered(d.assign(off_rapm=d.off_corrected), "off")),
         pa.Check(lambda d: d.groupby("season").team_poss.nunique().eq(1).all()),
         pa.Check(lambda d: d.ranking_eligible == ((d.off_poss + d.def_poss) / 2 >= COMBINED_RANKING_SHARE * d.team_poss)),
     ],
