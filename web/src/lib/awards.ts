@@ -21,6 +21,11 @@ export const ROY_OFFICIAL_SINCE = 1953
 export const ROY_NOTE = 'La NBA entrega el ROY desde 1952-53: los de antes son los que recoge '
   + 'Basketball-Reference.'
 
+/** El único elegido para un All-Star sin jugar esa temporada: ya retirado, cuenta para el último equipo que tuvo. */
+export const RETIRED_ALL_STAR = { season: 1992, player_id: 'johnsma02' }
+export const RETIRED_ALL_STAR_NOTE = 'Magic Johnson fue al All-Star de 1992 ya retirado, sin jugar esa temporada: cuenta para '
+  + 'los Lakers, su último equipo.'
+
 /** Las listas de /selections, que se ven temporada a temporada: los quintetos y el All-Star. */
 export type SelectionKind = SeasonSelections['kind']
 

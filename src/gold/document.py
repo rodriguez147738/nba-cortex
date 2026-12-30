@@ -129,7 +129,8 @@ TABLES = {
                            "tiro, posición, bio, premios, salario y playoffs (`po_*`: las mismas estadísticas de jugador que en "
                            "regular; la distribución de tiro por distancia, los tiros asistidos, los minutos por posición y el +/- "
                            "en pista son solo de temporada regular; el +/- en pista de playoffs está en "
-                           "`fact_player_playoff_on_off`). "
+                           "`fact_player_playoff_on_off`; `triple_doubles` también es solo de temporada regular, y los de "
+                           "playoffs los cuenta la API en los box scores). "
                            "Para entrenar: `season_complete AND qualified_500_min` (en la temporada en curso los "
                            "premios son NULL).")),
     "obt_team_season": ("1 fila por equipo y temporada regular", "season, team_abbr",

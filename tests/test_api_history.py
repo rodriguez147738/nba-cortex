@@ -212,8 +212,8 @@ def test_the_line_without_minutes_is_the_one_left_out(tmp_path):
 def doubles(tmp_path_factory):
     """Ana, en 2016: 6 partidos y 5 box scores. En la temporada en curso, un partido en sus totales y dos box scores."""
     games = [_game(f"002150060{i}", 2016, day=i) for i in range(1, 6)]
-    playoffs = [_game(f"004150060{i}", 2016, "playoffs", day=i) for i in (1, 2)]
-    data = {"dim_season": DATA["dim_season"], "dim_player": DATA["dim_player"], "fact_game": [*games, *playoffs, *CURRENT],
+    playoffs, before = [_game(f"004150060{i}", 2016, "playoffs", day=i) for i in (1, 2)], _game("0029800001", 1999)
+    data = {"dim_season": DATA["dim_season"], "dim_player": DATA["dim_player"], "fact_game": [before, *games, *playoffs, *CURRENT],
             "fact_team_season": DATA["fact_team_season"],
             "fact_player_season": [
                 _row("ana01", 2016, "HOM", 6, 60, trb=40, triple_doubles=7), _row("ana01", 1999, "HOM", 3, 30),
@@ -223,6 +223,7 @@ def doubles(tmp_path_factory):
                 _row("bea01", 2016, "HOM", 1, 10, total=False, stint=1, trb=10, triple_doubles=1),
                 _row("bea01", 2016, "AWY", 1, 10, total=False, stint=2, trb=10, triple_doubles=0)],
             "fact_player_game": [
+                _box(before, "ana01", pts=10, ast=10),                   # aún no se registraban los rebotes: no cuenta
                 _box(games[0], "ana01", pts=10, trb=10, ast=10),
                 _box(games[1], "ana01", pts=9, trb=9, ast=0, stl=10, blk=10),
                 _box(games[2], "ana01", pts=30, trb=9, ast=9),           # ninguno
@@ -238,7 +239,7 @@ def doubles(tmp_path_factory):
 def test_double_doubles_are_counted_in_the_box_scores(doubles):
     page = get(doubles, "/career-leaders/regular/double_doubles")
     # Ana: dos en 2016, con dos partidos en duda (uno sin box score y otro sin rebotes), y uno en la temporada en curso (el
-    # segundo box score aún no está en sus totales). De 1999, cuando no se registraban los rebotes, no falta nada
+    # segundo box score aún no está en sus totales). De 1999, cuando no se registraban los rebotes, no cuenta ni falta nada
     assert lines(page, "player_name", "value", "g", "games_missing") == [("Ana", 3, 10, 2), ("Bea", 2, 2, 0)]
     assert page["since"] == 2016
     # en una temporada: cuántos, no un promedio, y sin mínimo de partidos; la que está en curso, no

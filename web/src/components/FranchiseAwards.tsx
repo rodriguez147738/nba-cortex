@@ -1,5 +1,6 @@
 import type { FranchiseDetail } from '../api/types.gen'
-import { AWARD_CODES, ROY_NOTE, ROY_OFFICIAL_SINCE, SELECTION_KINDS, SELECTION_NAMES, type SelectionKind } from '../lib/awards'
+import { AWARD_CODES, RETIRED_ALL_STAR, RETIRED_ALL_STAR_NOTE, ROY_NOTE, ROY_OFFICIAL_SINCE, SELECTION_KINDS, SELECTION_NAMES,
+  type SelectionKind } from '../lib/awards'
 import { awardedPlayers, winSeasons, type AwardedPlayer } from '../lib/franchises'
 import { awardLabel, lineupLabel } from '../lib/labels'
 import { PlayerLink, SeasonList } from './links'
@@ -33,13 +34,16 @@ export function FranchiseAwards({ f }: { f: FranchiseDetail }) {
   if (f.awards.length === 0) return <p className="status empty">Ningún jugador ganó un premio con este equipo.</p>
   const shared = f.awards.some((a) => a.teams.length > 1)
   const oldRoy = f.awards.some((a) => a.kind === 'roy' && a.season < ROY_OFFICIAL_SINCE)
+  const retired = f.awards.some((a) => a.kind === 'all_star' && a.season === RETIRED_ALL_STAR.season
+    && a.player_id === RETIRED_ALL_STAR.player_id)
   return (
     <>
       <p className="section-note">
         Lo que ganaron sus jugadores en las temporadas en las que jugaron con el equipo.
         {shared && ' Con dos equipos entre paréntesis: jugó con los dos esa temporada y el premio, que es de la temporada '
           + 'entera, cuenta para ambos.'}
-        {' '}El MVP de las Finales y el All-Star cuentan solo para el equipo con el que jugaba en ese momento.
+        {' '}El MVP de las Finales y el All-Star cuentan solo para el equipo en el que estaba en ese momento.
+        {retired && ` ${RETIRED_ALL_STAR_NOTE}`}
         {oldRoy && ` ${ROY_NOTE}`}
       </p>
       {awards.length > 0 && (

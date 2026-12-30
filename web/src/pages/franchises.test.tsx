@@ -118,8 +118,22 @@ describe('equipos', () => {
       ['Russell Westbrook', '2', '1', '1', '', '2012-13, 2015-16'], ['Shai Gilgeous-Alexander', '1', '1', '', '', '2024-25'],
       ['Gary Payton', '1', '', '', '1', '2002-03 (SEA y MIL)']])
     expect(cells(bodyRows(screen.getByRole('table', { name: 'All-Star' }))[0])).toEqual(['Gary Payton', '1', '2002-03'])
-    expect(screen.getByText(/Con dos equipos entre paréntesis/)).toBeInTheDocument()
+    expect(screen.getByText(/Con dos equipos entre paréntesis/)).not.toHaveTextContent(/Magic Johnson/)
     expect(screen.queryByRole('region', { name: 'DPOY' })).toBeNull()
+  })
+
+  it('el All-Star de 1992 de Magic Johnson, ya retirado', async () => {
+    mockApi({ '/franchises/LAL': { ...detail, awards: [award(1992, 'all_star', 'johnsma02', 'Magic Johnson', { teams: ['LAL'] })] } })
+    renderAt('/equipos/LAL?ver=premios')
+    expect(await screen.findByText(/All-Star de 1992 ya retirado, sin jugar esa temporada: cuenta para los Lakers/)).toBeInTheDocument()
+  })
+
+  it('jugó los playoffs, pero nadie hizo un triple-doble en ellos', async () => {
+    mockApi({ '/franchises/OKC': detail, '/franchises/OKC/leaders/playoffs/triple_doubles?limit=50&offset=0':
+      { ...page('triple_doubles', []), season_type: 'playoffs', since: 1951 } })
+    renderAt('/equipos/OKC?ver=lideres&fase=playoffs&stat=triple_doubles')
+    // no faltan datos: es que no hay ninguno
+    expect(await screen.findByText('No consta ningún jugador con esta estadística.')).toBeInTheDocument()
   })
 
   it('un equipo sin premios, uno que no existe y una abreviatura que no lo es', async () => {

@@ -4,7 +4,8 @@ y triples-dobles de cada jugador, en cada temporada y equipo.
 En los box scores de antes de 1980 faltan partidos (casi todos, de antes de 1960) y después, los de algún jugador suelto; y
 hasta los años setenta hay partidos sin los rebotes o las asistencias de alguien. Por eso cada cuenta lleva la de sus
 partidos dudosos (`<cuenta>_missing`): los que no tienen box score y, en los dobles-dobles y triples-dobles, aquellos en los
-que lo que no se apuntó podría completarlos. En estos, solo desde que se registran los rebotes (1951).
+que lo que no se apuntó podría completarlos. Estos dos solo se cuentan desde que se registran los rebotes (1951): antes son 0,
+también los de puntos y asistencias que constan (Dick McGuire tiene dos en 1950).
 
 Se cuentan equipo a equipo, y nunca más partidos que los de sus totales: en la temporada en curso los box scores llegan más
 lejos, y los de Don Henriksen con Rochester en 1955 no tapan los 14 de Baltimore, que se anularon. La excepción es quien
@@ -35,10 +36,11 @@ def _sums() -> str:
 def _columns() -> str:
     columns = []
     for name in COUNTS:
+        value = f"coalesce(t.{name}, 0) - coalesce(o.{name}, 0)"
         missing = f"greatest(s.g - coalesce(t.n, 0), 0) + coalesce(t.{name}_doubt, 0) - coalesce(o.{name}_doubt, 0)"
         if name != "wins":
-            missing = f"CASE WHEN s.trb IS NULL THEN 0 ELSE {missing} END"
-        columns += [f"coalesce(t.{name}, 0) - coalesce(o.{name}, 0) AS {name}", f"{missing} AS {name}_missing"]
+            value, missing = (f"CASE WHEN s.trb IS NULL THEN 0 ELSE {sql} END" for sql in (value, missing))
+        columns += [f"{value} AS {name}", f"{missing} AS {name}_missing"]
     return ", ".join(columns)
 
 

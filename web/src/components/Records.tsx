@@ -11,6 +11,9 @@ import { PlayerLink, SeasonLink, TeamLink } from './links'
 import { Pager } from './Pager'
 import { StatTable, type Column } from './StatTable'
 
+/** Vale igual si nadie lo ha hecho (los triples-dobles de Toronto en playoffs) que si no se registraba. */
+const NOBODY = 'No consta ningún jugador con esta estadística.'
+
 interface CardProps {
   scope: Scope
   stat: HistoryStat
@@ -35,7 +38,7 @@ function RecordCard({ scope, stat, records, tied, href }: CardProps) {
           </li>
         ))}
       </ol>
-      {records.length === 0 && <p className="record-tied">No hay datos de esta estadística.</p>}
+      {records.length === 0 && <p className="record-tied">{NOBODY}</p>}
       {tied > 0 && <p className="record-tied">{tiedNote(scope, stat, tied)}</p>}
       <Link className="more" to={href}
         aria-label={`Ver la lista completa de ${label.toLowerCase()}`}>Ver la lista completa</Link>
@@ -160,7 +163,7 @@ interface TableProps {
 /** Una página de la lista completa de una estadística. */
 export function RecordTable({ scope, stat, page, offset, caption, href }: TableProps) {
   const table = { caption, hideCaption: true, rowKey: recordKey, sortable: false }
-  if (page.total === 0) return <p className="status empty">No hay datos de esta estadística.</p>
+  if (page.total === 0) return <p className="status empty">{NOBODY}</p>
   if (page.items.length === 0) {
     return (
       <p className="status empty">

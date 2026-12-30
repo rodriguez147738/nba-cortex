@@ -697,8 +697,8 @@ def test_career_wins_never_exceed_the_games_with_box_score(client, season_type):
 
 
 def test_box_score_counts_fit_the_season_and_the_official_triple_doubles(gold):
-    """Lo contado y lo dudoso nunca pasan de los partidos jugados, y desde 1997 no hay dudas. Los triples-dobles contados
-    son los oficiales desde 1962, menos uno arriba o abajo en 17 casos (Magic Johnson, 1988: 13 en los box scores y 12
+    """Lo contado y lo dudoso nunca pasan de los partidos jugados, desde 1997 no hay dudas y hasta 1950, sin rebotes, no se
+    cuentan dobles-dobles ni triples-dobles (tres constan con puntos y asistencias). Los triples-dobles contados son los oficiales desde 1962, menos uno arriba o abajo en 17 casos (Magic Johnson, 1988: 13 en los box scores y 12
     oficiales)."""
     from src.api.box_counts import COUNTS, box_counts_by
 
@@ -710,6 +710,10 @@ def test_box_score_counts_fit_the_season_and_the_official_triple_doubles(gold):
             JOIN fact_player_season s USING (player_id, season)
             WHERE s.season_type = ? AND s.is_season_total AND ({too_many} OR (s.season >= 1997 AND ({doubt})))""",
             [season_type] * 3).fetchall() == [], season_type
+        early = gold.execute(f"""
+            SELECT sum(wins) > 0, sum(double_doubles), sum(triple_doubles), sum(double_doubles_missing + triple_doubles_missing)
+            FROM ({box_counts_by('season', 'season < 1951')})""", [season_type] * 2).fetchall()
+        assert early == [(True, 0, 0, 0)], season_type
     differences = gold.execute(f"""
         SELECT b.triple_doubles - s.triple_doubles FROM ({box_counts_by('player_id, season')}) b
         JOIN fact_player_season s USING (player_id, season)
