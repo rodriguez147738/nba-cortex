@@ -26,6 +26,7 @@ from src.api.routes import (
     award_winners,
     career_leaders,
     draft,
+    franchises,
     game_highs,
     games,
     leaders,
@@ -61,7 +62,7 @@ def create_app(gold_db: Path | None = None, ml_dir: Path | None = None) -> FastA
                   description="API de solo lectura sobre Gold. Contrato: docs/contratos_api.md")
     origins = [o.strip() for o in os.environ.get("NBA_CORTEX_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET"], allow_headers=["*"])
-    for module in (seasons, games, players, teams, playoffs, odds, leaders, career_leaders, season_highs,
+    for module in (seasons, games, players, teams, franchises, playoffs, odds, leaders, career_leaders, season_highs,
                    game_highs, draft, award_winners, selections):
         app.include_router(module.router, prefix=PREFIX)
 

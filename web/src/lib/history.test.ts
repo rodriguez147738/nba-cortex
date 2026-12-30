@@ -89,16 +89,17 @@ describe('cómo se leen', () => {
   })
 
   it('las notas: desde cuándo se registra, el mínimo de partidos y lo que falta', () => {
-    expect(careerNote('regular', 'stl', 1974)).toBe('Se registran desde la temporada 1973-74.')
-    expect(careerNote('regular', 'pts', 1947)).toBe('')
-    expect(careerNote('regular', 'pts', null)).toBe('')
-    expect(careerNote('regular', 'wins', 1947)).toMatch(/le puede faltar alguna victoria/)
-    expect(seasonNote('playoffs', 'stl', 1974)).toBe('Mínimo para entrar: 4 partidos. Se registran desde la temporada 1973-74.')
-    expect(seasonNote('regular', 'pts', 1947)).toMatch(/55 partidos en las temporadas de 82.*45.*42.*30.*65 %/)
-    // los triples-dobles de temporada regular son el recuento oficial: no les falta ninguno
-    expect(careerNote('regular', 'triple_doubles', 1951)).toMatch(/^Un triple-doble es llegar a 10 o más en tres .* 1950-51, la primera con rebotes\.$/)
-    expect(careerNote('playoffs', 'triple_doubles', 1951)).toMatch(/«Sin datos»/)
-    expect(seasonNote('regular', 'double_doubles', 1951)).toMatch(/^Un doble-doble es llegar a 10 o más en dos .*«Sin datos».*entra al acabar\.$/)
+    const since = (year: number | null, ...missing: (number | null)[]) => ({ since: year, items: missing.map((m) => ({ games_missing: m })) })
+    expect(careerNote('stl', since(1974))).toBe('Se registran desde la temporada 1973-74.')
+    expect(careerNote('pts', since(1947))).toBe('')
+    expect(careerNote('pts', since(null))).toBe('')
+    expect(careerNote('wins', since(1947, 0))).toMatch(/le puede faltar alguna victoria/)
+    expect(seasonNote('playoffs', 'stl', since(1974))).toBe('Mínimo para entrar: 4 partidos. Se registran desde la temporada 1973-74.')
+    expect(seasonNote('regular', 'pts', since(1947))).toMatch(/55 partidos en las temporadas de 82.*45.*42.*30.*65 %/)
+    // la nota de «Sin datos», solo si sale esa columna: a alguno de la página le falta algo
+    expect(careerNote('triple_doubles', since(1951, null, null))).toMatch(/^Un triple-doble es llegar a 10 o más en tres .* 1950-51, la primera con rebotes\.$/)
+    expect(careerNote('triple_doubles', since(1951, 0, 5))).toMatch(/«Sin datos»/)
+    expect(seasonNote('regular', 'double_doubles', since(1951, 3))).toMatch(/^Un doble-doble es llegar a 10 o más en dos .*«Sin datos».*entra al acabar\.$/)
     expect(gameNote('regular', 'pts', 1955)).toMatch(/antes de la temporada 1954-55 .*Joe Fulks/)
     // los 63 puntos fueron en temporada regular
     expect(gameNote('playoffs', 'pts', 1954)).toMatch(/antes de la temporada 1953-54 .*puede faltar alguna marca\.$/)

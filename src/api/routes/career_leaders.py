@@ -44,24 +44,32 @@ TOP = 5  # los que salen de cada estadística en el resumen
 SeasonType = Annotated[Literal["regular", "playoffs"], Path(description="Temporada regular o playoffs")]
 
 
-def _ranked(stats: list[str], season_type: str) -> tuple[str, list[Any]]:
+# Solo lo que hizo con una franquicia, con cualquiera de sus nombres: las filas de sus equipos, y no la total (parámetro:
+# `franchise_id`)
+WITH_FRANCHISE = "(season, team_abbr) IN (SELECT (season, team_abbr) FROM dim_team_season WHERE franchise_id = ?)"
+
+
+def _ranked(stats: list[str], season_type: str, franchise_id: int | None) -> tuple[str, list[Any]]:
     """SQL, con sus parámetros, de `ranked`: una fila por estadística y jugador que tenga algo de ella, con su puesto."""
     boxed = [s for s in stats if s in counted(season_type)]
     sums = "".join(f", CAST(sum({(TOTALS | COUNTS)[s]}) AS DOUBLE) AS {s}" for s in stats if s not in boxed)
-    params: list[Any] = [season_type]
+    franchise = [] if franchise_id is None else [franchise_id]
+    which = f"s.stint > 0 AND {WITH_FRANCHISE}" if franchise else "s.is_season_total"
+    params: list[Any] = [season_type, *franchise]
     source, missing = "careers", "NULL"
     if boxed:
         # el cruce, con las carreras ya sumadas: DuckDB 2.0.1 falla al ordenar por sumas hechas sobre un cruce
         # (`CAREER_QUERY` de players.py)
         columns = ", ".join(f"b.{s}, b.{s}_missing" for s in boxed)
-        source = f"(SELECT c.*, {columns} FROM careers c JOIN ({box_counts_by('player_id')}) b USING (player_id))"
-        params += [season_type, season_type]
+        counts = box_counts_by("player_id", WITH_FRANCHISE if franchise else "true")
+        source = f"(SELECT c.*, {columns} FROM careers c JOIN ({counts}) b USING (player_id))"
+        params += [season_type, season_type, *franchise]
         missing = f"CASE v.stat {' '.join(f"WHEN '{s}' THEN v.{s}_missing" for s in boxed)} END"
     return f"""
         WITH careers AS MATERIALIZED (
             SELECT s.player_id, CAST(sum(s.g) AS BIGINT) AS games, count(*) AS n_seasons,
                    min(s.season) AS first_season, max(s.season) AS last_season{sums}
-            FROM fact_player_season s WHERE s.season_type = ? AND s.is_season_total GROUP BY s.player_id
+            FROM fact_player_season s WHERE s.season_type = ? AND {which} GROUP BY s.player_id
         ), ranked AS (
             SELECT v.stat, RANK() OVER (PARTITION BY v.stat ORDER BY v.value DESC) AS rank,
                    row_number() OVER (PARTITION BY v.stat ORDER BY v.value DESC, p.player_name, v.player_id) AS position,
@@ -83,10 +91,11 @@ def first_seasons(db: duckdb.DuckDBPyConnection, stats: list[str], season_type: 
                 [season_type])[0]
 
 
-def _leaders(db: duckdb.DuckDBPyConnection, stats: list[str], season_type: str, limit: int,
-             offset: int = 0) -> list[dict[str, Any]]:
-    """Una página de la clasificación de cada estadística, en el orden de `stats`."""
-    base, params = _ranked(stats, season_type)
+def leaders(db: duckdb.DuckDBPyConnection, stats: list[str], season_type: str, limit: int, offset: int = 0,
+            franchise_id: int | None = None) -> list[dict[str, Any]]:
+    """Una página de la clasificación de cada estadística, en el orden de `stats`: de toda la carrera o, con `franchise_id`,
+    solo de lo que hizo cada uno con esa franquicia."""
+    base, params = _ranked(stats, season_type, franchise_id)
     since = first_seasons(db, stats, season_type)
     pages = {s: {"stat": s, "season_type": season_type, "since": since[s], "total": 0, "tied_after": 0, "items": []}
              for s in stats}
@@ -104,7 +113,7 @@ def _leaders(db: duckdb.DuckDBPyConnection, stats: list[str], season_type: str, 
 @router.get("/career-leaders/{season_type}", response_model=CareerLeadersSummary)
 def career_leaders_summary(season_type: SeasonType, db: Db):
     """Los cinco primeros de la historia en cada estadística, en una sola petición."""
-    return {"season_type": season_type, "stats": _leaders(db, STATS, season_type, TOP)}
+    return {"season_type": season_type, "stats": leaders(db, STATS, season_type, TOP)}
 
 
 @router.get("/career-leaders/{season_type}/{stat}", response_model=CareerLeadersPage)
@@ -114,4 +123,4 @@ def career_leaders(season_type: SeasonType,
     """Clasificación histórica de una estadística: el total de toda la carrera en ese tipo de temporada. Los empatados
     comparten puesto. En `wins`, `double_doubles` y los `triple_doubles` de playoffs, que se cuentan en los box scores,
     `games_missing` son los partidos del jugador en los que no se sabe: puede tener más."""
-    return _leaders(db, [stat.value], season_type, page.limit, page.offset)[0]
+    return leaders(db, [stat.value], season_type, page.limit, page.offset)[0]

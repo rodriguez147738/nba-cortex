@@ -916,6 +916,25 @@ def test_latest_season_awards_present(gold):
     assert n == 15
 
 
+def test_all_star_team_is_one_he_played_for(gold):
+    """El equipo de cada All-Star es uno de los suyos de esa temporada; solo Magic Johnson (1992) no la jugó."""
+    outside = q(gold, """
+        SELECT a.season, a.player_id, a.team_abbr FROM fact_all_star a
+        WHERE NOT EXISTS (SELECT 1 FROM fact_player_season s WHERE s.season = a.season AND s.player_id = a.player_id
+                          AND s.season_type = 'regular' AND s.stint > 0 AND s.team_abbr = a.team_abbr)""")
+    assert outside == [(1992, "johnsma02", "LAL")]
+    teams = dict(q(gold, """SELECT player_id || a.season, a.team_abbr FROM fact_all_star a
+                            JOIN fact_player_season s USING (season, player_id)
+                            WHERE s.season_type = 'regular' AND s.stint = 0"""))
+    assert len(teams) == 35     # traspasados esa temporada
+    # antes o después de su traspaso; Harden (2022) y Durant (2023), lesionados, aún no habían debutado con su equipo nuevo
+    expected = {"hardeja012022": "PHI", "duranke012023": "PHO",
+                "paytoga012003": "SEA", "mutomdi012001": "ATL", "cartevi012005": "NJN", "couside012017": "SAC",
+                "vucevni012021": "ORL", "hardeja012021": "BRK", "irvinky012023": "DAL", "davisan022025": "DAL",
+                "chambwi011965": "SFW", "scolafr011953": "BLB"}
+    assert {k: teams[k] for k in expected} == expected
+
+
 def test_finals_mvp_one_per_season_from_the_finals(gold):
     """Un MVP de las Finales por temporada desde 1969, con ficha, del equipo campeón; solo Jerry West (1969) es del
     que perdió la final."""

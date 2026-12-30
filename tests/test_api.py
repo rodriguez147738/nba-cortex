@@ -71,7 +71,10 @@ SCHEMA = {
     "fact_finals_mvp": "season BIGINT, player_id VARCHAR, player_name VARCHAR, team_abbr VARCHAR",
     "fact_all_league": "season BIGINT, selection_type VARCHAR, player_id VARCHAR, player_name VARCHAR, "
                        "position VARCHAR, team_number BIGINT",
-    "fact_all_star": "season BIGINT, player_id VARCHAR, player_name VARCHAR, all_star_team VARCHAR, replaced BOOLEAN",
+    "fact_all_star": "season BIGINT, player_id VARCHAR, player_name VARCHAR, all_star_team VARCHAR, replaced BOOLEAN, "
+                     "team_abbr VARCHAR",
+    "dim_franchise": "franchise_id BIGINT, current_abbr VARCHAR, current_name VARCHAR, first_season BIGINT, "
+                     "last_season BIGINT, active BOOLEAN",
     "fact_draft_pick": "season BIGINT, round BIGINT, overall_pick BIGINT, team_abbr VARCHAR, player_id VARCHAR, "
                        "player_name VARCHAR, college VARCHAR",
 }

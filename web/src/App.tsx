@@ -4,6 +4,8 @@ import { Layout } from './components/Layout'
 import { AwardsPage } from './pages/AwardsPage'
 import { DayPage } from './pages/DayPage'
 import { DraftPage } from './pages/DraftPage'
+import { FranchisePage } from './pages/FranchisePage'
+import { FranchisesPage } from './pages/FranchisesPage'
 import { GamePage } from './pages/GamePage'
 import { HistoryPage } from './pages/HistoryPage'
 import { HistoryPhasePage } from './pages/HistoryPhasePage'
@@ -39,6 +41,8 @@ export function AppRoutes() {
         <Route path="premios" element={<AwardsPage />} />
         <Route path="historicos" element={<HistoryPage />} />
         <Route path="historicos/:phase" element={<HistoryPhasePage />} />
+        <Route path="equipos" element={<FranchisesPage />} />
+        <Route path="equipos/:teamAbbr" element={<FranchisePage />} />
         <Route path="buscar" element={<SearchPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

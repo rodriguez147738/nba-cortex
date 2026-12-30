@@ -120,15 +120,66 @@ def build_all_league_teams(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     return df.sort_values(["season", "selection_type", "team_number", "player_id"]).reset_index(drop=True)
 
 
+def all_star_dates_sql() -> str:
+    """Día del All-Star de cada temporada: Wyatt hasta 2023, el calendario de 2024-25 y, desde 2026, los partidos de Eoin.
+    Falta 2024, en la que ningún elegido cambió de equipo."""
+    return f"""
+        SELECT season, max(day) AS day FROM (
+            SELECT CAST(substr(CAST(season_id AS VARCHAR), 2) AS BIGINT) + 1 AS season, CAST(game_date AS DATE) AS day
+            FROM {bronze.wyatt('game')} WHERE season_type IN ('All Star', 'All-Star')
+            UNION ALL
+            SELECT 2025, CAST(substr(CAST(gameDateTimeEst AS VARCHAR), 1, 10) AS DATE)
+            FROM {bronze.eoin('LeagueSchedule24_25')} WHERE gameLabel = 'All-Star Game'
+            UNION ALL
+            SELECT {bronze.season_sql('gameId')}, CAST(gameDateTimeEst AS DATE)
+            FROM {bronze.eoin('Games')} WHERE gameType = 'All-Star Game'
+        ) GROUP BY season"""
+
+
 def build_all_star(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    return con.execute(
+    """Elegidos para el All-Star. `team_abbr` es el equipo con el que estaba cada uno ese día. Un traspasado, el del último
+    partido antes del All-Star que jugó o en el que consta como ausente (Gary Payton, 2003: SEA, y no MIL, adonde llegó
+    después; Kevin Durant, 2023: PHO, con el que aún no había debutado por una lesión); si no constan sus partidos, el primero
+    de la temporada si jugó con él más de los que ese equipo llevaba entonces (Fred Scolari, 1953). Quien no jugó esa
+    temporada, el último que tuvo (Magic Johnson, 1992: LAL). Si no se puede saber el de alguno, para el build."""
+    df = con.execute(
         f"""
-        SELECT season, player_id, player AS player_name, team AS all_star_team, COALESCE(replaced, FALSE) AS replaced
-        FROM {bronze.sumitro('All-Star Selections')}
-        WHERE lg = 'NBA'
-        ORDER BY season, player_id
+        WITH stars AS (
+            SELECT season, player_id, player AS player_name, team AS all_star_team, COALESCE(replaced, FALSE) AS replaced
+            FROM {bronze.sumitro('All-Star Selections')} WHERE lg = 'NBA'
+        ), dates AS ({all_star_dates_sql()}), stints AS (
+            SELECT season, player_id, team_abbr, stint, g, count(*) OVER (PARTITION BY season, player_id) AS n_teams
+            FROM silver_player_seasons WHERE season_type = 'regular' AND NOT (is_season_total AND n_teams > 1)
+        ), only_team AS (SELECT season, player_id, team_abbr FROM stints WHERE n_teams = 1
+        ), last_game AS (
+            SELECT g.season, g.player_id, arg_max(g.team_abbr, g.game_date) AS team_abbr
+            FROM (SELECT season, season_type, player_id, team_abbr, game_date FROM silver_player_games
+                  UNION ALL SELECT season, season_type, player_id, team_abbr, game_date FROM silver_player_game_absences) g
+            JOIN dates d ON d.season = g.season AND g.game_date < d.day
+            WHERE g.season_type = 'regular' GROUP BY g.season, g.player_id
+        ), first_team AS (
+            SELECT s.season, s.player_id, s.team_abbr FROM stints s JOIN dates d ON d.season = s.season
+            WHERE s.n_teams > 1 AND s.stint = 1
+              AND s.g > (SELECT count(*) FROM silver_team_games t WHERE t.season = s.season AND t.team_abbr = s.team_abbr
+                         AND t.season_type = 'regular' AND t.game_date < d.day)
+        ), before AS (
+            SELECT a.season, a.player_id, arg_max(s.team_abbr, s.season * 100 + s.stint) AS team_abbr
+            FROM stars a JOIN stints s ON s.player_id = a.player_id AND s.season < a.season
+            WHERE NOT EXISTS (SELECT 1 FROM stints x WHERE x.season = a.season AND x.player_id = a.player_id)
+            GROUP BY a.season, a.player_id
+        )
+        SELECT a.season, a.player_id, a.player_name, a.all_star_team, a.replaced,
+               COALESCE(o.team_abbr, l.team_abbr, f.team_abbr, b.team_abbr) AS team_abbr
+        FROM stars a
+        LEFT JOIN only_team o USING (season, player_id) LEFT JOIN last_game l USING (season, player_id)
+        LEFT JOIN first_team f USING (season, player_id) LEFT JOIN before b USING (season, player_id)
+        ORDER BY a.season, a.player_id
         """
     ).df()
+    unknown = df[df["team_abbr"].isna()]
+    if not unknown.empty:
+        raise ValueError("All-Star sin equipo: " + ", ".join(f"{r.season} {r.player_id}" for r in unknown.itertuples()))
+    return df
 
 
 def build_draft_picks(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:

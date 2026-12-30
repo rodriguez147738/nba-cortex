@@ -115,7 +115,9 @@ TABLES = {
                         ("MVP de las Finales (BBRef, que no recoge su votación). `team_abbr`: el equipo con el que jugó "
                          "la final, el campeón salvo Jerry West en 1969 (LAL la perdió).")),
     "fact_all_league": ("1 fila por jugador seleccionado", "season, selection_type, team_number, player_id", "All-NBA, All-Defense y All-Rookie (1º, 2º y 3º quinteto)."),
-    "fact_all_star": ("1 fila por selección All-Star", "season, player_id", ""),
+    "fact_all_star": ("1 fila por selección All-Star", "season, player_id",
+                      ("`team_abbr`: el equipo con el que jugaba el día del All-Star (Gary Payton, 2003: SEA; Kevin Durant, 2023: PHO, aunque aún no había debutado); el de Magic Johnson "
+                       "en 1992, ya retirado, es el último que tuvo (LAL). `all_star_team`: con qué equipo del All-Star.")),
     "fact_draft_pick": ("1 fila por elección del draft",
                         "season, overall_pick; si overall_pick es NULL: season, COALESCE(round, -1), player_name",
                         ("BBRef no numera parte de las elecciones de 1947-1949 y 1952-1953 (`overall_pick` NULL; "

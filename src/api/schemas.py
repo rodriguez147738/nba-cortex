@@ -443,6 +443,77 @@ class TeamSeasonDetail(BaseModel):
     series: list[TeamSeries]
 
 
+# --- franquicias ----------------------------------------------------------------------------------------------------
+# todo lo que puede ganar un jugador en la página de una franquicia, en el orden de cada temporada: AwardCode y SelectionKind
+AwardKind = Literal["mvp", "finals_mvp", "dpoy", "roy", "smoy", "mip", "clutch_poy", "all_nba", "all_defense", "all_rookie",
+                    "all_star"]
+
+
+class FranchiseName(BaseModel):
+    """Un nombre y las temporadas seguidas en las que lo llevó."""
+    team_abbr: str
+    team_name: str
+    first_season: int
+    last_season: int
+
+
+class Franchise(BaseModel):
+    """Una franquicia con toda su historia, también la de antes de cambiar de ciudad o de nombre."""
+    franchise_id: int
+    team_abbr: str  # la actual o, si desapareció, la última
+    team_name: str
+    active: bool
+    names: list[FranchiseName]  # los que ha tenido, del primero al actual
+    first_season: int
+    last_season: int
+    n_seasons: int
+    n_playoffs: int  # temporadas en las que jugó los playoffs
+    championships: list[int]  # temporadas en las que ganó el título
+    # temporadas en las que ganó la final de conferencia (hasta 1970, la ronda anterior a la final): las mismas en las que
+    # jugó la final
+    conference_titles: list[int]
+    w: int | None  # de todas sus temporadas regulares, con la temporada en curso tal y como esté
+    l: int | None
+    win_pct: float | None
+    playoff_w: int | None  # partidos de playoffs ganados y perdidos; null si nunca los jugó
+    playoff_l: int | None
+
+
+class FranchiseSeason(BaseModel):
+    season: int
+    team_abbr: str
+    team_name: str
+    season_complete: bool
+    conference: str | None
+    division: str | None
+    conference_rank: int | None
+    division_rank: int | None
+    league_rank: int | None
+    w: int | None
+    l: int | None
+    win_pct: float | None
+    playoff_w: int | None
+    playoff_l: int | None
+    played_play_in: bool | None
+    last_series: TeamSeries | None  # la última que jugó en los playoffs: hasta dónde llegó; null si no los jugó
+
+
+class FranchiseAward(BaseModel):
+    season: int
+    kind: AwardKind
+    team_number: int | None  # el quinteto: 1, 2 o 3; null en los premios y el All-Star
+    player_id: str
+    player_name: str
+    # con quién lo ganó. Los que se votan por la temporada regular, todos sus equipos de esa temporada (Mutombo, mejor defensor
+    # de 2001: ATL y PHI, y sale en las dos franquicias); el MVP de las Finales y el All-Star, el equipo con el que estaba
+    teams: list[str]
+
+
+class FranchiseDetail(Franchise):
+    seasons: list[FranchiseSeason]  # de la más reciente a la primera, como los premios
+    awards: list[FranchiseAward]
+
+
 # --- playoffs -------------------------------------------------------------------------------------------------------
 class SeriesGame(BaseModel):
     game_id: str

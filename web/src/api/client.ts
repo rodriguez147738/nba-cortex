@@ -87,6 +87,12 @@ export const endpoints = {
   players: (q: string, limit = 50, offset = 0) => apiPath('/players', { q, limit, offset }),
   player: (playerId: string) => `/players/${id(playerId)}`,
   team: (teamAbbr: string, season: number) => `/teams/${id(teamAbbr)}/${season}`,
+  franchises: () => '/franchises',
+  franchise: (teamAbbr: string) => `/franchises/${id(teamAbbr)}`,
+  // los cinco primeros de la franquicia en cada estadística y la lista de una
+  franchiseSummary: (teamAbbr: string, phase: Phase) => `/franchises/${id(teamAbbr)}/leaders/${phase}`,
+  franchiseLeaders: (teamAbbr: string, phase: Phase, stat: HistoryStat, limit: number, offset: number) =>
+    apiPath(`/franchises/${id(teamAbbr)}/leaders/${phase}/${stat}`, { limit, offset }),
   playoffs: (season: number) => `/playoffs/${season}`,
   seriesPlayers: (seriesId: string) => `/playoffs/series/${id(seriesId)}/players`,
   // sin `fromGame`, desde el inicio de los playoffs

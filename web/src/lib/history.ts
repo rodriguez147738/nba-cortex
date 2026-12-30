@@ -107,6 +107,9 @@ export function hasStat(scope: Scope, stat: string | null): stat is HistoryStat 
   return SCOPE_STATS[scope].groups.some((g) => (g.stats as string[]).includes(stat ?? ''))
 }
 
+/** Filas de cada página de una lista completa */
+export const RECORDS_PER_PAGE = 50
+
 export interface HistoryQuery {
   scope: Scope
   /** Sin estadística, los cinco primeros de todas */
@@ -156,31 +159,41 @@ export function tiedNote(scope: Scope, stat: HistoryStat, tied: number): string 
 }
 
 const FIRST_SEASON = 1947
+/** Desde esta temporada tenemos el box score de todos los partidos */
+const ALL_BOX_SCORES = 1980
 
-/** Qué es, desde cuándo se cuenta y, si sale de los box scores, qué falta (src/api/box_counts.py). */
-function doublesNote(phase: Phase, stat: HistoryStat, since: number | null): string {
+type Page = { since: number | null; items: { games_missing: number | null }[] }
+
+/** Qué es, desde cuándo se cuenta y, si a alguno de la página le faltan partidos, por qué (src/api/box_counts.py). */
+function doublesNote(stat: HistoryStat, { since, items }: Page, first = FIRST_SEASON): string {
   const triple = stat === 'triple_doubles'
   const what = `Un ${triple ? 'triple-doble' : 'doble-doble'} es llegar a 10 o más en ${triple ? 'tres' : 'dos'} de estas cinco: `
     + 'puntos, rebotes, asistencias, robos y tapones.'
-  const from = since === null ? '' : ` Se cuentan desde la temporada ${seasonLabel(since)}, la primera con rebotes.`
-  // los de temporada regular son el recuento oficial
-  return what + from + (triple && phase === 'regular' ? '' : ' En algunos partidos antiguos no constan los rebotes o las '
+  const from = since === null || since <= first ? '' : ` Se cuentan desde la temporada ${seasonLabel(since)}, la primera con rebotes.`
+  // con la columna «Sin datos» de la tabla, que sale en los mismos casos
+  return what + from + (!items.some((i) => i.games_missing) ? '' : ' En algunos partidos antiguos no constan los rebotes o las '
     + 'asistencias: «Sin datos» son los partidos en los que no sabemos si lo hizo.')
 }
 
-/** Lo que hay que saber de un total de carrera: desde cuándo se registra y, en las victorias, qué falta. */
-export function careerNote(phase: Phase, stat: HistoryStat, since: number | null): string {
-  if (isDoubles(stat)) return doublesNote(phase, stat, since)
+/**
+ * Lo que hay que saber de un total de carrera: desde cuándo se registra y, en las victorias, qué falta. En los de una
+ * franquicia, `first` es su primera temporada: no hace falta explicar lo que pasaba antes.
+ */
+export function careerNote(stat: HistoryStat, page: Page, first = FIRST_SEASON): string {
+  const { since } = page
+  if (isDoubles(stat)) return doublesNote(stat, page, first)
   if (stat === 'wins') {
+    if (first >= ALL_BOX_SCORES) return 'Partidos ganados de los que jugó.'
     return 'Partidos ganados de los que jugó. De antes de 1980 no tenemos el box score de todos los partidos: a quien jugó '
       + 'entonces le puede faltar alguna victoria.'
   }
-  return since !== null && since > FIRST_SEASON ? `Se registran desde la temporada ${seasonLabel(since)}.` : ''
+  return since !== null && since > first ? `Se registran desde la temporada ${seasonLabel(since)}.` : ''
 }
 
 /** Lo que hay que saber de un promedio: el mínimo de partidos (src/api/routes/season_highs.py) y desde cuándo se registra. */
-export function seasonNote(phase: Phase, stat: HistoryStat, since: number | null): string {
-  if (isDoubles(stat)) return doublesNote(phase, stat, since) + (phase === 'regular' ? ' La temporada en curso entra al acabar.' : '')
+export function seasonNote(phase: Phase, stat: HistoryStat, page: Page): string {
+  const { since } = page
+  if (isDoubles(stat)) return doublesNote(stat, page) + (phase === 'regular' ? ' La temporada en curso entra al acabar.' : '')
   const minimum = phase === 'playoffs' ? 'Mínimo para entrar: 4 partidos.'
     : 'Mínimo para entrar: 55 partidos en las temporadas de 82, y menos en las más cortas (45 en 2019-20 y 2020-21, 42 en '
       + '2011-12, 30 en 1998-99 y el 65 % de los partidos hasta 1966-67). La temporada en curso entra al acabar.'

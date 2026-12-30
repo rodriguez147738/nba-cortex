@@ -26,7 +26,7 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 | `fact_award_vote` | 1 fila por votado, premio y temporada | `season, award, player_id` | 3,426 | MVP, ROY, DPOY, SMOY, MIP y Clutch, con cuota de voto y ganador. |
 | `fact_finals_mvp` | 1 fila por temporada (1969+) | `season` | 58 | MVP de las Finales (BBRef, que no recoge su votación). `team_abbr`: el equipo con el que jugó la final, el campeón salvo Jerry West en 1969 (LAL la perdió). |
 | `fact_all_league` | 1 fila por jugador seleccionado | `season, selection_type, team_number, player_id` | 2,099 | All-NBA, All-Defense y All-Rookie (1º, 2º y 3º quinteto). |
-| `fact_all_star` | 1 fila por selección All-Star | `season, player_id` | 1,850 |  |
+| `fact_all_star` | 1 fila por selección All-Star | `season, player_id` | 1,850 | `team_abbr`: el equipo con el que jugaba el día del All-Star (Gary Payton, 2003: SEA; Kevin Durant, 2023: PHO, aunque aún no había debutado); el de Magic Johnson en 1992, ya retirado, es el último que tuvo (LAL). `all_star_team`: con qué equipo del All-Star. |
 | `fact_draft_pick` | 1 fila por elección del draft | `season, overall_pick; si overall_pick es NULL: season, COALESCE(round, -1), player_name` | 8,443 | BBRef no numera parte de las elecciones de 1947-1949 y 1952-1953 (`overall_pick` NULL; en 17 tampoco consta la ronda). 1950 y 1951 sí están numeradas. |
 | `fact_salary` | 1 fila por contrato y temporada (1991+) | `—` | 17,517 | Antes de 2023 no hay equipo; `player_id` cruzado por nombre. |
 | `fact_payroll` | 1 fila por equipo y temporada (1991+) | `season, team_abbr` | 1,056 | Masa salarial (y ajustada por inflación hasta 2022). |
@@ -107,7 +107,7 @@ Convenciones: `season` = año de cierre · `season_type` ∈ {regular, playoffs,
 
 ### `fact_all_star`
 
-`season` bigint, `player_id` varchar, `player_name` varchar, `all_star_team` varchar, `replaced` boolean
+`season` bigint, `player_id` varchar, `player_name` varchar, `all_star_team` varchar, `replaced` boolean, `team_abbr` varchar
 
 ### `fact_draft_pick`
 

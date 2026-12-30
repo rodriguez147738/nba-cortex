@@ -454,6 +454,17 @@ ALL_LEAGUE_TEAMS = DataFrameSchema(
     },
 )
 
+ALL_STAR = DataFrameSchema(
+    {
+        "season": Column(int, Check.in_range(1951, LAST_COMPLETE_SEASON + 1)),
+        "player_id": Column(str),
+        "player_name": Column(str),
+        "all_star_team": Column(str),
+        "team_abbr": Column(str, Check.str_length(3, 3)),
+    },
+    unique=["season", "player_id"],
+)
+
 PLAYER_SALARIES = DataFrameSchema(
     {
         "season": Column(int, Check.in_range(1991, LAST_COMPLETE_SEASON + 1)),

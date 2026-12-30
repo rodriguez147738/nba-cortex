@@ -1361,6 +1361,38 @@ main.container {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
 }
 
+/* --- equipos ------------------------------------------------------------------------------------------------- */
+/* los nombres que tuvo una franquicia, debajo del actual */
+.former-names {
+  display: block;
+  max-width: 34em;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: normal;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.award-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.award-list li + li {
+  margin-top: 4px;
+}
+
+/* las temporadas de un premio: pueden ser muchas, en varias líneas */
+.award-seasons {
+  display: block;
+  min-width: 14em;
+  white-space: normal;
+}
+
 .record-value {
   text-align: right;
   font-variant-numeric: tabular-nums;

@@ -859,3 +859,75 @@ def test_game_highs_complete_since(gold):
             if stat == "fg2a" and threes_since[season_type] > 1980:
                 first = max(first, threes_since[season_type])
             assert first == since, (stat, season_type)
+
+
+# --- franquicias ----------------------------------------------------------------------------------------------------
+def test_franchises_share_every_title(client, gold):
+    franchises = get(client, "/franchises")
+    assert [f["active"] for f in franchises] == [True] * 30 + [False] * 15
+    for key, depth in (("championships", 0), ("conference_titles", 1)):
+        winners = gold.execute("SELECT season FROM fact_playoff_series WHERE depth_from_finals = ? ORDER BY 1", [depth]).fetchall()
+        assert sorted(s for f in franchises for s in f[key]) == [s for s, in winners], key
+    titles = {f["team_abbr"]: len(f["championships"]) for f in franchises}
+    assert {a: titles[a] for a in ("BOS", "LAL", "GSW", "CHI", "SAS", "DET", "PHI", "OKC", "ATL", "SAC", "BLB")} == {
+        "BOS": 18, "LAL": 17, "GSW": 7, "CHI": 6, "SAS": 5, "DET": 3, "PHI": 3, "OKC": 2, "ATL": 1, "SAC": 1, "BLB": 1}
+    names = {f["team_abbr"]: [n["team_name"] for n in f["names"]] for f in franchises}
+    assert names["GSW"] == ["Philadelphia Warriors", "San Francisco Warriors", "Golden State Warriors"]
+    assert names["CHO"] == ["Charlotte Hornets", "Charlotte Bobcats", "Charlotte Hornets"]      # sin equipo en 2003 y 2004
+
+
+def test_franchise_seasons_agree_with_each_team_page(client):
+    thunder = get(client, "/franchises/SEA")
+    assert (thunder["team_abbr"], len(thunder["seasons"])) == ("OKC", thunder["n_seasons"])
+    for season, abbr in ((2025, "OKC"), (2005, "SEA"), (1979, "SEA"), (1968, "SEA")):
+        line = next(s for s in thunder["seasons"] if s["season"] == season)
+        team = get(client, f"/teams/{abbr}/{season}")
+        assert (line["team_abbr"], line["w"], line["l"]) == (abbr, team["regular"]["w"], team["regular"]["l"])
+        assert line["last_series"] == (team["series"][-1] if team["series"] else None)
+
+
+def test_every_award_is_in_the_franchises_of_its_teams(client, gold):
+    """Cada premio, quinteto y All-Star sale en todas las franquicias de sus equipos, y en ninguna otra."""
+    found: dict[tuple, set[str]] = {}
+    teams: dict[tuple, list[str]] = {}
+    franchise_of = dict(gold.execute("""SELECT DISTINCT t.team_abbr, f.current_abbr
+                                        FROM dim_team_season t JOIN dim_franchise f USING (franchise_id)""").fetchall())
+    for f in get(client, "/franchises"):
+        for a in get(client, f"/franchises/{f['team_abbr']}")["awards"]:
+            key = (a["season"], a["kind"], a["team_number"], a["player_id"])
+            assert f["team_abbr"] not in found.setdefault(key, set()), key
+            found[key].add(f["team_abbr"])
+            teams[key] = a["teams"]
+    assert all(found[k] == {franchise_of[t] for t in teams[k]} for k in found)
+    total = gold.execute("""SELECT (SELECT count(*) FROM fact_award_vote WHERE winner) + (SELECT count(*) FROM fact_finals_mvp)
+                            + (SELECT count(*) FROM fact_all_league) + (SELECT count(*) FROM fact_all_star)""").fetchone()[0]
+    assert len(found) == total
+    assert found[2001, "dpoy", None, "mutomdi01"] == {"ATL", "PHI"} and found[2001, "all_star", None, "mutomdi01"] == {"ATL"}
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("LAL/leaders/regular/pts", [("Kobe Bryant", 33643), ("Jerry West", 25192), ("Kareem Abdul-Jabbar", 24176)]),
+    ("CHI/leaders/regular/pts", [("Michael Jordan", 29277), ("Scottie Pippen", 15123), ("Bob Love", 12623)]),
+    ("OKC/leaders/regular/ast", [("Gary Payton", 7384), ("Russell Westbrook", 6897), ("Nate McMillan", 4893)]),
+    ("LAL/leaders/playoffs/ast", [("Magic Johnson", 2346), ("Kobe Bryant", 1040), ("Jerry West", 970)]),
+    ("SAS/leaders/regular/wins", [("Tim Duncan", 1001)]),
+])
+def test_franchise_leaders(client, url, expected):
+    items = get(client, f"/franchises/{url}?limit={len(expected)}")["items"]
+    assert [(i["player_name"], i["value"]) for i in items] == expected
+
+
+@pytest.mark.parametrize("season_type", PHASES)
+def test_franchise_totals_add_up_to_the_career(gold, season_type):
+    """Lo que hizo cada jugador con cada franquicia suma su carrera, en los totales y en lo que se cuenta en los box scores."""
+    from src.api.routes.career_leaders import STATS, leaders
+
+    everyone = 10_000
+    added: dict[tuple[str, str], float] = {}
+    for key, in gold.execute("SELECT franchise_id FROM dim_franchise").fetchall():
+        for page in leaders(gold, STATS, season_type, everyone, franchise_id=key):
+            for i in page["items"]:
+                added[page["stat"], i["player_id"]] = added.get((page["stat"], i["player_id"]), 0) + i["value"]
+    career = {(p["stat"], i["player_id"]): i["value"] for p in leaders(gold, STATS, season_type, everyone) for i in p["items"]}
+    assert {k: (v, career.get(k)) for k, v in added.items() if v != career.get(k)} == {}
+    assert added.keys() == career.keys()

@@ -17,7 +17,9 @@ from __future__ import annotations
 # no los cuentan. En 1948 hubo dos más y en 1950 otro, sin box score
 TIEBREAKERS = "'0024900563', '0025500289', '0025500290', '0025600289', '0025600290'"
 # De cada cuenta, cuándo suma un partido y cuándo no se sabe. `tens`: en cuántas de las cinco (puntos, rebotes, asistencias,
-# robos y tapones) llegó a 10; `blank`: cuántas de las tres primeras no constan (robos y tapones no se apuntaban hasta 1974)
+# robos y tapones) llegó a 10; `blank`: cuántas de las tres primeras no constan. Los robos y los tapones que no constan (no se
+# registraban hasta 1974, y hasta 1983 faltan en muchos partidos) no hacen dudoso un partido: casi nunca llegan a 10, y
+# avisar de todos taparía los que sí lo son
 COUNTS = {
     "wins": ("win", "false"),
     "double_doubles": ("tens >= 2", "tens < 2 AND tens + blank >= 2"),
@@ -83,7 +85,7 @@ def counted(season_type: str) -> tuple[str, ...]:
     return tuple(c for c in COUNTS if not (c == "triple_doubles" and season_type == "regular"))
 
 
-def box_counts_by(keys: str) -> str:
-    """SQL de las cuentas sumadas por `keys` (columnas de `BOX_COUNTS`, nunca del cliente)."""
+def box_counts_by(keys: str, where: str = "true") -> str:
+    """SQL de las cuentas sumadas por `keys`, solo de las filas de `where` (columnas de `BOX_COUNTS`, nunca del cliente)."""
     sums = ", ".join(f"CAST(sum({c}) AS DOUBLE) AS {c}, sum({c}_missing) AS {c}_missing" for c in COUNTS)
-    return f"SELECT {keys}, {sums} FROM ({BOX_COUNTS}) GROUP BY {keys}"
+    return f"SELECT {keys}, {sums} FROM ({BOX_COUNTS}) WHERE {where} GROUP BY {keys}"
