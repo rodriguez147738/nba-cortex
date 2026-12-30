@@ -32,7 +32,7 @@ from src.silver.games import (
 )
 from src.silver.absences import classify
 from src.silver.awards import build_finals_mvp, season_from_label
-from src.silver.player_seasons import _per100_rename, mark_season_totals
+from src.silver.player_seasons import PCT_0_100, _per100_rename, finalize, mark_season_totals
 from src.silver.schemas import (
     FINALS_MVP, FINALS_MVP_SINCE, TEAM_GAMES, _is_competition_ranking, _rank_follows_win_pct, validate,
 )
@@ -1304,6 +1304,15 @@ def test_in_file_order_keeps_csv_rows_in_order(tmp_path):
     assert con.execute("SELECT current_setting('preserve_insertion_order')").fetchone()[0] is False
 
 
+def test_triple_doubles_need_rebounds():
+    """La fuente da 0 triples-dobles también hasta 1950, cuando no se registraban los rebotes: ahí no se sabe."""
+    rows = pd.DataFrame({"season": [1949, 2017], "player_id": ["mikange01", "westbru01"], "team_abbr": ["MNL", "OKC"],
+                         "is_season_total": True, "n_teams": 1, "stint": 1, "trb": [None, 864], "triple_doubles": [0, 42],
+                         **dict.fromkeys(PCT_0_100)})
+    out = finalize(rows, "regular")
+    assert pd.isna(out["triple_doubles"][0]) and out["triple_doubles"][1] == 42
+
+
 def test_player_seasons_schema_checks_team_order():
     import pandera
 
@@ -1312,7 +1321,7 @@ def test_player_seasons_schema_checks_team_order():
     base = {"season": [2025] * 3, "season_type": ["regular"] * 3, "lg": ["NBA"] * 3, "player_id": ["x01"] * 3,
             "team_abbr": ["TOT", "BRK", "GSW"], "is_season_total": [True, False, False], "n_teams": [2, 1, 1]}
     ok = pd.DataFrame({**base, "stint": [0, 1, 2]}).astype({"stint": "int64", "n_teams": "int64"})
-    for column in ("g", "pts"):
+    for column in ("g", "pts", "triple_doubles"):
         ok[column] = pd.array([None] * 3, dtype="Int64")
     for column in ("mp", "fg_pct", "fg3_pct", "ft_pct", "ts_pct", "usg_pct", "trb_pct", "ast_pct"):
         ok[column] = float("nan")

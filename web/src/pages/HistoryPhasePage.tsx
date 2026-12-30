@@ -11,7 +11,7 @@ import { PlayerLink, SeasonLink, TeamLink } from '../components/links'
 import { Pager } from '../components/Pager'
 import { StatTable, type Column } from '../components/StatTable'
 import { day, int, seasonLabel } from '../lib/format'
-import { careerNote, gameNote, HISTORY_STATS, isPhase, phaseLabel, readHistoryQuery, recordKey, recordValue,
+import { careerNote, gameNote, HISTORY_STATS, isDoubles, isPhase, phaseLabel, readHistoryQuery, recordKey, recordValue,
   SCOPE_STATS, seasonNote, tiedNote, whereLabel, type HistoryRecord, type HistoryStat, type Phase, type Scope }
   from '../lib/history'
 import { to } from '../lib/routes'
@@ -43,7 +43,7 @@ function RecordCard({ phase, scope, stat, records, tied }: CardProps) {
         ))}
       </ol>
       {records.length === 0 && <p className="record-tied">No hay datos de esta estadística.</p>}
-      {tied > 0 && <p className="record-tied">{tiedNote(scope, tied)}</p>}
+      {tied > 0 && <p className="record-tied">{tiedNote(scope, stat, tied)}</p>}
       <Link className="more" to={to.history(phase, { scope, stat })}
         aria-label={`Ver la lista completa de ${label.toLowerCase()}`}>Ver la lista completa</Link>
     </section>
@@ -52,7 +52,8 @@ function RecordCard({ phase, scope, stat, records, tied }: CardProps) {
 
 const TOP_FIVES: Record<Scope, string> = {
   career: 'Los cinco primeros de la historia en cada estadística, con el total de su carrera.',
-  season: 'Los cinco mejores promedios por partido de la historia en una temporada, de cada estadística.',
+  season: 'Los cinco mejores promedios por partido de la historia en una temporada, de cada estadística. De triples-dobles '
+    + 'y dobles-dobles, los que más hicieron.',
   game: 'Las cinco mejores marcas de la historia en un solo partido, de cada estadística.',
 }
 
@@ -101,6 +102,13 @@ function leadColumns<R extends HistoryRecord>(scope: Scope, stat: HistoryStat, v
   ]
 }
 
+/** Solo sale si a alguno de la página le falta algo. */
+function missingColumn<R extends CareerLeader | SeasonHigh>(stat: HistoryStat): Column<R> {
+  const unknown = stat === 'wins' ? 'si ganó' : `si hizo un ${stat === 'triple_doubles' ? 'triple-doble' : 'doble-doble'}`
+  return { key: 'missing', label: 'Sin datos', title: `Partidos que jugó y de los que no consta ${unknown}`, numeric: true,
+    value: (r) => r.games_missing || null, render: (r) => (r.games_missing ? int(r.games_missing) : '') }
+}
+
 function careerColumns(stat: HistoryStat): Column<CareerLeader>[] {
   const games: Column<CareerLeader> = {
     key: 'g', label: 'PJ', title: 'Partidos jugados', numeric: true, value: (l) => l.g, render: (l) => int(l.g),
@@ -109,8 +117,7 @@ function careerColumns(stat: HistoryStat): Column<CareerLeader>[] {
     ...leadColumns<CareerLeader>('career', stat, 'Total'),
     // en la lista de partidos jugados sería la misma columna
     ...(stat === 'g' ? [] : [games]),
-    { key: 'missing', label: 'Sin datos', title: 'Partidos que jugó y de los que no consta si ganó', numeric: true,
-      value: (l) => l.games_missing || null, render: (l) => (l.games_missing ? int(l.games_missing) : '') },
+    missingColumn(stat),
     { key: 'seasons', label: 'Temp.', title: 'Temporadas', numeric: true, value: (l) => l.n_seasons },
     { key: 'years', label: 'Años', title: 'Primera y última temporada', value: (l) => l.first_season,
       render: (l) => (l.first_season === l.last_season ? seasonLabel(l.first_season)
@@ -120,11 +127,12 @@ function careerColumns(stat: HistoryStat): Column<CareerLeader>[] {
 
 function seasonColumns(stat: HistoryStat): Column<SeasonHigh>[] {
   return [
-    ...leadColumns<SeasonHigh>('season', stat, 'Promedio'),
+    ...leadColumns<SeasonHigh>('season', stat, isDoubles(stat) ? 'Total' : 'Promedio'),
     { key: 'season', label: 'Temporada', value: (r) => r.season, render: (r) => <SeasonLink season={r.season} /> },
     { key: 'teams', label: 'Equipos', value: (r) => r.teams.join(' '),
       render: (r) => r.teams.map((t, i) => <span key={t}>{i > 0 && ' · '}<TeamLink abbr={t} season={r.season} /></span>) },
     { key: 'g', label: 'PJ', title: 'Partidos jugados', numeric: true, value: (r) => r.g, render: (r) => int(r.g) },
+    missingColumn(stat),
   ]
 }
 
@@ -145,15 +153,19 @@ function gameColumns(stat: HistoryStat): Column<GameHigh>[] {
 function listNote(page: CareerLeadersPage | SeasonHighsPage | GameHighsPage, scope: Scope, phase: Phase,
   stat: HistoryStat): string {
   if ('complete_since' in page) return `Las ${int(page.total)} mejores marcas en un partido. ${gameNote(phase, stat, page.complete_since)}`
-  if (scope === 'season') return `Los ${int(page.total)} mejores promedios de una temporada. ${seasonNote(phase, page.since)}`
-  return `Total de toda su carrera en la NBA y la BAA, sin contar la ABA. ${careerNote(stat, page.since)}`
+  if (scope === 'season') {
+    const what = isDoubles(stat) ? `Las ${int(page.total)} temporadas con más ${HISTORY_STATS[stat].toLowerCase()}`
+      : `Los ${int(page.total)} mejores promedios de una temporada`
+    return `${what}. ${seasonNote(phase, stat, page.since)}`
+  }
+  return `Total de toda su carrera en la NBA y la BAA, sin contar la ABA. ${careerNote(phase, stat, page.since)}`
 }
 
 /** La lista completa de una estadística, de 50 en 50. */
 function RecordList({ phase, scope, stat, offset }: { phase: Phase; scope: Scope; stat: HistoryStat; offset: number }) {
   const navigate = useNavigate()
   const state = useApi<CareerLeadersPage | SeasonHighsPage | GameHighsPage>(endpoints.history(scope, phase, stat, PAGE_SIZE, offset))
-  const label = HISTORY_STATS[stat] + (scope === 'season' ? ' por partido' : '')
+  const label = HISTORY_STATS[stat] + (scope === 'season' && !isDoubles(stat) ? ' por partido' : '')
   const where = whereLabel(scope, phase)
   const table = { caption: `${label} en ${where}`, hideCaption: true, rowKey: recordKey, sortable: false }
   useTitle(`Históricos: ${label.toLowerCase()} en ${where}`)
@@ -197,7 +209,7 @@ function RecordList({ phase, scope, stat, offset }: { phase: Phase; scope: Scope
                 {/* en la última página, las que igualan a la última y no han cabido entre las 500 */}
                 {offset + page.items.length >= page.total && page.tied_after > 0 && (
                   <p className="section-note">
-                    {tiedNote(scope, page.tied_after)} No caben en la lista: a igualdad, entra lo más antiguo.
+                    {tiedNote(scope, stat, page.tied_after)} No caben en la lista: a igualdad, entra lo más antiguo.
                   </p>
                 )}
                 <Pager offset={offset} pageSize={PAGE_SIZE} total={page.total}

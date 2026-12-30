@@ -329,5 +329,8 @@ test('históricos: de la portada a la lista, de carrera, de una temporada y de u
   // la marca lleva a su partido
   await first.getByRole('link', { name: '20 abr 1986' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toContainText('BOS')
+  // los triples-dobles: cuántos en toda la temporada
+  await page.goto('/historicos/regular?en=temporada&stat=triple_doubles')
+  await expect(page.locator('tbody tr').first()).toContainText('Russell Westbrook422016-17OKC81')
   expect(errors).toEqual([])
 })

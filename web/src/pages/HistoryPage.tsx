@@ -55,7 +55,7 @@ const INTRO: Record<Scope, string> = {
   career: 'Los totales de toda una carrera en la NBA y la BAA, desde 1947. Lo jugado en la ABA no cuenta. Los de la '
     + 'temporada en curso pueden ir unos días por detrás de los partidos.',
   season: 'Los mejores promedios por partido de la historia en una temporada de la NBA o la BAA, desde 1947 hasta la '
-    + 'última terminada.',
+    + 'última terminada. De triples-dobles y dobles-dobles, los que más hicieron.',
   game: 'Las mejores marcas de un jugador en un solo partido de la NBA o la BAA, desde 1947 hasta los últimos partidos '
     + 'descargados.',
 }

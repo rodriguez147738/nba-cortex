@@ -615,8 +615,9 @@ class CareerLeader(BaseModel):
     n_seasons: int
     first_season: int
     last_season: int
-    games_missing: int | None = Field(description="Solo en wins: partidos suyos sin box score, en los que no consta si "
-                                                  "ganó (casi todos, de antes de 1960); null en el resto")
+    games_missing: int | None = Field(description="Solo en wins, double_doubles y los triple_doubles de playoffs: partidos "
+                                                  "suyos en los que no se sabe, porque no hay box score o le faltan los "
+                                                  "rebotes o las asistencias (casi todos, de antes de 1970); null en el resto")
 
 
 class CareerLeadersPage(RecordsPage[CareerLeader]):
@@ -632,10 +633,11 @@ class SeasonHigh(BaseModel):
     rank: int
     player_id: str
     player_name: str
-    value: float  # promedio por partido
+    value: float = Field(description="Promedio por partido; en double_doubles y triple_doubles, cuántos hizo")
     season: int
     teams: list[str]  # equipos reales en el orden en que jugó con ellos (BBRef), nunca "TOT"
     g: int
+    games_missing: int | None = Field(description="Como en los de carrera: partidos en los que no se sabe si lo hizo")
 
 
 class SeasonHighsPage(RecordsPage[SeasonHigh]):

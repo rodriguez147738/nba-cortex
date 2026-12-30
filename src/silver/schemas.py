@@ -349,6 +349,8 @@ PLAYER_SEASONS = DataFrameSchema(
         "g": Column("Int64", Check.in_range(0, 90), nullable=True),
         "mp": NONNEG_FLOAT,
         "pts": NONNEG_INT,
+        # recuento oficial, solo de temporada regular
+        "triple_doubles": Column("Int64", Check.in_range(0, 82), nullable=True, coerce=True),
         "fg_pct": PCT(),
         "fg3_pct": PCT(),
         "ft_pct": PCT(),

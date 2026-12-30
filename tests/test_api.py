@@ -45,7 +45,7 @@ SCHEMA = {
                           "g BIGINT, gs BIGINT, "
                           "mp DOUBLE, fg BIGINT, fga BIGINT, fg3 BIGINT, fg3a BIGINT, ft BIGINT, fta BIGINT, "
                           "orb BIGINT, drb BIGINT, trb BIGINT, ast BIGINT, stl BIGINT, blk BIGINT, tov BIGINT, "
-                          "pf BIGINT, pts BIGINT, fg_pct DOUBLE, fg3_pct DOUBLE, "
+                          "pf BIGINT, pts BIGINT, triple_doubles BIGINT, fg_pct DOUBLE, fg3_pct DOUBLE, "
                           "ft_pct DOUBLE, efg_pct DOUBLE, ts_pct DOUBLE, fg3a_rate DOUBLE, fta_rate DOUBLE, "
                           "orb_pct DOUBLE, drb_pct DOUBLE, trb_pct DOUBLE, ast_pct DOUBLE, stl_pct DOUBLE, "
                           "blk_pct DOUBLE, tov_pct DOUBLE, usg_pct DOUBLE, off_rtg DOUBLE, def_rtg DOUBLE, per DOUBLE, "

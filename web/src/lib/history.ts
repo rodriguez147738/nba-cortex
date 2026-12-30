@@ -50,6 +50,8 @@ export const HISTORY_STATS: Record<HistoryStat, string> = {
   blk: 'Tapones',
   tov: 'Pérdidas',
   pf: 'Faltas personales',
+  triple_doubles: 'Triples-dobles',
+  double_doubles: 'Dobles-dobles',
 }
 
 interface ScopeStats<S extends HistoryStat> {
@@ -58,6 +60,10 @@ interface ScopeStats<S extends HistoryStat> {
   /** Las de la portada: el número 1 de cada una */
   headline: S[]
 }
+
+/** No son un promedio ni la marca de un partido, sino cuántos hizo: también en una temporada. */
+const DOUBLES: (CareerStat & SeasonStat)[] = ['triple_doubles', 'double_doubles']
+export const isDoubles = (stat: HistoryStat): boolean => (DOUBLES as HistoryStat[]).includes(stat)
 
 type SharedStat = CareerStat & SeasonStat & GameStat
 const SHOOTING: SharedStat[] = ['fg', 'fg2', 'fg3', 'ft', 'fga', 'fg2a', 'fg3a', 'fta']
@@ -71,18 +77,20 @@ export const SCOPE_STATS: {
       { label: 'Puntos y partidos', stats: ['pts', 'g', 'wins', 'mp'] },
       { label: 'Tiro', stats: SHOOTING },
       { label: 'Rebotes y asistencias', stats: REBOUNDS_ASSISTS },
+      { label: 'Triples-dobles y dobles-dobles', stats: DOUBLES },
       { label: 'Robos, tapones, pérdidas y faltas', stats: ['stl', 'blk', 'tov', 'pf'] },
     ],
-    headline: ['pts', 'trb', 'ast', 'stl', 'blk', 'fg3', 'g', 'wins'],
+    headline: ['pts', 'trb', 'ast', 'stl', 'blk', 'fg3', 'g', 'wins', ...DOUBLES],
   },
   season: {
     groups: [
       { label: 'Puntos y minutos', stats: ['pts', 'mp'] },
       { label: 'Tiro', stats: SHOOTING },
       { label: 'Rebotes y asistencias', stats: REBOUNDS_ASSISTS },
+      { label: 'Triples-dobles y dobles-dobles', stats: DOUBLES },
       { label: 'Robos, tapones, pérdidas y faltas', stats: ['stl', 'blk', 'tov', 'pf'] },
     ],
-    headline: ['pts', 'trb', 'ast', 'stl', 'blk', 'fg3', 'ft', 'mp'],
+    headline: ['pts', 'trb', 'ast', 'stl', 'blk', 'fg3', 'ft', 'mp', ...DOUBLES],
   },
   game: {
     groups: [
@@ -130,24 +138,39 @@ export function recordKey(r: HistoryRecord): string {
  * sus segundos si constan (51:16), por lo mismo; el +/-, con su signo; el resto, enteros.
  */
 export function recordValue(scope: Scope, stat: HistoryStat, value: number): string {
-  if (scope === 'season') return num(value, 2)
+  if (scope === 'season' && !isDoubles(stat)) return num(value, 2)
   if (scope === 'game' && stat === 'mp' && !Number.isInteger(value)) return clock(value)
   return stat === 'plus_minus' ? signed(value, 0) : int(value)
 }
 
 /** Los que empatan con el último y se quedan fuera del corte (a igualdad, los de carrera van por nombre). */
-export function tiedNote(scope: Scope, tied: number): string {
+export function tiedNote(scope: Scope, stat: HistoryStat, tied: number): string {
   if (tied === 0) return ''
   const one = tied === 1
   if (scope === 'career') return one ? 'Otro jugador empata con el último.' : `Otros ${int(tied)} jugadores empatan con el último.`
+  if (scope === 'season' && isDoubles(stat)) {
+    return one ? 'Otra temporada iguala la última.' : `Otras ${int(tied)} temporadas igualan la última.`
+  }
   if (scope === 'season') return one ? 'Otro promedio iguala el último.' : `Otros ${int(tied)} promedios igualan el último.`
   return one ? 'Otra marca iguala la última.' : `Otras ${int(tied)} marcas igualan la última.`
 }
 
 const FIRST_SEASON = 1947
 
+/** Qué es, desde cuándo se cuenta y, si sale de los box scores, qué falta (src/api/box_counts.py). */
+function doublesNote(phase: Phase, stat: HistoryStat, since: number | null): string {
+  const triple = stat === 'triple_doubles'
+  const what = `Un ${triple ? 'triple-doble' : 'doble-doble'} es llegar a 10 o más en ${triple ? 'tres' : 'dos'} de estas cinco: `
+    + 'puntos, rebotes, asistencias, robos y tapones.'
+  const from = since === null ? '' : ` Se cuentan desde la temporada ${seasonLabel(since)}, la primera con rebotes.`
+  // los de temporada regular son el recuento oficial
+  return what + from + (triple && phase === 'regular' ? '' : ' En algunos partidos antiguos no constan los rebotes o las '
+    + 'asistencias: «Sin datos» son los partidos en los que no sabemos si lo hizo.')
+}
+
 /** Lo que hay que saber de un total de carrera: desde cuándo se registra y, en las victorias, qué falta. */
-export function careerNote(stat: HistoryStat, since: number | null): string {
+export function careerNote(phase: Phase, stat: HistoryStat, since: number | null): string {
+  if (isDoubles(stat)) return doublesNote(phase, stat, since)
   if (stat === 'wins') {
     return 'Partidos ganados de los que jugó. De antes de 1980 no tenemos el box score de todos los partidos: a quien jugó '
       + 'entonces le puede faltar alguna victoria.'
@@ -156,7 +179,8 @@ export function careerNote(stat: HistoryStat, since: number | null): string {
 }
 
 /** Lo que hay que saber de un promedio: el mínimo de partidos (src/api/routes/season_highs.py) y desde cuándo se registra. */
-export function seasonNote(phase: Phase, since: number | null): string {
+export function seasonNote(phase: Phase, stat: HistoryStat, since: number | null): string {
+  if (isDoubles(stat)) return doublesNote(phase, stat, since) + (phase === 'regular' ? ' La temporada en curso entra al acabar.' : '')
   const minimum = phase === 'playoffs' ? 'Mínimo para entrar: 4 partidos.'
     : 'Mínimo para entrar: 55 partidos en las temporadas de 82, y menos en las más cortas (45 en 2019-20 y 2020-21, 42 en '
       + '2011-12, 30 en 1998-99 y el 65 % de los partidos hasta 1966-67). La temporada en curso entra al acabar.'

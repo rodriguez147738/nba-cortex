@@ -820,6 +820,19 @@ def test_player_per_game_averages(gold):
     assert q(gold, "SELECT COUNT(*) FROM obt_player_season WHERE po_g IS NULL AND po_pts_per_g IS NOT NULL")[0][0] == 0
 
 
+def test_official_triple_doubles(gold):
+    """Recuento de Basketball-Reference, solo de temporada regular y desde que hay rebotes. El de un traspasado es la suma
+    de sus equipos (Jason Kidd, 2008: NJN y DAL)."""
+    assert q(gold, """SELECT player_id, SUM(triple_doubles) FROM fact_player_season
+                      WHERE is_season_total AND player_id IN ('roberos01', 'johnsma02', 'kiddja01') GROUP BY 1 ORDER BY 1""") == [
+        ("johnsma02", 138), ("kiddja01", 107), ("roberos01", 181)]
+    assert q(gold, """SELECT MIN(season), COUNT(DISTINCT season_type) FROM fact_player_season
+                      WHERE triple_doubles IS NOT NULL""") == [(1951, 1)]
+    assert q(gold, """SELECT player_id, season FROM fact_player_season WHERE season_type = 'regular' GROUP BY 1, 2
+                      HAVING COUNT(*) > 1 AND SUM(triple_doubles) FILTER (WHERE stint = 0)
+                                              <> SUM(triple_doubles) FILTER (WHERE stint > 0)""") == []
+
+
 def test_obt_has_every_playoff_stat(gold):
     """Cada estadística de jugador-temporada está en la OBT para regular (sin prefijo) y para playoffs (po_), con los
     mismos valores que fact_player_season (LeBron 2016 en playoffs: 21 partidos, PER, WS/48 y por 100 posesiones)."""
@@ -829,6 +842,7 @@ def test_obt_has_every_playoff_stat(gold):
             "stint", "age", "pos", "experience"}
     stats = [c for c in fact if c not in keys]
     assert [c for c in stats if c not in obt] == []
+    stats.remove("triple_doubles")   # el recuento oficial es solo de temporada regular
     assert [c for c in stats if f"po_{c}" not in obt] == []
     diff = q(gold, f"""
         SELECT COUNT(*) FROM obt_player_season o

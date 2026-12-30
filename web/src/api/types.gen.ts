@@ -62,7 +62,7 @@ export interface CareerLeadersSummary {
   stats: CareerLeadersPage[];
 }
 
-export type CareerStat = "pts" | "g" | "wins" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf";
+export type CareerStat = "pts" | "g" | "wins" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf" | "triple_doubles" | "double_doubles";
 
 export interface Championship {
   season: number;
@@ -455,6 +455,7 @@ export interface SeasonHigh {
   season: number;
   teams: string[];
   g: number;
+  games_missing: number | null;
 }
 
 export interface SeasonHighsPage {
@@ -480,7 +481,7 @@ export interface SeasonSelections {
   groups: SelectionGroup[];
 }
 
-export type SeasonStat = "pts" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf";
+export type SeasonStat = "pts" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf" | "triple_doubles" | "double_doubles";
 
 export interface SelectedPlayer {
   player_id: string;

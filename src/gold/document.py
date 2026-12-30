@@ -88,7 +88,7 @@ TABLES = {
                          "de ~20.600 (un partido de más cada una). `player_id` es "
                          "nulo si no hay cruce."),
     "fact_player_season": ("1 fila por jugador, temporada, tipo y equipo", "season, season_type, player_id, team_abbr",
-                           "Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa. "
+                           "Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `triple_doubles`: recuento oficial de BBRef, solo en temporada regular y desde 1951. `is_season_total` marca la fila de temporada completa. "
                            "`stint`: orden de las filas de equipo de un traspasado en BBRef, cronológico (1, 2…; 0 en la fila `TOT`; 1 si jugó en un solo equipo). "
                            "Si volvió a un equipo, BBRef junta sus etapas en una fila (Pepe Sánchez 2001: PHI, ATL y PHI → ATL, PHI)."),
     "fact_player_season_shooting": ("1 fila por jugador, temporada y equipo (regular, 1997+)", "season, player_id, team_abbr", "Distribución de tiro por distancia y % asistido."),

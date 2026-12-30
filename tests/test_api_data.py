@@ -645,6 +645,7 @@ PHASES = ("regular", "playoffs")
     # récords de jugadores retirados: no cambian con la temporada en curso
     ("regular/ast", "stockjo01", 15806), ("regular/stl", "stockjo01", 3265), ("regular/blk", "olajuha01", 3830),
     ("regular/trb", "chambwi01", 23924), ("regular/ft", "malonka01", 9787), ("regular/wins", "abdulka01", 1074),
+    ("regular/double_doubles", "chambwi01", 964), ("playoffs/double_doubles", "duncati01", 164),
     ("playoffs/ast", "johnsma02", 2346), ("playoffs/trb", "russebi01", 4104), ("playoffs/blk", "duncati01", 568),
 ])
 def test_career_records(client, url, player_id, value):
@@ -659,7 +660,8 @@ def test_career_leaders_match_the_career_of_each_player(client, season_type):
     for stat in get(client, f"/career-leaders/{season_type}")["stats"]:
         name = stat["stat"]
         assert len(stat["items"]) == 5 and [i["rank"] for i in stat["items"]] == sorted(i["rank"] for i in stat["items"])
-        if name in ("wins", "fg2", "fg2a", "orb", "drb"):  # la ficha no los trae
+        # la ficha no los trae
+        if name in ("wins", "fg2", "fg2a", "orb", "drb", "triple_doubles", "double_doubles"):
             continue
         for item in stat["items"]:
             player = item["player_id"]
@@ -694,9 +696,31 @@ def test_career_wins_never_exceed_the_games_with_box_score(client, season_type):
         assert {p: (wins[p]["value"], wins[p]["games_missing"]) for p in known} == known
 
 
+def test_box_score_counts_fit_the_season_and_the_official_triple_doubles(gold):
+    """Lo contado y lo dudoso nunca pasan de los partidos jugados, y desde 1997 no hay dudas. Los triples-dobles contados
+    son los oficiales desde 1962, menos uno arriba o abajo en 17 casos (Magic Johnson, 1988: 13 en los box scores y 12
+    oficiales)."""
+    from src.api.box_counts import COUNTS, box_counts_by
+
+    for season_type in PHASES:
+        too_many = " OR ".join(f"b.{c} + b.{c}_missing > s.g" for c in COUNTS)
+        doubt = " OR ".join(f"b.{c}_missing > 0" for c in COUNTS)
+        assert gold.execute(f"""
+            SELECT s.player_id, s.season FROM ({box_counts_by('player_id, season')}) b
+            JOIN fact_player_season s USING (player_id, season)
+            WHERE s.season_type = ? AND s.is_season_total AND ({too_many} OR (s.season >= 1997 AND ({doubt})))""",
+            [season_type] * 3).fetchall() == [], season_type
+    differences = gold.execute(f"""
+        SELECT b.triple_doubles - s.triple_doubles FROM ({box_counts_by('player_id, season')}) b
+        JOIN fact_player_season s USING (player_id, season)
+        WHERE s.season_type = ? AND s.is_season_total AND s.season >= 1962 AND b.triple_doubles <> s.triple_doubles""",
+        ["regular"] * 3).fetchall()
+    assert len(differences) <= 17 and {abs(d) for d, in differences} == {1}
+
+
 def test_tiebreakers_are_not_in_the_season_totals(gold):
     """Sin los desempates de `TIEBREAKERS`, los equipos que los jugaron tienen justo los partidos que cuentan los totales."""
-    from src.api.routes.career_leaders import TIEBREAKERS
+    from src.api.box_counts import TIEBREAKERS
 
     teams = gold.execute(f"""
         WITH teams AS (SELECT season, game_id, unnest([home_team_abbr, away_team_abbr]) AS team FROM fact_game
@@ -718,6 +742,7 @@ def test_the_aba_does_not_count(client):
 @pytest.mark.parametrize(("url", "player_id", "season", "value"), [
     ("regular/pts", "chambwi01", 1962, 50.36), ("regular/ast", "stockjo01", 1990, 14.54),
     ("regular/stl", "roberal01", 1986, 3.67), ("regular/blk", "eatonma01", 1985, 5.56),
+    ("regular/triple_doubles", "westbru01", 2017, 42), ("playoffs/triple_doubles", "jokicni01", 2023, 10),
     ("playoffs/pts", "westje01", 1965, 40.64),  # y no Jordan en 1986: 43,7 en solo 3 partidos
 ])
 def test_season_records(client, url, player_id, season, value):
