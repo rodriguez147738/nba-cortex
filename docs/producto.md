@@ -92,19 +92,23 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
 ### F8 · Importancia de cada jugador en cada serie de playoffs
 - **Qué**: para cada serie, cuánto aportó cada jugador a ganarla y, sumando las series del camino al anillo
   **ponderadas por la dificultad de cada serie**, quién fue el jugador más determinante del título.
-- **Importancia en la serie**: cuota del jugador en la producción de su equipo en esos partidos (Game Score o
-  impacto por posesión con lo disponible en su época; +/- desde 1997), ajustada por minutos. Desde 1997 se puede
-  añadir como señal el RAPM de la temporada (T-39): por serie no se calcula, porque 4 a 7 partidos dan muy pocas
-  posesiones por quinteto.
+- **Importancia en la serie.** Ordenar por la contribución en puntos sobre una referencia de −2 por 100
+  posesiones. Puede ser negativa. Se combina el nivel previo de regular (ataque corregido y defensa B)
+  con el cambio observado en la serie y el cuadre con el marcador. Un jugador extraordinario que mantiene
+  su nivel puede ser el primero. Mostrar aparte cuánto superó o quedó por debajo de lo esperado.
+- **Cómo leer el orden.** Mostrar siempre el margen nominal del 95 % y los igualados con el primero.
+  La simulación de T-22 encontró una cobertura menor, especialmente en pocas posesiones.
+  Incluir puesto por equipo, posición y el contraste con RAPM v1. El on/off de la serie es informativo.
+  La influencia del nivel defensivo previo se reduce en los dos primeros años de carrera.
 - **Partidos de cada serie**: se usan **todos**, también con los quintetos en pista (`fact_lineup_stint`, desde 1997):
   los 8 partidos de playoffs que no pasan sus validaciones no se filtran, porque su error es mínimo y quitar un partido
   cambia mucho más la serie (cuáles son y qué falla en cada uno, en `docs/arquitectura_datos.md`, «Comparar series»).
-- **Dificultad de la serie**: fuerza del rival (SRS y % de victorias en temporada regular), localía y ronda.
-  Un 4-0 a un rival débil pesa menos que un 4-3 a un rival de 60 victorias.
+- **Dificultad de la serie.** Fuerza del rival (SRS y porcentaje de victorias en regular), localía y ronda
+  conocidas antes del primer partido. Solo pondera el camino al anillo. Mostrar también la suma simple.
 - **Datos**: `fact_player_game` + `fact_game.series_id` + `fact_playoff_series` + `obt_team_season`.
-- **Cobertura**: 25 series (p. ej. todas las de 1948) no tienen box score individual y otras lo tienen incompleto;
-  cada resultado dice si la serie está completa, parcial o sin datos. Hasta 1969 faltan minutos en partidos sueltos
-  (3.286 actuaciones): ahí la importancia no se ajusta por minutos.
+- **Cobertura.** La primera entrega cubre las 450 series entre 1997 y 2026. Las anteriores quedan pendientes
+  de una metodología propia y se mantienen fuera del ranking. Se informa de la cobertura de box scores de
+  todas las series. Véanse el [contrato](contratos_ml.md) y la [validación](estudio_importancia_series.md).
 - **Validación cualitativa**: los MVP de las Finales deberían salir arriba con frecuencia, pero no son la etiqueta.
 - **Responsable**: Codex · revisa Claude.
 

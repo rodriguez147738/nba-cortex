@@ -264,3 +264,106 @@ DEFENSE = pa.DataFrameSchema(
     ],
     unique=["season", "player_id"], strict=True, ordered=True,
 )
+
+SERIES_VERSION = "series-impact-v1"
+SERIES_METHOD = "rapm-box"
+
+
+def _series_keys():
+    return {
+        "season": pa.Column(int, pa.Check.in_range(1997, 2026)),
+        "nba_person_id": pa.Column(int, pa.Check.gt(0)),
+        "player_id": pa.Column(str, pa.Check.str_length(min_value=1)),
+        "team_abbr": pa.Column(str, pa.Check.str_length(min_value=1)),
+    }
+
+
+PLAYER_SERIES = pa.DataFrameSchema(
+    {
+        "series_id": pa.Column(str),
+        **_series_keys(),
+        "position": pa.Column(str, pa.Check.isin(["PG", "SG", "SF", "PF", "C"])),
+        "experience": pa.Column(int, pa.Check.ge(0)),
+        "games": pa.Column(int, pa.Check.in_range(1, 7)),
+        "minutes": pa.Column(float, pa.Check.gt(0)),
+        "possessions": pa.Column(float, pa.Check.ge(0)),
+        **{
+            f"{stage}_{side}": pa.Column(float)
+            for stage in ("prior", "regular", "series", "change", "adjustment", "impact")
+            for side in ("off", "def")
+        },
+        **{c: pa.Column(float) for c in ("prior", "change", "impact", "contribution", "v1_contribution")},
+        "margin95": pa.Column(float, pa.Check.ge(0)),
+        "vs_expected": pa.Column(float, nullable=True),
+        "plus_minus": pa.Column(float, nullable=True),
+        "on_off": pa.Column(float, nullable=True),
+        **{c: pa.Column(int, pa.Check.ge(1)) for c in ("series_rank", "team_rank", "position_rank", "v1_rank")},
+        "tied_first": pa.Column(bool),
+        "low_reliability": pa.Column(bool),
+        "missing_prior": pa.Column(bool),
+        "method": pa.Column(str, pa.Check.eq(SERIES_METHOD)),
+        "model_version": pa.Column(str, pa.Check.eq(SERIES_VERSION)),
+    },
+    checks=[
+        pa.Check(lambda d: (d.impact_off + d.impact_def - d.impact).abs().lt(1e-9)),
+        pa.Check(lambda d: ((d.impact + 2) * d.possessions / 100 - d.contribution).abs().lt(1e-9)),
+        pa.Check(lambda d: (1.96 * 1.9 * d.possessions / 100 - d.margin95).abs().lt(1e-9)),
+        pa.Check(lambda d: d.vs_expected.isna() == d.possessions.eq(0)),
+        pa.Check(lambda d: d.low_reliability == (d.experience.le(1) | d.missing_prior)),
+        pa.Check(lambda d: d.series_rank == d.groupby("series_id").contribution.rank(method="min", ascending=False)),
+    ],
+    unique=["series_id", "nba_person_id"],
+    strict=True,
+    ordered=True,
+    coerce=True,
+)
+
+SERIES = pa.DataFrameSchema(
+    {
+        "series_id": pa.Column(str, unique=True),
+        "season": pa.Column(int, pa.Check.in_range(1947, 2026)),
+        "round_num": pa.Column(int),
+        "winner_abbr": pa.Column(str),
+        "loser_abbr": pa.Column(str),
+        "games": pa.Column(int, pa.Check.ge(1)),
+        "games_with_box": pa.Column(int, pa.Check.ge(0)),
+        "coverage": pa.Column(str, pa.Check.isin(["full", "partial", "none"])),
+        "method": pa.Column(str, pa.Check.isin(["pending", SERIES_METHOD])),
+        "series_difficulty": pa.Column(float, pa.Check.in_range(1, 1.9), nullable=True),
+        "loser_difficulty": pa.Column(float, pa.Check.in_range(1, 1.9), nullable=True),
+        "title_weight": pa.Column(float, pa.Check.gt(0), nullable=True),
+        "model_version": pa.Column(str, pa.Check.eq(SERIES_VERSION)),
+    },
+    checks=[
+        pa.Check(lambda d: d.games_with_box <= d.games),
+        pa.Check(lambda d: d.coverage.eq("full") == d.games.eq(d.games_with_box)),
+        pa.Check(lambda d: d.coverage.eq("none") == d.games_with_box.eq(0)),
+        pa.Check(lambda d: d.method.eq("pending") == d.season.lt(1997)),
+        pa.Check(lambda d: d.series_difficulty.isna() == d.season.lt(1997)),
+        pa.Check(lambda d: d.loser_difficulty.isna() == d.season.lt(1997)),
+        pa.Check(lambda d: d.groupby("season").title_weight.mean().dropna().sub(1).abs().lt(1e-9).all()),
+    ],
+    strict=True,
+    ordered=True,
+    coerce=True,
+)
+
+TITLE_RUNS = pa.DataFrameSchema(
+    {
+        **_series_keys(),
+        "series_with_data": pa.Column(int, pa.Check.in_range(1, 4)),
+        "simple_importance": pa.Column(float),
+        "weighted_importance": pa.Column(float),
+        "simple_rank": pa.Column(int, pa.Check.ge(1)),
+        "rank": pa.Column(int, pa.Check.ge(1)),
+        "model_version": pa.Column(str, pa.Check.eq(SERIES_VERSION)),
+    },
+    checks=[
+        pa.Check(lambda d: d.groupby("season").team_abbr.nunique().eq(1).all()),
+        pa.Check(lambda d: d["rank"] == d.groupby("season").weighted_importance.rank(method="min", ascending=False)),
+    ],
+    unique=["season", "nba_person_id"],
+    strict=True,
+    ordered=True,
+    coerce=True,
+)

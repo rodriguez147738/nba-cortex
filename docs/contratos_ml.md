@@ -377,19 +377,45 @@ en `fact_player_playoff_on_off` y queda fuera de esta comparación.
 temporada y peso (la web muestra el top 10). `team_abbr = 'TOT'` para los traspasados.
 
 ### `data/ml/series_importance/player_series.parquet` (F8)
-`series_id, season, nba_person_id, player_id, team_abbr, games, minutes, importance, importance_share, model_version`
-— una fila por jugador que jugó la serie, clave `series_id, nba_person_id` (`player_id` solo puede ser nulo
-en la temporada en curso: novatos que BBRef aún no tiene). `importance_share` suma 1 por equipo y serie. Solo series con box score
-individual. Minutos desconocidos (3.286 actuaciones, casi todas de 1947 a 1969): la importancia no se ajusta por
-minutos y `minutes` es nulo. Si se usa `fact_lineup_stint`, entran **todos** los partidos de la serie, sin filtrar por
-`game_validated` ni `possessions_validated`, y todos sus tramos, también los de puntos sin posesiones (ver `docs/arquitectura_datos.md`, «Comparar series de playoffs»).
-El +/- en pista y el On-Off de una serie se calculan con los tramos de los partidos de esa serie: no valen los de
-`fact_player_playoff_on_off`, que son de los playoffs completos e incluyen las demás rondas.
+
+T-22 se regenera con `python -m src.ml.series_importance` a partir de Gold en lectura
+y la [tabla de T-58](#t-57-y-t-58--rapm-de-cierre). Si falta esa tabla, ejecutar antes
+`python -m src.ml.rapm_defense`. Las tres salidas llevan `model_version = series-impact-v1`
+y contratos Pandera en `src/ml/schemas.py`. El [estudio](estudio_importancia_series.md)
+detalla el método, la comprobación frente al prototipo y las limitaciones.
+
+`PLAYER_SERIES` tiene 10.985 filas, una por jugador con minutos positivos en una serie
+entre 1997 y 2026. Clave `(series_id, nba_person_id)`. Se incluyen los dos equipos.
+
+| Campos | Contenido |
+|---|---|
+| `season`, `team_abbr`, `player_id`, `position` | Cierre, equipo, ID de BBRef y primera posición de regular, con respaldo de playoffs. |
+| `games`, `minutes`, `possessions` | Partidos jugados, minutos y posesiones medias de ataque y defensa en pista. Si falta el tramo del jugador en un partido, se usan sus minutos por dos. |
+| `experience`, `missing_prior`, `low_reliability`, `method` | Temporadas previas, ausencia en T-58, poca fiabilidad (sin previa o en sus dos primeras temporadas) y método `rapm-box`. |
+| `prior`, `regular`, `series`, `change`, `adjustment`, `impact` con sufijos `_off` y `_def` | P, R, S, cambio centrado, cuadre e impacto por lado, por 100 posesiones. Positivo en defensa significa mejor defensa. |
+| `prior`, `change`, `impact` | Sumas respectivas de ataque más defensa. |
+| `contribution`, `margin95` | Puntos sobre la referencia de −2 y semiancho nominal de incertidumbre. Se muestran juntos. No se reparten porcentajes porque hay aportaciones negativas. |
+| `vs_expected` | Cambio dividido por su desviación habitual. Solo informa. Nulo sin posesiones. |
+| `series_rank`, `team_rank`, `position_rank` | Puesto descendente por contribución en la serie completa, en el equipo y en la posición entre ambos equipos. Los empates exactos comparten el primer puesto aplicable. |
+| `tied_first` | Distancia al líder inferior al umbral de incertidumbre conjunta. Incluye al líder. |
+| `v1_contribution`, `v1_rank` | Contraste con P de T-56, aplicando la misma regla de experiencia y recalculando el cuadre. |
+| `plus_minus`, `on_off` | Diferencia de puntos en pista y diferencia entre ratings netos con y sin el jugador, por 100 posesiones. Nulos si no se pueden calcular. Solo informativos. |
+
+Los marcadores, el +/- y el on/off usan todos los tramos de los 2.440 partidos,
+incluidos los puntos sin posesiones y los partidos que fallan las validaciones.
+El on/off cuenta como tiempo fuera de pista los partidos de la serie que el jugador
+no disputó. No se usa el on/off agregado de los playoffs. Como en la referencia,
+para su contribución individual se suman estadísticas y posesiones de los partidos
+con minutos positivos en el box score. El [estudio](estudio_importancia_series.md)
+cuantifica las apariciones con cero minutos. El cálculo es retrospectivo.
 
 ### `data/ml/series_importance/series.parquet` (F8)
-`series_id, season, games, games_with_box, coverage, series_difficulty, model_version` — una fila por cada una de
-las 914 series. `coverage ∈ {full, partial, none}`: hoy 889 `full` y 25 `none` (p. ej. todas las de 1948), que no
-tienen filas en `player_series`. `partial` queda definido para box scores incompletos que aparezcan en el futuro.
+`SERIES` tiene una fila por `series_id` para las 914 series. Incluye `season`, `round_num`,
+`winner_abbr`, `loser_abbr`, `games`, `games_with_box` y `coverage` (889 `full`, 25 `none`,
+`partial` si faltan partidos). Las 464 anteriores a 1997 tienen `method = pending`, sin
+dificultad ni valoraciones. En las 450 restantes, `method = rapm-box`, `series_difficulty`
+es la dificultad bruta del ganador y `loser_difficulty` la del perdedor. Solo se indica
+`title_weight` en las cuatro series de cada campeón.
 
 #### Dificultad fijada antes de calcular los rankings de T-22
 
@@ -411,8 +437,11 @@ entran en el denominador, aunque un jugador se pierda alguna. La dificultad no
 interviene en la clasificación individual de una serie.
 
 ### `data/ml/series_importance/title_runs.parquet` (F8)
-`season, team_abbr, nba_person_id, player_id, weighted_importance, series_with_data, rank, model_version` — solo el
-campeón de cada temporada completa; `series_with_data` dice cuántas series de su camino tenían box score.
+`TITLE_RUNS` tiene una fila por `(season, nba_person_id)` del campeón entre 1997 y 2026.
+`team_abbr` y `player_id` identifican al equipo y al jugador. `series_with_data` cuenta
+las series que jugó. `weighted_importance` suma sus contribuciones multiplicadas
+por `title_weight` y determina `rank`. `simple_importance` y `simple_rank` recogen
+el contraste sin ponderar. Las dos sumas se expresan en puntos.
 
 ### `data/ml/similarity/neighbors.parquet` (F7)
 `season, player_id, rank, neighbor_season, neighbor_player_id, similarity, model_version` — 10 vecinos por
