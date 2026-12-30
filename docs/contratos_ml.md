@@ -391,6 +391,25 @@ El +/- en pista y el On-Off de una serie se calculan con los tramos de los parti
 las 914 series. `coverage ∈ {full, partial, none}`: hoy 889 `full` y 25 `none` (p. ej. todas las de 1948), que no
 tienen filas en `player_series`. `partial` queda definido para box scores incompletos que aparezcan en el futuro.
 
+#### Dificultad fijada antes de calcular los rankings de T-22
+
+Para cada participante se valora al rival con dos percentiles de la regular
+de ese año, uno de SRS y otro de porcentaje de victorias. Se calculan sobre
+todos los equipos como `(puesto ascendente medio − 1) / (equipos − 1)`.
+Se usa el promedio de los dos, F. L vale 0 con localía en el primer partido,
+1 sin ella y 0,5 en sede neutral (2020). La ronda r va de 1 a 4.
+
+**D = 1 + 0,50 × F + 0,10 × L + 0,10 × (r − 1)**. Es una convención descriptiva.
+La fuerza del rival aporta hasta 0,50, más que la ronda y la localía juntas.
+Las dos señales de fuerza comparten el mismo presupuesto por su correlación.
+Solo se usan datos conocidos antes del primer partido. Se calcula D para ambos
+lados sin usar el resultado, la duración ni el margen de la serie.
+
+Al terminar el camino del campeón, dividir cada D por la media de sus cuatro D.
+Esto conserva una media de pesos de 1 y las unidades en puntos. Todas las rondas
+entran en el denominador, aunque un jugador se pierda alguna. La dificultad no
+interviene en la clasificación individual de una serie.
+
 ### `data/ml/series_importance/title_runs.parquet` (F8)
 `season, team_abbr, nba_person_id, player_id, weighted_importance, series_with_data, rank, model_version` — solo el
 campeón de cada temporada completa; `series_with_data` dice cuántas series de su camino tenían box score.
