@@ -35,6 +35,8 @@ por defecto `http://127.0.0.1:8000`).
 | `/premios?ver=&temporada=` | Quintetos (`all_nba`, `all_defense`, `all_rookie`) o All-Star (`all_star`) de una temporada; sin `temporada`, la última |
 | `/historicos` (`?en=temporada`, `?en=partido`) | Récords de toda la carrera, de una temporada (promedios) o de un partido: el número 1 de cada estadística, en dos columnas, temporada regular y playoffs |
 | `/historicos/:phase` (`regular` o `playoffs`; `?en=`, `?stat=`, `?desde=`) | Los cinco primeros de cada estadística; con `stat`, la lista completa, de 50 en 50 |
+| `/equipos` | Las franquicias actuales y las que desaparecieron, con sus campeonatos y su balance |
+| `/equipos/:teamAbbr` (`?ver=lideres`, `?ver=premios`; en los líderes, `?fase=playoffs`, `?stat=`, `?desde=`) | La historia de una franquicia (vale cualquiera de sus abreviaturas): títulos, sus temporadas, sus líderes o los premios de sus jugadores |
 | `/buscar?q=` | Búsqueda de jugadores |
 
 ## Comandos

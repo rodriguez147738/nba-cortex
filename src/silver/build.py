@@ -69,7 +69,8 @@ SILVER_TABLES: list[SilverTable] = [
     SilverTable("award_votes", awards.build_award_votes, schemas.AWARD_VOTES, "silver_award_votes"),
     SilverTable("finals_mvp", awards.build_finals_mvp, schemas.FINALS_MVP, "silver_finals_mvp"),
     SilverTable("all_league_teams", awards.build_all_league_teams, schemas.ALL_LEAGUE_TEAMS, "silver_all_league_teams"),
-    SilverTable("all_star_selections", awards.build_all_star, None, "silver_all_star_selections"),
+    # después de player_seasons, player_games, team_games y player_game_absences: dicen con qué equipo estaba un traspasado
+    SilverTable("all_star_selections", awards.build_all_star, schemas.ALL_STAR, "silver_all_star_selections"),
     SilverTable("draft_picks", awards.build_draft_picks, None, "silver_draft_picks"),
     SilverTable("player_salaries", salaries.build_player_salaries, schemas.PLAYER_SALARIES, "silver_player_salaries"),
     SilverTable("team_payrolls", salaries.build_team_payrolls, schemas.TEAM_PAYROLLS, "silver_team_payrolls"),

@@ -88,7 +88,7 @@ TABLES = {
                          "de ~20.600 (un partido de más cada una). `player_id` es "
                          "nulo si no hay cruce."),
     "fact_player_season": ("1 fila por jugador, temporada, tipo y equipo", "season, season_type, player_id, team_abbr",
-                           "Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `is_season_total` marca la fila de temporada completa. "
+                           "Totales, tiro, avanzadas (PER, TS%, USG%, WS, BPM, VORP) y por 100 posesiones. `triple_doubles`: recuento oficial de BBRef, solo en temporada regular y desde 1951. `is_season_total` marca la fila de temporada completa. "
                            "`stint`: orden de las filas de equipo de un traspasado en BBRef, cronológico (1, 2…; 0 en la fila `TOT`; 1 si jugó en un solo equipo). "
                            "Si volvió a un equipo, BBRef junta sus etapas en una fila (Pepe Sánchez 2001: PHI, ATL y PHI → ATL, PHI)."),
     "fact_player_season_shooting": ("1 fila por jugador, temporada y equipo (regular, 1997+)", "season, player_id, team_abbr", "Distribución de tiro por distancia y % asistido."),
@@ -115,7 +115,9 @@ TABLES = {
                         ("MVP de las Finales (BBRef, que no recoge su votación). `team_abbr`: el equipo con el que jugó "
                          "la final, el campeón salvo Jerry West en 1969 (LAL la perdió).")),
     "fact_all_league": ("1 fila por jugador seleccionado", "season, selection_type, team_number, player_id", "All-NBA, All-Defense y All-Rookie (1º, 2º y 3º quinteto)."),
-    "fact_all_star": ("1 fila por selección All-Star", "season, player_id", ""),
+    "fact_all_star": ("1 fila por selección All-Star", "season, player_id",
+                      ("`team_abbr`: el equipo con el que jugaba el día del All-Star (Gary Payton, 2003: SEA; Kevin Durant, 2023: PHO, aunque aún no había debutado); el de Magic Johnson "
+                       "en 1992, ya retirado, es el último que tuvo (LAL). `all_star_team`: con qué equipo del All-Star.")),
     "fact_draft_pick": ("1 fila por elección del draft",
                         "season, overall_pick; si overall_pick es NULL: season, COALESCE(round, -1), player_name",
                         ("BBRef no numera parte de las elecciones de 1947-1949 y 1952-1953 (`overall_pick` NULL; "
@@ -127,7 +129,8 @@ TABLES = {
                            "tiro, posición, bio, premios, salario y playoffs (`po_*`: las mismas estadísticas de jugador que en "
                            "regular; la distribución de tiro por distancia, los tiros asistidos, los minutos por posición y el +/- "
                            "en pista son solo de temporada regular; el +/- en pista de playoffs está en "
-                           "`fact_player_playoff_on_off`). "
+                           "`fact_player_playoff_on_off`; `triple_doubles` también es solo de temporada regular, y los de "
+                           "playoffs los cuenta la API en los box scores). "
                            "Para entrenar: `season_complete AND qualified_500_min` (en la temporada en curso los "
                            "premios son NULL).")),
     "obt_team_season": ("1 fila por equipo y temporada regular", "season, team_abbr",

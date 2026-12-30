@@ -31,10 +31,10 @@ from src.silver.games import (
     validate_starters,
 )
 from src.silver.absences import classify
-from src.silver.awards import build_finals_mvp, season_from_label
-from src.silver.player_seasons import _per100_rename, mark_season_totals
+from src.silver.awards import build_all_star, build_finals_mvp, season_from_label
+from src.silver.player_seasons import PCT_0_100, _per100_rename, finalize, mark_season_totals
 from src.silver.schemas import (
-    FINALS_MVP, FINALS_MVP_SINCE, TEAM_GAMES, _is_competition_ranking, _rank_follows_win_pct, validate,
+    ALL_STAR, FINALS_MVP, FINALS_MVP_SINCE, TEAM_GAMES, _is_competition_ranking, _rank_follows_win_pct, validate,
 )
 from src.silver.players import match_players
 from src.silver.playoffs import series_from_games, stage_from_game_id
@@ -1304,6 +1304,75 @@ def test_in_file_order_keeps_csv_rows_in_order(tmp_path):
     assert con.execute("SELECT current_setting('preserve_insertion_order')").fetchone()[0] is False
 
 
+def test_all_star_team_is_the_one_he_was_playing_for_that_day(monkeypatch, tmp_path):
+    """Un traspasado, el de su último partido antes del All-Star, aunque aún no haya debutado con él; sin sus partidos, el
+    primero de la temporada si jugó con él más de los que ese equipo llevaba entonces; quien no jugó esa temporada, el último
+    que tuvo."""
+    monkeypatch.setattr(paths, "SUMITRO", tmp_path)
+    monkeypatch.setattr(paths, "EOIN", tmp_path)
+    monkeypatch.setattr(paths, "WYATT", tmp_path)
+    (tmp_path / "csv").mkdir()
+    stars = tmp_path / "All-Star Selections.csv"
+    stars.write_text("player,player_id,team,season,lg,replaced\n"
+                     "Uno,one01,East,2003,NBA,FALSE\nAntes,before01,West,2003,NBA,TRUE\nDespues,after01,West,2003,NBA,NA\n"
+                     "Sin Debutar,hurt01,East,2003,NBA,FALSE\n"
+                     "Sin Partidos,nobox01,East,2003,NBA,FALSE\nRetirado,retired01,West,2003,NBA,FALSE\n"
+                     "Del Calendario,sched01,Team Shaq,2025,NBA,FALSE\nDe La ABA,aba01,East,1970,ABA,FALSE\n", encoding="utf-8")
+    # Wyatt repite el partido con dos nombres de fase
+    (tmp_path / "csv" / "game.csv").write_text(
+        "season_id,game_date,season_type\n32002,2003-02-09 00:00:00,All Star\n32002,2003-02-09 00:00:00,All-Star\n"
+        "22002,2003-03-01 00:00:00,Regular Season\n", encoding="utf-8")
+    (tmp_path / "LeagueSchedule24_25.csv").write_text(
+        "gameId,gameDateTimeEst,gameLabel\n32400001,2025-02-16 00:00:00+00:00,All-Star Game\n", encoding="utf-8")
+    (tmp_path / "Games.csv").write_text(
+        "gameId,gameDateTimeEst,gameType\n32500004,2026-02-13 21:00:00,All-Star Game\n", encoding="utf-8")
+    stints = [("one01", "AAA", 80, 1, 1), ("before01", "TOT", 80, 0, 2), ("before01", "AAA", 30, 1, 2), ("before01", "BBB", 50, 2, 2),
+              ("after01", "TOT", 80, 0, 2), ("after01", "AAA", 52, 1, 2), ("after01", "BBB", 28, 2, 2),
+              ("hurt01", "TOT", 60, 0, 2), ("hurt01", "AAA", 40, 1, 2), ("hurt01", "BBB", 20, 2, 2),
+              ("nobox01", "TOT", 62, 0, 2), ("nobox01", "AAA", 46, 1, 2), ("nobox01", "BBB", 16, 2, 2)]
+    seasons = pd.DataFrame([{"season": 2003, "season_type": "regular", "player_id": p, "team_abbr": t, "g": g, "stint": s,
+                             "n_teams": n, "is_season_total": s == 0 or n == 1} for p, t, g, s, n in stints]
+                           + [{"season": s, "season_type": "regular", "player_id": "retired01", "team_abbr": t, "g": 9, "stint": 1,
+                               "n_teams": 1, "is_season_total": True} for s, t in ((2000, "BBB"), (2001, "CCC"), (2005, "DDD"))]
+                           + [{"season": 2025, "season_type": "regular", "player_id": "sched01", "team_abbr": t, "g": 40, "stint": s,
+                               "n_teams": 2, "is_season_total": s == 0} for s, t in enumerate(("TOT", "AAA", "BBB"))])
+    days = [("before01", "AAA", "2002-12-01"), ("before01", "BBB", "2003-02-08"), ("after01", "AAA", "2003-02-08"),
+            ("after01", "BBB", "2003-02-20"), ("hurt01", "AAA", "2003-01-20"), ("hurt01", "BBB", "2003-02-20"), ("sched01", "AAA", "2025-02-01"), ("sched01", "BBB", "2025-02-20")]
+    games = pd.DataFrame([{"season": 2025 if p == "sched01" else 2003, "season_type": "regular", "player_id": p, "team_abbr": t,
+                           "game_date": pd.Timestamp(d)} for p, t, d in days])
+    # lesionado: traspasado antes del All-Star, no debuta hasta después
+    absences = pd.DataFrame([{"season": 2003, "season_type": "regular", "player_id": "hurt01", "team_abbr": t,
+                              "game_date": pd.Timestamp(d)} for t, d in (("AAA", "2003-01-25"), ("BBB", "2003-02-07"))])
+    team_games = pd.DataFrame([{"season": 2003, "season_type": "regular", "team_abbr": "AAA",
+                                "game_date": pd.Timestamp("2002-11-01") + pd.Timedelta(days=i)} for i in range(45)])
+
+    def build(team_games):
+        con = duckdb.connect()
+        for name, table in (("player_seasons", seasons), ("player_games", games), ("team_games", team_games),
+                            ("player_game_absences", absences)):
+            con.register(f"silver_{name}", table)
+        return build_all_star(con)
+
+    out = build(team_games)
+    validate("all_star_selections", ALL_STAR, out)
+    assert dict(zip(out["player_id"], out["team_abbr"])) == {
+        "one01": "AAA", "before01": "BBB", "after01": "AAA", "hurt01": "BBB", "nobox01": "AAA", "retired01": "CCC", "sched01": "AAA"}
+    assert out.loc[out["replaced"], "player_id"].tolist() == ["before01"]
+    # con 46 partidos o más ya jugados por AAA, no se sabe si seguía en él: para el build
+    more = pd.concat([team_games, team_games.tail(1)], ignore_index=True)
+    with pytest.raises(ValueError, match="All-Star sin equipo: 2003 nobox01$"):
+        build(more)
+
+
+def test_triple_doubles_need_rebounds():
+    """La fuente da 0 triples-dobles también hasta 1950, cuando no se registraban los rebotes: ahí no se sabe."""
+    rows = pd.DataFrame({"season": [1949, 2017], "player_id": ["mikange01", "westbru01"], "team_abbr": ["MNL", "OKC"],
+                         "is_season_total": True, "n_teams": 1, "stint": 1, "trb": [None, 864], "triple_doubles": [0, 42],
+                         **dict.fromkeys(PCT_0_100)})
+    out = finalize(rows, "regular")
+    assert pd.isna(out["triple_doubles"][0]) and out["triple_doubles"][1] == 42
+
+
 def test_player_seasons_schema_checks_team_order():
     import pandera
 
@@ -1312,7 +1381,7 @@ def test_player_seasons_schema_checks_team_order():
     base = {"season": [2025] * 3, "season_type": ["regular"] * 3, "lg": ["NBA"] * 3, "player_id": ["x01"] * 3,
             "team_abbr": ["TOT", "BRK", "GSW"], "is_season_total": [True, False, False], "n_teams": [2, 1, 1]}
     ok = pd.DataFrame({**base, "stint": [0, 1, 2]}).astype({"stint": "int64", "n_teams": "int64"})
-    for column in ("g", "pts"):
+    for column in ("g", "pts", "triple_doubles"):
         ok[column] = pd.array([None] * 3, dtype="Int64")
     for column in ("mp", "fg_pct", "fg3_pct", "ft_pct", "ts_pct", "usg_pct", "trb_pct", "ast_pct"):
         ok[column] = float("nan")

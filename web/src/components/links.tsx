@@ -25,6 +25,11 @@ export function SeasonLink({ season }: { season: number }) {
   return <Link to={to.season(season)}>{seasonLabel(season)}</Link>
 }
 
+/** Una lista de temporadas que pasa de línea entre una y otra, nunca por el guion de «1981-82». */
+export function SeasonList({ seasons }: { seasons: string[] }) {
+  return seasons.map((s, i) => <Fragment key={s}>{i > 0 && ', '}<span className="nowrap">{s}</span></Fragment>)
+}
+
 /** Un jugador con sus equipos de esa temporada entre paréntesis (los de un traspasado, todos). */
 export function PlayerWithTeams({ player, season }: {
   player: { player_id: string; player_name: string; teams: string[] }

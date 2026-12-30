@@ -80,6 +80,7 @@ function TeamView({ t }: { t: TeamSeasonDetail }) {
           <Link to={to.season(t.season)}>Temporada {seasonLabel(t.season)}</Link>
           {t.conference && <> · {conferenceLabel(t.conference)}</>}
           {t.division && <> · {divisionLabel(t.division)}</>}
+          {' · '}<Link to={to.franchise(t.team_abbr)}>Historia del equipo</Link>
         </p>
         <h1>{t.team_name}</h1>
         <div className="summary">

@@ -8,7 +8,7 @@ import { to } from '../lib/routes'
 import { PlayerLink } from './links'
 
 /** Pestañas que son enlaces: cada una es otra página, no un filtro. */
-function LinkTabs({ label, tabs }: { label: string; tabs: { href: string; text: string; active: boolean }[] }) {
+export function LinkTabs({ label, tabs }: { label: string; tabs: { href: string; text: string; active: boolean }[] }) {
   return (
     <nav className="segmented" aria-label={label}>
       {tabs.map((t) => (

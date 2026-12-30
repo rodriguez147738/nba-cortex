@@ -208,6 +208,56 @@ def test_the_line_without_minutes_is_the_one_left_out(tmp_path):
     assert lines(page, "player_name", "value") == [("Bea", 1)]
 
 
+@pytest.fixture(scope="module")
+def doubles(tmp_path_factory):
+    """Ana, en 2016: 6 partidos y 5 box scores. En la temporada en curso, un partido en sus totales y dos box scores."""
+    games = [_game(f"002150060{i}", 2016, day=i) for i in range(1, 6)]
+    playoffs, before = [_game(f"004150060{i}", 2016, "playoffs", day=i) for i in (1, 2)], _game("0029800001", 1999)
+    data = {"dim_season": DATA["dim_season"], "dim_player": DATA["dim_player"], "fact_game": [before, *games, *playoffs, *CURRENT],
+            "fact_team_season": DATA["fact_team_season"],
+            "fact_player_season": [
+                _row("ana01", 2016, "HOM", 6, 60, trb=40, triple_doubles=7), _row("ana01", 1999, "HOM", 3, 30),
+                _row("ana01", 2016, "HOM", 2, 20, season_type="playoffs", trb=20),
+                _row("ana01", 2027, "HOM", 1, 10, trb=10, triple_doubles=0),
+                _row("bea01", 2016, "TOT", 2, 20, n_teams=2, trb=20, triple_doubles=1),
+                _row("bea01", 2016, "HOM", 1, 10, total=False, stint=1, trb=10, triple_doubles=1),
+                _row("bea01", 2016, "AWY", 1, 10, total=False, stint=2, trb=10, triple_doubles=0)],
+            "fact_player_game": [
+                _box(before, "ana01", pts=10, ast=10),                   # aún no se registraban los rebotes: no cuenta
+                _box(games[0], "ana01", pts=10, trb=10, ast=10),
+                _box(games[1], "ana01", pts=9, trb=9, ast=0, stl=10, blk=10),
+                _box(games[2], "ana01", pts=30, trb=9, ast=9),           # ninguno
+                _box(games[3], "ana01", pts=15, ast=2),                  # sin rebotes: no se sabe
+                _box(games[4], "ana01", pts=9, ast=9),                   # con los rebotes tampoco llegaría
+                _box(games[0], "bea01", pts=10, trb=10, ast=0), _box(games[1], "bea01", home=False, pts=10, trb=10, ast=0),
+                _box(playoffs[0], "ana01", pts=10, trb=10, ast=10), _box(playoffs[1], "ana01", pts=10, trb=10),
+                *[_box(g, "ana01", pts=10, trb=10, ast=0) for g in CURRENT[:2]]]}
+    with TestClient(create_app(make_gold(tmp_path_factory.mktemp("doubles") / "gold.duckdb", data))) as c:
+        yield c
+
+
+def test_double_doubles_are_counted_in_the_box_scores(doubles):
+    page = get(doubles, "/career-leaders/regular/double_doubles")
+    # Ana: dos en 2016, con dos partidos en duda (uno sin box score y otro sin rebotes), y uno en la temporada en curso (el
+    # segundo box score aún no está en sus totales). De 1999, cuando no se registraban los rebotes, no cuenta ni falta nada
+    assert lines(page, "player_name", "value", "g", "games_missing") == [("Ana", 3, 10, 2), ("Bea", 2, 2, 0)]
+    assert page["since"] == 2016
+    # en una temporada: cuántos, no un promedio, y sin mínimo de partidos; la que está en curso, no
+    season = get(doubles, "/season-highs/regular/double_doubles")
+    assert lines(season, "rank", "player_name", "season", "value", "g", "games_missing", "teams") == [
+        (1, "Ana", 2016, 2, 6, 2, ["HOM"]), (1, "Bea", 2016, 2, 2, 0, ["HOM", "AWY"])]
+
+
+def test_triple_doubles_are_the_official_count_except_in_playoffs(doubles):
+    expected = [("Ana", 7, None), ("Bea", 1, None)]   # en sus box scores, a Ana solo le consta uno
+    for url in ("/career-leaders", "/season-highs"):
+        assert lines(get(doubles, f"{url}/regular/triple_doubles"), "player_name", "value", "games_missing") == expected
+        # sin recuento oficial: uno, y otro partido sin las asistencias
+        assert lines(get(doubles, f"{url}/playoffs/triple_doubles"), "player_name", "value", "games_missing") == [("Ana", 1, 1)]
+    assert lines(get(doubles, "/career-leaders/playoffs/double_doubles"), "value", "games_missing") == [(2, 0)]
+    assert lines(get(doubles, "/season-highs/regular/pts"), "value") == []   # los promedios sí piden un mínimo
+
+
 def test_pages_say_how_many_ties_they_leave_out(client, monkeypatch):
     """`tied_after`: los que hay detrás del último de la página con su mismo valor, también fuera de las 500."""
     career = "/career-leaders/regular/pts"  # 1200, 1200, 1200 y 1190
@@ -233,7 +283,7 @@ def test_career_pages_and_summary(client):
     beyond = get(client, "/career-leaders/regular/pts?offset=50")
     assert (beyond["items"], beyond["total"]) == ([], 4)
     summary = get(client, "/career-leaders/regular")
-    assert summary["season_type"] == "regular" and len(summary["stats"]) == 20
+    assert summary["season_type"] == "regular" and len(summary["stats"]) == 22
     for stat in summary["stats"]:
         assert stat == get(client, f"/career-leaders/regular/{stat['stat']}?limit=5")
 
@@ -257,7 +307,7 @@ def test_season_highs_pages_and_summary(client, monkeypatch):
     second = get(client, "/season-highs/regular/pts?limit=1&offset=2")["items"][0]
     assert (second["rank"], second["player_name"]) == (2, "Bea")  # el puesto es el de toda la lista
     summary = get(client, "/season-highs/regular")
-    assert len(summary["stats"]) == 18
+    assert len(summary["stats"]) == 20
     for stat in summary["stats"]:
         assert stat == get(client, f"/season-highs/regular/{stat['stat']}?limit=5")
     monkeypatch.setattr(season_highs, "LISTED", 3)
@@ -335,12 +385,13 @@ def test_game_highs_pages_and_summary(client, monkeypatch):
 # --- las tres -------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize(("path", "name", "missing"), [
     ("career-leaders", "CareerStat", {"plus_minus"}), ("season-highs", "SeasonStat", {"g", "wins", "plus_minus"}),
-    ("game-highs", "GameStat", {"g", "wins", "pf"}),  # la fuente copió puntos en la columna de faltas de un partido
+    # la fuente copió puntos en la columna de faltas de un partido
+    ("game-highs", "GameStat", {"g", "wins", "pf", "triple_doubles", "double_doubles"}),
 ])
 def test_only_the_closed_lists_are_accepted(client, path, name, missing):
     listed = set(client.get("/openapi.json").json()["components"]["schemas"][name]["enum"])
     everything = {"pts", "g", "wins", "mp", "plus_minus", "fg", "fga", "fg2", "fg2a", "fg3", "fg3a", "ft", "fta", "trb",
-                  "orb", "drb", "ast", "stl", "blk", "tov", "pf"}
+                  "orb", "drb", "ast", "stl", "blk", "tov", "pf", "triple_doubles", "double_doubles"}
     assert listed == everything - missing
     for stat in [*missing, "xyz", "pts;DROP TABLE dim_player"]:
         assert errors(client, f"/{path}/regular/{stat}")[0]["loc"] == ["path", "stat"]

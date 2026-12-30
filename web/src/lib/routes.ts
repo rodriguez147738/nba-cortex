@@ -1,4 +1,5 @@
 // Direcciones de las páginas de la web (en español). Un único sitio para construirlas.
+import type { FranchiseQuery } from './franchises'
 import { scopeParam, type HistoryQuery, type Phase } from './history'
 
 const id = encodeURIComponent
@@ -10,6 +11,15 @@ export const to = {
   game: (gameId: string) => `/partido/${id(gameId)}`,
   player: (playerId: string) => `/jugador/${id(playerId)}`,
   team: (teamAbbr: string, season: number) => `/equipo/${id(teamAbbr)}/${season}`,
+  /** Todos los equipos o la historia de uno, con cualquiera de sus abreviaturas: sus temporadas, sus líderes o sus premios. */
+  franchises: () => '/equipos',
+  franchise: (teamAbbr: string, { view = 'temporadas', phase, stat, offset = 0 }: Partial<FranchiseQuery> = {}) => {
+    const query = new URLSearchParams({
+      ...(view !== 'temporadas' && { ver: view }), ...(phase === 'playoffs' && { fase: phase }), ...(stat && { stat }),
+      ...(offset > 0 && { desde: String(offset) }),
+    })
+    return `/equipos/${id(teamAbbr)}${query.size > 0 ? `?${query}` : ''}`
+  },
   playoffs: (season: number) => `/playoffs/${season}`,
   series: (season: number, seriesId: string) => `/playoffs/${season}/${id(seriesId)}`,
   leaders: (season: number, query = '') => `/lideres/${season}${query}`,

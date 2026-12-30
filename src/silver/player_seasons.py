@@ -25,7 +25,7 @@ PCT_0_100 = ["orb_pct", "drb_pct", "trb_pct", "ast_pct", "stl_pct", "blk_pct", "
 PER100 = [f"{c}_per100" for c in COUNTING if c not in ("trb",)] + ["trb_per100", "off_rtg", "def_rtg"]
 COLUMNS = [
     "season", "season_type", "lg", "player_id", "player_name", "team_abbr", "is_season_total", "n_teams", "stint",
-    "age", "pos", "experience", "g", "gs", "mp", *COUNTING, *SHOOTING_PCT, *ADVANCED, *PER100,
+    "age", "pos", "experience", "g", "gs", "mp", *COUNTING, "triple_doubles", *SHOOTING_PCT, *ADVANCED, *PER100,
 ]
 
 SUMITRO_RENAME = {
@@ -34,7 +34,7 @@ SUMITRO_RENAME = {
     "ft_percent": "ft_pct", "ts_percent": "ts_pct", "x3p_ar": "fg3a_rate", "f_tr": "fta_rate",
     "orb_percent": "orb_pct", "drb_percent": "drb_pct", "trb_percent": "trb_pct", "ast_percent": "ast_pct",
     "stl_percent": "stl_pct", "blk_percent": "blk_pct", "tov_percent": "tov_pct", "usg_percent": "usg_pct",
-    "ws_48": "ws_per_48", "o_rtg": "off_rtg", "d_rtg": "def_rtg",
+    "ws_48": "ws_per_48", "o_rtg": "off_rtg", "d_rtg": "def_rtg", "trp_dbl": "triple_doubles",
 }
 BBREF_RENAME = {
     "player": "player_name", "team_id": "team_abbr", "efg_pct": "efg_pct",
@@ -62,11 +62,13 @@ def finalize(df: pd.DataFrame, season_type: str) -> pd.DataFrame:
         df[col] = to_number(df[col])  # misma conversión que el control de sustitución de Bronze
     for col in ("season", "n_teams", "stint"):
         df[col] = df[col].astype("int64")
-    int_cols = ("season", "n_teams", "stint", "g", "gs", "age", "experience", *COUNTING)
-    for col in ("g", "gs", "age", "experience", *COUNTING):
+    counts = ("g", "gs", "age", "experience", *COUNTING, "triple_doubles")
+    int_cols = ("season", "n_teams", "stint", *counts)
+    for col in counts:
         df[col] = df[col].round().astype("Int64")
     for col in (c for c in numeric if c not in int_cols):
         df[col] = df[col].astype("float64")
+    df["triple_doubles"] = df["triple_doubles"].mask(df["trb"].isna())  # sin rebotes (hasta 1950), la fuente pone 0
     df["is_season_total"] = df["is_season_total"].astype(bool)
     return df[COLUMNS]
 

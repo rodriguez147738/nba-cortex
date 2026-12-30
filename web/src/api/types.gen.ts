@@ -62,7 +62,7 @@ export interface CareerLeadersSummary {
   stats: CareerLeadersPage[];
 }
 
-export type CareerStat = "pts" | "g" | "wins" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf";
+export type CareerStat = "pts" | "g" | "wins" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf" | "triple_doubles" | "double_doubles";
 
 export interface Championship {
   season: number;
@@ -89,6 +89,81 @@ export interface DraftPick {
 
 export interface ErrorMessage {
   detail: string;
+}
+
+export interface Franchise {
+  franchise_id: number;
+  team_abbr: string;
+  team_name: string;
+  active: boolean;
+  names: FranchiseName[];
+  first_season: number;
+  last_season: number;
+  n_seasons: number;
+  n_playoffs: number;
+  championships: number[];
+  conference_titles: number[];
+  w: number | null;
+  l: number | null;
+  win_pct: number | null;
+  playoff_w: number | null;
+  playoff_l: number | null;
+}
+
+export interface FranchiseAward {
+  season: number;
+  kind: "mvp" | "finals_mvp" | "dpoy" | "roy" | "smoy" | "mip" | "clutch_poy" | "all_nba" | "all_defense" | "all_rookie" | "all_star";
+  team_number: number | null;
+  player_id: string;
+  player_name: string;
+  teams: string[];
+}
+
+export interface FranchiseDetail {
+  franchise_id: number;
+  team_abbr: string;
+  team_name: string;
+  active: boolean;
+  names: FranchiseName[];
+  first_season: number;
+  last_season: number;
+  n_seasons: number;
+  n_playoffs: number;
+  championships: number[];
+  conference_titles: number[];
+  w: number | null;
+  l: number | null;
+  win_pct: number | null;
+  playoff_w: number | null;
+  playoff_l: number | null;
+  seasons: FranchiseSeason[];
+  awards: FranchiseAward[];
+}
+
+export interface FranchiseName {
+  team_abbr: string;
+  team_name: string;
+  first_season: number;
+  last_season: number;
+}
+
+export interface FranchiseSeason {
+  season: number;
+  team_abbr: string;
+  team_name: string;
+  season_complete: boolean;
+  conference: string | null;
+  division: string | null;
+  conference_rank: number | null;
+  division_rank: number | null;
+  league_rank: number | null;
+  w: number | null;
+  l: number | null;
+  win_pct: number | null;
+  playoff_w: number | null;
+  playoff_l: number | null;
+  played_play_in: boolean | null;
+  last_series: TeamSeries | null;
 }
 
 export interface GameDays {
@@ -455,6 +530,7 @@ export interface SeasonHigh {
   season: number;
   teams: string[];
   g: number;
+  games_missing: number | null;
 }
 
 export interface SeasonHighsPage {
@@ -480,7 +556,7 @@ export interface SeasonSelections {
   groups: SelectionGroup[];
 }
 
-export type SeasonStat = "pts" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf";
+export type SeasonStat = "pts" | "mp" | "fg" | "fga" | "fg2" | "fg2a" | "fg3" | "fg3a" | "ft" | "fta" | "trb" | "orb" | "drb" | "ast" | "stl" | "blk" | "tov" | "pf" | "triple_doubles" | "double_doubles";
 
 export interface SelectedPlayer {
   player_id: string;

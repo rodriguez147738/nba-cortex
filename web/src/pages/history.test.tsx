@@ -23,7 +23,7 @@ const careerSummary: CareerLeadersSummary = { season_type: 'regular', stats: [
 ] }
 
 const wilt1962: SeasonHigh = { rank: 1, player_id: 'chambwi01', player_name: 'Wilt Chamberlain', value: 50.3625,
-  season: 1962, teams: ['PHW'], g: 80 }
+  season: 1962, teams: ['PHW'], g: 80, games_missing: null }
 const wilt1965: SeasonHigh = { ...wilt1962, rank: 2, value: 34.7123, season: 1965, teams: ['SFW', 'PHI'], g: 73 }
 const seasonPage: SeasonHighsPage = { stat: 'pts', season_type: 'regular', since: 1947, total: 500,
   tied_after: 0, items: [wilt1962, wilt1965] }
@@ -124,10 +124,10 @@ describe('históricos: sin datos', () => {
     expect(within(regular).queryByRole('list')).toBeNull()
     await userEvent.setup().click(within(regular).getByRole('link', { name: 'Ver todos los de temporada regular' }))
     const points = await screen.findByRole('region', { name: 'Puntos' })
-    expect(within(points).getByText('No hay datos de esta estadística.')).toBeInTheDocument()
+    expect(within(points).getByText('No consta ningún jugador con esta estadística.')).toBeInTheDocument()
     await userEvent.setup().click(within(points).getByRole('link', { name: 'Ver la lista completa de puntos' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Puntos en un partido de temporada regular' })).toBeInTheDocument()
-    expect(await screen.findByText('No hay datos de esta estadística.')).toBeInTheDocument()
+    expect(await screen.findByText('No consta ningún jugador con esta estadística.')).toBeInTheDocument()
     expect(screen.queryByText(/La lista no llega/)).toBeNull()
   })
 })
@@ -139,7 +139,8 @@ describe('históricos: los récords de una fase', () => {
     const blocks = await screen.findByRole('region', { name: 'Tapones' })
     expect(within(blocks).getAllByRole('listitem').map((li) => (li as HTMLLIElement).value)).toEqual([1, 1])
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(
-      ['Puntos y partidos', 'Tiro', 'Rebotes y asistencias', 'Robos, tapones, pérdidas y faltas'])
+      ['Puntos y partidos', 'Tiro', 'Rebotes y asistencias', 'Triples-dobles y dobles-dobles',
+        'Robos, tapones, pérdidas y faltas'])
     expect(within(blocks).getByRole('link', { name: 'Ver la lista completa de tapones' })).toHaveAttribute('href', '/historicos/regular?stat=blk')
     const phases = screen.getByRole('navigation', { name: 'Temporada regular o playoffs' })
     expect(within(phases).getByRole('link', { name: 'Temporada regular' })).toHaveAttribute('aria-current', 'page')
@@ -199,6 +200,18 @@ describe('históricos: la lista de una estadística', () => {
       ['1. Wilt Chamberlain', '50,36', '1961-62', 'PHW', '80'], ['2. Wilt Chamberlain', '34,71', '1964-65', 'SFW · PHI', '73']])
     expect(within(table).getByRole('link', { name: 'PHI' })).toHaveAttribute('href', '/equipo/PHI/1965')
     expect(screen.getByText(/Los 500 mejores promedios de una temporada\. Mínimo para entrar: 55 partidos/)).toBeInTheDocument()
+  })
+
+  it('los dobles-dobles de una temporada: cuántos, no un promedio, y los partidos en duda', async () => {
+    mockApi({ '/season-highs/regular/double_doubles': { ...seasonPage, stat: 'double_doubles', since: 1951, items: [
+      { ...wilt1962, value: 80, games_missing: 0 }, { ...wilt1965, player_id: 'bellawa01', player_name: 'Walt Bellamy', value: 73, games_missing: 3 }] } })
+    renderAt('/historicos/regular?en=temporada&stat=double_doubles')
+    const table = await screen.findByRole('table', { name: 'Dobles-dobles en una temporada regular' })
+    expect(within(table).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(
+      ['Jugador', 'Total', 'Temporada', 'Equipos', 'PJ', 'Sin datos'])
+    expect(bodyRows(table).map(cells)).toEqual([['1. Wilt Chamberlain', '80', '1961-62', 'PHW', '80', ''],
+      ['2. Walt Bellamy', '73', '1964-65', 'SFW · PHI', '73', '3']])
+    expect(screen.getByText(/^Las 500 temporadas con más dobles-dobles\. Un doble-doble es llegar a 10 o más en dos/)).toBeInTheDocument()
   })
 
   it('en un partido: fecha, rival (@ si jugó fuera) y resultado', async () => {

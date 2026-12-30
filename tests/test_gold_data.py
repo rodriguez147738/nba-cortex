@@ -820,6 +820,19 @@ def test_player_per_game_averages(gold):
     assert q(gold, "SELECT COUNT(*) FROM obt_player_season WHERE po_g IS NULL AND po_pts_per_g IS NOT NULL")[0][0] == 0
 
 
+def test_official_triple_doubles(gold):
+    """Recuento de Basketball-Reference, solo de temporada regular y desde que hay rebotes. El de un traspasado es la suma
+    de sus equipos (Jason Kidd, 2008: NJN y DAL)."""
+    assert q(gold, """SELECT player_id, SUM(triple_doubles) FROM fact_player_season
+                      WHERE is_season_total AND player_id IN ('roberos01', 'johnsma02', 'kiddja01') GROUP BY 1 ORDER BY 1""") == [
+        ("johnsma02", 138), ("kiddja01", 107), ("roberos01", 181)]
+    assert q(gold, """SELECT MIN(season), COUNT(DISTINCT season_type) FROM fact_player_season
+                      WHERE triple_doubles IS NOT NULL""") == [(1951, 1)]
+    assert q(gold, """SELECT player_id, season FROM fact_player_season WHERE season_type = 'regular' GROUP BY 1, 2
+                      HAVING COUNT(*) > 1 AND SUM(triple_doubles) FILTER (WHERE stint = 0)
+                                              <> SUM(triple_doubles) FILTER (WHERE stint > 0)""") == []
+
+
 def test_obt_has_every_playoff_stat(gold):
     """Cada estadística de jugador-temporada está en la OBT para regular (sin prefijo) y para playoffs (po_), con los
     mismos valores que fact_player_season (LeBron 2016 en playoffs: 21 partidos, PER, WS/48 y por 100 posesiones)."""
@@ -829,6 +842,7 @@ def test_obt_has_every_playoff_stat(gold):
             "stint", "age", "pos", "experience"}
     stats = [c for c in fact if c not in keys]
     assert [c for c in stats if c not in obt] == []
+    stats.remove("triple_doubles")   # el recuento oficial es solo de temporada regular
     assert [c for c in stats if f"po_{c}" not in obt] == []
     diff = q(gold, f"""
         SELECT COUNT(*) FROM obt_player_season o
@@ -900,6 +914,25 @@ def test_latest_season_awards_present(gold):
     assert {"mvp", "roy", "dpoy", "smoy", "mip"} <= {w[0] for w in winners}
     n = q(gold, f"SELECT COUNT(*) FROM fact_all_league WHERE season = {paths.LAST_COMPLETE_SEASON} AND selection_type = 'All-NBA'")[0][0]
     assert n == 15
+
+
+def test_all_star_team_is_one_he_played_for(gold):
+    """El equipo de cada All-Star es uno de los suyos de esa temporada; solo Magic Johnson (1992) no la jugó."""
+    outside = q(gold, """
+        SELECT a.season, a.player_id, a.team_abbr FROM fact_all_star a
+        WHERE NOT EXISTS (SELECT 1 FROM fact_player_season s WHERE s.season = a.season AND s.player_id = a.player_id
+                          AND s.season_type = 'regular' AND s.stint > 0 AND s.team_abbr = a.team_abbr)""")
+    assert outside == [(1992, "johnsma02", "LAL")]
+    teams = dict(q(gold, """SELECT player_id || a.season, a.team_abbr FROM fact_all_star a
+                            JOIN fact_player_season s USING (season, player_id)
+                            WHERE s.season_type = 'regular' AND s.stint = 0"""))
+    assert len(teams) == 35     # traspasados esa temporada
+    # antes o después de su traspaso; Harden (2022) y Durant (2023), lesionados, aún no habían debutado con su equipo nuevo
+    expected = {"hardeja012022": "PHI", "duranke012023": "PHO",
+                "paytoga012003": "SEA", "mutomdi012001": "ATL", "cartevi012005": "NJN", "couside012017": "SAC",
+                "vucevni012021": "ORL", "hardeja012021": "BRK", "irvinky012023": "DAL", "davisan022025": "DAL",
+                "chambwi011965": "SFW", "scolafr011953": "BLB"}
+    assert {k: teams[k] for k in expected} == expected
 
 
 def test_finals_mvp_one_per_season_from_the_finals(gold):

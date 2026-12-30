@@ -645,6 +645,7 @@ PHASES = ("regular", "playoffs")
     # récords de jugadores retirados: no cambian con la temporada en curso
     ("regular/ast", "stockjo01", 15806), ("regular/stl", "stockjo01", 3265), ("regular/blk", "olajuha01", 3830),
     ("regular/trb", "chambwi01", 23924), ("regular/ft", "malonka01", 9787), ("regular/wins", "abdulka01", 1074),
+    ("regular/double_doubles", "chambwi01", 964), ("playoffs/double_doubles", "duncati01", 164),
     ("playoffs/ast", "johnsma02", 2346), ("playoffs/trb", "russebi01", 4104), ("playoffs/blk", "duncati01", 568),
 ])
 def test_career_records(client, url, player_id, value):
@@ -659,7 +660,8 @@ def test_career_leaders_match_the_career_of_each_player(client, season_type):
     for stat in get(client, f"/career-leaders/{season_type}")["stats"]:
         name = stat["stat"]
         assert len(stat["items"]) == 5 and [i["rank"] for i in stat["items"]] == sorted(i["rank"] for i in stat["items"])
-        if name in ("wins", "fg2", "fg2a", "orb", "drb"):  # la ficha no los trae
+        # la ficha no los trae
+        if name in ("wins", "fg2", "fg2a", "orb", "drb", "triple_doubles", "double_doubles"):
             continue
         for item in stat["items"]:
             player = item["player_id"]
@@ -694,9 +696,35 @@ def test_career_wins_never_exceed_the_games_with_box_score(client, season_type):
         assert {p: (wins[p]["value"], wins[p]["games_missing"]) for p in known} == known
 
 
+def test_box_score_counts_fit_the_season_and_the_official_triple_doubles(gold):
+    """Lo contado y lo dudoso nunca pasan de los partidos jugados, desde 1997 no hay dudas y hasta 1950, sin rebotes, no se
+    cuentan dobles-dobles ni triples-dobles (tres constan con puntos y asistencias). Los triples-dobles contados son los oficiales desde 1962, menos uno arriba o abajo en 17 casos (Magic Johnson, 1988: 13 en los box scores y 12
+    oficiales)."""
+    from src.api.box_counts import COUNTS, box_counts_by
+
+    for season_type in PHASES:
+        too_many = " OR ".join(f"b.{c} + b.{c}_missing > s.g" for c in COUNTS)
+        doubt = " OR ".join(f"b.{c}_missing > 0" for c in COUNTS)
+        assert gold.execute(f"""
+            SELECT s.player_id, s.season FROM ({box_counts_by('player_id, season')}) b
+            JOIN fact_player_season s USING (player_id, season)
+            WHERE s.season_type = ? AND s.is_season_total AND ({too_many} OR (s.season >= 1997 AND ({doubt})))""",
+            [season_type] * 3).fetchall() == [], season_type
+        early = gold.execute(f"""
+            SELECT sum(wins) > 0, sum(double_doubles), sum(triple_doubles), sum(double_doubles_missing + triple_doubles_missing)
+            FROM ({box_counts_by('season', 'season < 1951')})""", [season_type] * 2).fetchall()
+        assert early == [(True, 0, 0, 0)], season_type
+    differences = gold.execute(f"""
+        SELECT b.triple_doubles - s.triple_doubles FROM ({box_counts_by('player_id, season')}) b
+        JOIN fact_player_season s USING (player_id, season)
+        WHERE s.season_type = ? AND s.is_season_total AND s.season >= 1962 AND b.triple_doubles <> s.triple_doubles""",
+        ["regular"] * 3).fetchall()
+    assert len(differences) <= 17 and {abs(d) for d, in differences} == {1}
+
+
 def test_tiebreakers_are_not_in_the_season_totals(gold):
     """Sin los desempates de `TIEBREAKERS`, los equipos que los jugaron tienen justo los partidos que cuentan los totales."""
-    from src.api.routes.career_leaders import TIEBREAKERS
+    from src.api.box_counts import TIEBREAKERS
 
     teams = gold.execute(f"""
         WITH teams AS (SELECT season, game_id, unnest([home_team_abbr, away_team_abbr]) AS team FROM fact_game
@@ -718,6 +746,7 @@ def test_the_aba_does_not_count(client):
 @pytest.mark.parametrize(("url", "player_id", "season", "value"), [
     ("regular/pts", "chambwi01", 1962, 50.36), ("regular/ast", "stockjo01", 1990, 14.54),
     ("regular/stl", "roberal01", 1986, 3.67), ("regular/blk", "eatonma01", 1985, 5.56),
+    ("regular/triple_doubles", "westbru01", 2017, 42), ("playoffs/triple_doubles", "jokicni01", 2023, 10),
     ("playoffs/pts", "westje01", 1965, 40.64),  # y no Jordan en 1986: 43,7 en solo 3 partidos
 ])
 def test_season_records(client, url, player_id, season, value):
@@ -834,3 +863,75 @@ def test_game_highs_complete_since(gold):
             if stat == "fg2a" and threes_since[season_type] > 1980:
                 first = max(first, threes_since[season_type])
             assert first == since, (stat, season_type)
+
+
+# --- franquicias ----------------------------------------------------------------------------------------------------
+def test_franchises_share_every_title(client, gold):
+    franchises = get(client, "/franchises")
+    assert [f["active"] for f in franchises] == [True] * 30 + [False] * 15
+    for key, depth in (("championships", 0), ("conference_titles", 1)):
+        winners = gold.execute("SELECT season FROM fact_playoff_series WHERE depth_from_finals = ? ORDER BY 1", [depth]).fetchall()
+        assert sorted(s for f in franchises for s in f[key]) == [s for s, in winners], key
+    titles = {f["team_abbr"]: len(f["championships"]) for f in franchises}
+    assert {a: titles[a] for a in ("BOS", "LAL", "GSW", "CHI", "SAS", "DET", "PHI", "OKC", "ATL", "SAC", "BLB")} == {
+        "BOS": 18, "LAL": 17, "GSW": 7, "CHI": 6, "SAS": 5, "DET": 3, "PHI": 3, "OKC": 2, "ATL": 1, "SAC": 1, "BLB": 1}
+    names = {f["team_abbr"]: [n["team_name"] for n in f["names"]] for f in franchises}
+    assert names["GSW"] == ["Philadelphia Warriors", "San Francisco Warriors", "Golden State Warriors"]
+    assert names["CHO"] == ["Charlotte Hornets", "Charlotte Bobcats", "Charlotte Hornets"]      # sin equipo en 2003 y 2004
+
+
+def test_franchise_seasons_agree_with_each_team_page(client):
+    thunder = get(client, "/franchises/SEA")
+    assert (thunder["team_abbr"], len(thunder["seasons"])) == ("OKC", thunder["n_seasons"])
+    for season, abbr in ((2025, "OKC"), (2005, "SEA"), (1979, "SEA"), (1968, "SEA")):
+        line = next(s for s in thunder["seasons"] if s["season"] == season)
+        team = get(client, f"/teams/{abbr}/{season}")
+        assert (line["team_abbr"], line["w"], line["l"]) == (abbr, team["regular"]["w"], team["regular"]["l"])
+        assert line["last_series"] == (team["series"][-1] if team["series"] else None)
+
+
+def test_every_award_is_in_the_franchises_of_its_teams(client, gold):
+    """Cada premio, quinteto y All-Star sale en todas las franquicias de sus equipos, y en ninguna otra."""
+    found: dict[tuple, set[str]] = {}
+    teams: dict[tuple, list[str]] = {}
+    franchise_of = dict(gold.execute("""SELECT DISTINCT t.team_abbr, f.current_abbr
+                                        FROM dim_team_season t JOIN dim_franchise f USING (franchise_id)""").fetchall())
+    for f in get(client, "/franchises"):
+        for a in get(client, f"/franchises/{f['team_abbr']}")["awards"]:
+            key = (a["season"], a["kind"], a["team_number"], a["player_id"])
+            assert f["team_abbr"] not in found.setdefault(key, set()), key
+            found[key].add(f["team_abbr"])
+            teams[key] = a["teams"]
+    assert all(found[k] == {franchise_of[t] for t in teams[k]} for k in found)
+    total = gold.execute("""SELECT (SELECT count(*) FROM fact_award_vote WHERE winner) + (SELECT count(*) FROM fact_finals_mvp)
+                            + (SELECT count(*) FROM fact_all_league) + (SELECT count(*) FROM fact_all_star)""").fetchone()[0]
+    assert len(found) == total
+    assert found[2001, "dpoy", None, "mutomdi01"] == {"ATL", "PHI"} and found[2001, "all_star", None, "mutomdi01"] == {"ATL"}
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("LAL/leaders/regular/pts", [("Kobe Bryant", 33643), ("Jerry West", 25192), ("Kareem Abdul-Jabbar", 24176)]),
+    ("CHI/leaders/regular/pts", [("Michael Jordan", 29277), ("Scottie Pippen", 15123), ("Bob Love", 12623)]),
+    ("OKC/leaders/regular/ast", [("Gary Payton", 7384), ("Russell Westbrook", 6897), ("Nate McMillan", 4893)]),
+    ("LAL/leaders/playoffs/ast", [("Magic Johnson", 2346), ("Kobe Bryant", 1040), ("Jerry West", 970)]),
+    ("SAS/leaders/regular/wins", [("Tim Duncan", 1001)]),
+])
+def test_franchise_leaders(client, url, expected):
+    items = get(client, f"/franchises/{url}?limit={len(expected)}")["items"]
+    assert [(i["player_name"], i["value"]) for i in items] == expected
+
+
+@pytest.mark.parametrize("season_type", PHASES)
+def test_franchise_totals_add_up_to_the_career(gold, season_type):
+    """Lo que hizo cada jugador con cada franquicia suma su carrera, en los totales y en lo que se cuenta en los box scores."""
+    from src.api.routes.career_leaders import STATS, leaders
+
+    everyone = 10_000
+    added: dict[tuple[str, str], float] = {}
+    for key, in gold.execute("SELECT franchise_id FROM dim_franchise").fetchall():
+        for page in leaders(gold, STATS, season_type, everyone, franchise_id=key):
+            for i in page["items"]:
+                added[page["stat"], i["player_id"]] = added.get((page["stat"], i["player_id"]), 0) + i["value"]
+    career = {(p["stat"], i["player_id"]): i["value"] for p in leaders(gold, STATS, season_type, everyone) for i in p["items"]}
+    assert {k: (v, career.get(k)) for k, v in added.items() if v != career.get(k)} == {}
+    assert added.keys() == career.keys()
