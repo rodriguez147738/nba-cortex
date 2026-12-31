@@ -96,6 +96,9 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
   posesiones. Puede ser negativa. Se combina el nivel previo de regular (ataque corregido y defensa B)
   con el cambio observado en la serie y el cuadre con el marcador. Un jugador extraordinario que mantiene
   su nivel puede ser el primero. Mostrar aparte cuánto superó o quedó por debajo de lo esperado.
+- **Comparar series.** Mostrar el impacto por 100 posesiones, la contribución por partido de la
+  eliminatoria y el acumulado. Ordenar las actuaciones entre series por la segunda medida, contando
+  también los partidos que el jugador se perdió. Dentro de cada serie el orden por acumulado coincide.
 - **Cómo leer el orden.** Mostrar siempre el margen nominal del 95 % y los igualados con el primero.
   La simulación de T-22 encontró una cobertura menor, especialmente en pocas posesiones.
   Incluir puesto por equipo, posición y el contraste con RAPM v1. El on/off de la serie es informativo.
@@ -103,8 +106,10 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
 - **Partidos de cada serie**: se usan **todos**, también con los quintetos en pista (`fact_lineup_stint`, desde 1997):
   los 8 partidos de playoffs que no pasan sus validaciones no se filtran, porque su error es mínimo y quitar un partido
   cambia mucho más la serie (cuáles son y qué falla en cada uno, en `docs/arquitectura_datos.md`, «Comparar series»).
-- **Dificultad de la serie.** Fuerza del rival (SRS y porcentaje de victorias en regular), localía y ronda
-  conocidas antes del primer partido. Solo pondera el camino al anillo. Mostrar también la suma simple.
+- **Dificultad de la serie.** Medir cuánto costó ganar con las derrotas y los partidos ajustados,
+  junto con la fuerza del rival y la localía conocidas antes de jugar. Cualquier ronda puede pesar
+  más. Para el título, ponderar las medias por partido de las cuatro eliminatorias. Mostrar también
+  la media con pesos iguales y la suma simple de puntos.
 - **Datos**: `fact_player_game` + `fact_game.series_id` + `fact_playoff_series` + `obt_team_season`.
 - **Cobertura.** La primera entrega cubre las 450 series entre 1997 y 2026. Las anteriores quedan pendientes
   de una metodología propia y se mantienen fuera del ranking. Se informa de la cobertura de box scores de

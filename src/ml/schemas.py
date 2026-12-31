@@ -265,7 +265,7 @@ DEFENSE = pa.DataFrameSchema(
     unique=["season", "player_id"], strict=True, ordered=True,
 )
 
-SERIES_VERSION = "series-impact-v1"
+SERIES_VERSION = "series-impact-v2"
 SERIES_METHOD = "rapm-box"
 
 
@@ -285,6 +285,7 @@ PLAYER_SERIES = pa.DataFrameSchema(
         "position": pa.Column(str, pa.Check.isin(["PG", "SG", "SF", "PF", "C"])),
         "experience": pa.Column(int, pa.Check.ge(0)),
         "games": pa.Column(int, pa.Check.in_range(1, 7)),
+        "series_games": pa.Column(int, pa.Check.in_range(3, 7)),
         "minutes": pa.Column(float, pa.Check.gt(0)),
         "possessions": pa.Column(float, pa.Check.ge(0)),
         **{
@@ -294,6 +295,9 @@ PLAYER_SERIES = pa.DataFrameSchema(
         },
         **{c: pa.Column(float) for c in ("prior", "change", "impact", "contribution", "v1_contribution")},
         "margin95": pa.Column(float, pa.Check.ge(0)),
+        "contribution_per_game": pa.Column(float),
+        "margin95_per_game": pa.Column(float, pa.Check.ge(0)),
+        "impact_margin95": pa.Column(float, pa.Check.eq(1.96 * 1.9)),
         "vs_expected": pa.Column(float, nullable=True),
         "plus_minus": pa.Column(float, nullable=True),
         "on_off": pa.Column(float, nullable=True),
@@ -308,6 +312,9 @@ PLAYER_SERIES = pa.DataFrameSchema(
         pa.Check(lambda d: (d.impact_off + d.impact_def - d.impact).abs().lt(1e-9)),
         pa.Check(lambda d: ((d.impact + 2) * d.possessions / 100 - d.contribution).abs().lt(1e-9)),
         pa.Check(lambda d: (1.96 * 1.9 * d.possessions / 100 - d.margin95).abs().lt(1e-9)),
+        pa.Check(lambda d: d.games <= d.series_games),
+        pa.Check(lambda d: (d.contribution_per_game * d.series_games - d.contribution).abs().lt(1e-9)),
+        pa.Check(lambda d: (d.margin95_per_game * d.series_games - d.margin95).abs().lt(1e-9)),
         pa.Check(lambda d: d.vs_expected.isna() == d.possessions.eq(0)),
         pa.Check(lambda d: d.low_reliability == (d.experience.le(1) | d.missing_prior)),
         pa.Check(lambda d: d.series_rank == d.groupby("series_id").contribution.rank(method="min", ascending=False)),
@@ -326,21 +333,30 @@ SERIES = pa.DataFrameSchema(
         "winner_abbr": pa.Column(str),
         "loser_abbr": pa.Column(str),
         "games": pa.Column(int, pa.Check.ge(1)),
+        "winner_wins": pa.Column(int, pa.Check.ge(1)),
+        "loser_wins": pa.Column(int, pa.Check.ge(0)),
+        "close_games": pa.Column(int, pa.Check.ge(0)),
         "games_with_box": pa.Column(int, pa.Check.ge(0)),
         "coverage": pa.Column(str, pa.Check.isin(["full", "partial", "none"])),
         "method": pa.Column(str, pa.Check.isin(["pending", SERIES_METHOD])),
-        "series_difficulty": pa.Column(float, pa.Check.in_range(1, 1.9), nullable=True),
-        "loser_difficulty": pa.Column(float, pa.Check.in_range(1, 1.9), nullable=True),
+        "winner_pre_difficulty": pa.Column(float, pa.Check.in_range(0, 1), nullable=True),
+        "loser_pre_difficulty": pa.Column(float, pa.Check.in_range(0, 1), nullable=True),
+        "series_difficulty": pa.Column(float, pa.Check.in_range(1, 2), nullable=True),
         "title_weight": pa.Column(float, pa.Check.gt(0), nullable=True),
         "model_version": pa.Column(str, pa.Check.eq(SERIES_VERSION)),
     },
     checks=[
         pa.Check(lambda d: d.games_with_box <= d.games),
+        pa.Check(lambda d: d.winner_wins + d.loser_wins == d.games),
+        pa.Check(lambda d: d.close_games <= d.games),
         pa.Check(lambda d: d.coverage.eq("full") == d.games.eq(d.games_with_box)),
         pa.Check(lambda d: d.coverage.eq("none") == d.games_with_box.eq(0)),
         pa.Check(lambda d: d.method.eq("pending") == d.season.lt(1997)),
         pa.Check(lambda d: d.series_difficulty.isna() == d.season.lt(1997)),
-        pa.Check(lambda d: d.loser_difficulty.isna() == d.season.lt(1997)),
+        pa.Check(lambda d: d.winner_pre_difficulty.isna() == d.season.lt(1997)),
+        pa.Check(lambda d: d.loser_pre_difficulty.isna() == d.season.lt(1997)),
+        pa.Check(lambda d: d.loc[d.season.ge(1997)].groupby("season").title_weight.count().eq(4).all()),
+        pa.Check(lambda d: d.loc[d.season.lt(1997)].title_weight.isna().all()),
         pa.Check(lambda d: d.groupby("season").title_weight.mean().dropna().sub(1).abs().lt(1e-9).all()),
     ],
     strict=True,
@@ -354,6 +370,7 @@ TITLE_RUNS = pa.DataFrameSchema(
         "series_with_data": pa.Column(int, pa.Check.in_range(1, 4)),
         "simple_importance": pa.Column(float),
         "weighted_importance": pa.Column(float),
+        "unweighted_per_game": pa.Column(float),
         "simple_rank": pa.Column(int, pa.Check.ge(1)),
         "rank": pa.Column(int, pa.Check.ge(1)),
         "model_version": pa.Column(str, pa.Check.eq(SERIES_VERSION)),

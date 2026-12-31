@@ -134,7 +134,15 @@ def test_both_invalid_flags_and_points_without_possessions_are_kept():
     assert home.own_poss.sum() == 3
 
 
-def test_pre_series_difficulty_and_champion_weight_normalization():
+def test_comparison_uses_all_series_games_including_absences():
+    players = pd.DataFrame({"series_id": ["a", "b"], "games": [4, 5], "contribution": [52, 70], "margin95": [12, 14]})
+    series = pd.DataFrame({"series_id": ["b", "a"], "games": [7, 4]})
+    result = model.comparison_metrics(players, series)
+    assert result.contribution_per_game.tolist() == [13, 10]
+    assert result.margin95_per_game.tolist() == [3, 2]
+
+
+def test_difficulty_depends_on_play_not_round_and_separates_pregame_context():
     teams = pd.DataFrame({"season": 2019, "team_abbr": ["H", "A", "B"], "srs": [0, 1, 2], "win_pct": [0.5, 0.6, 0.7]})
     series = pd.DataFrame(
         {
@@ -144,30 +152,41 @@ def test_pre_series_difficulty_and_champion_weight_normalization():
             "loser_abbr": "B",
             "first_home": "B",
             "round_num": [1, 2, 3, 4],
-            "games": 4,
-            "games_with_box": 4,
+            "games": [7, 4, 4, 4],
+            "games_with_box": [7, 4, 4, 4],
+            "winner_wins": 4,
+            "loser_wins": [3, 0, 0, 0],
+            "close_games": [0, 2, 0, 0],
         }
     )
     result = model.series_table(series, teams)
-    np.testing.assert_allclose(result.series_difficulty, [1.6, 1.7, 1.8, 1.9])
-    np.testing.assert_allclose(result.loser_difficulty, [1.0, 1.1, 1.2, 1.3])
+    np.testing.assert_allclose(result.winner_pre_difficulty, 1)
+    np.testing.assert_allclose(result.loser_pre_difficulty, 0)
+    np.testing.assert_allclose(result.series_difficulty, [1.75, 1.375, 1.25, 1.25])
     assert result.title_weight.mean() == pytest.approx(1.0)
-    other = model.series_table(series.assign(games=7, games_with_box=7, winner_abbr="B", loser_abbr="H"), teams)
-    np.testing.assert_allclose(other.loser_difficulty, result.series_difficulty)
+    assert result.title_weight.idxmax() == 0
+    other = model.series_table(series.assign(winner_abbr="B", loser_abbr="H"), teams)
+    np.testing.assert_allclose(other.loser_pre_difficulty, result.winner_pre_difficulty)
+    best_of_five = result.iloc[[0]].assign(winner_wins=3, loser_wins=2, games=5)
+    assert model.observed_difficulty(best_of_five).iloc[0] == pytest.approx(result.series_difficulty.iloc[0])
     neutral = model.series_table(series.assign(season=2020), teams.assign(season=2020))
-    np.testing.assert_allclose(neutral.series_difficulty, result.series_difficulty - 0.05)
+    np.testing.assert_allclose(neutral.winner_pre_difficulty, 0.9)
+    np.testing.assert_allclose(neutral.loser_pre_difficulty, 0.1)
     players = pd.DataFrame(
         {
-            "series_id": ["a", "d", "a", "d"],
+            "series_id": ["a", "d"],
             "team_abbr": "H",
             "season": 2019,
-            "player_id": list("xxyy"),
-            "nba_person_id": [1, 1, 2, 2],
-            "contribution": [100.0, 0.0, 0.0, 95.0],
+            "player_id": ["x", "y"],
+            "nba_person_id": [1, 2],
+            "contribution": [70.0, 48.0],
+            "margin95": 10.0,
         }
     )
-    runs = model.title_runs(players, result)
-    assert runs.iloc[0].player_id == "y" and runs.iloc[0].simple_rank == 2
+    runs = model.title_runs(model.comparison_metrics(players, result), result)
+    assert runs.iloc[0].player_id == "x"
+    np.testing.assert_allclose(runs.unweighted_per_game, [2.5, 3.0])
+    assert runs.iloc[0].weighted_importance == pytest.approx(10 * 1.75 / (1.75 + 1.375 + 2 * 1.25))
 
 
 def test_known_impact_simulation_reports_coverage():
@@ -226,9 +245,16 @@ def test_full_series_reference_tables_and_diagnostics(gold):
     players = PLAYER_SERIES.validate(tables["player_series"])
     titles = TITLE_RUNS.validate(tables["title_runs"])
     assert len(players) == 10985 and not players.duplicated(["series_id", "nba_person_id"]).any()
+    absent = players[players.games < players.series_games]
+    assert len(absent) > 0
+    expected_games = absent.series_id.map(data.games.groupby("series_id").size())
+    np.testing.assert_allclose(absent.contribution_per_game, absent.contribution / expected_games)
+    np.testing.assert_allclose(absent.impact, full.loc[absent.index, "impact"])
     assert len(series) == 914 and series.method.eq("pending").sum() == 464
     assert series.title_weight.count() == 120 and titles.season.nunique() == 30
     assert titles.groupby("season")["rank"].min().eq(1).all()
+    path = series.dropna(subset=["title_weight"])
+    assert set(path.loc[path.groupby("season").title_weight.idxmax()].round_num) == {1, 2, 3, 4}
     assert players.loc[players.player_id.eq("wembavi01") & players.season.eq(2026), "experience"].eq(2).all()
     bad = players.copy()
     bad.loc[0, "contribution"] += 1

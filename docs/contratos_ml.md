@@ -380,7 +380,7 @@ temporada y peso (la web muestra el top 10). `team_abbr = 'TOT'` para los traspa
 
 T-22 se regenera con `python -m src.ml.series_importance` a partir de Gold en lectura
 y la [tabla de T-58](#t-57-y-t-58--rapm-de-cierre). Si falta esa tabla, ejecutar antes
-`python -m src.ml.rapm_defense`. Las tres salidas llevan `model_version = series-impact-v1`
+`python -m src.ml.rapm_defense`. Las tres salidas llevan `model_version = series-impact-v2`
 y contratos Pandera en `src/ml/schemas.py`. El [estudio](estudio_importancia_series.md)
 detalla el método, la comprobación frente al prototipo y las limitaciones.
 
@@ -394,6 +394,8 @@ entre 1997 y 2026. Clave `(series_id, nba_person_id)`. Se incluyen los dos equip
 | `experience`, `missing_prior`, `low_reliability`, `method` | Temporadas previas, ausencia en T-58, poca fiabilidad (sin previa o en sus dos primeras temporadas) y método `rapm-box`. |
 | `prior`, `regular`, `series`, `change`, `adjustment`, `impact` con sufijos `_off` y `_def` | P, R, S, cambio centrado, cuadre e impacto por lado, por 100 posesiones. Positivo en defensa significa mejor defensa. |
 | `prior`, `change`, `impact` | Sumas respectivas de ataque más defensa. |
+| `impact_margin95` | Semiancho nominal de `impact`, en puntos por 100 posesiones en pista (1,96 × 1,9). |
+| `series_games`, `contribution_per_game`, `margin95_per_game` | Partidos de la eliminatoria completa, contribución y margen divididos por ese número. Es la escala principal para comparar series. Perderse un partido cuenta como aportar cero en él. |
 | `contribution`, `margin95` | Puntos sobre la referencia de −2 y semiancho nominal de incertidumbre. Se muestran juntos. No se reparten porcentajes porque hay aportaciones negativas. |
 | `vs_expected` | Cambio dividido por su desviación habitual. Solo informa. Nulo sin posesiones. |
 | `series_rank`, `team_rank`, `position_rank` | Puesto descendente por contribución en la serie completa, en el equipo y en la posición entre ambos equipos. Los empates exactos comparten el primer puesto aplicable. |
@@ -413,35 +415,41 @@ cuantifica las apariciones con cero minutos. El cálculo es retrospectivo.
 `SERIES` tiene una fila por `series_id` para las 914 series. Incluye `season`, `round_num`,
 `winner_abbr`, `loser_abbr`, `games`, `games_with_box` y `coverage` (889 `full`, 25 `none`,
 `partial` si faltan partidos). Las 464 anteriores a 1997 tienen `method = pending`, sin
-dificultad ni valoraciones. En las 450 restantes, `method = rapm-box`, `series_difficulty`
-es la dificultad bruta del ganador y `loser_difficulty` la del perdedor. Solo se indica
+dificultad ni valoraciones. Se incluyen `winner_wins`, `loser_wins` y `close_games` (partidos
+con diferencia final de hasta cinco puntos, tras prórrogas). Las 450 modernas usan
+`method = rapm-box` y los indicadores de dificultad que se detallan debajo. Solo se indica
 `title_weight` en las cuatro series de cada campeón.
 
-#### Dificultad fijada antes de calcular los rankings de T-22
+#### Dificultad previa y dificultad observada
 
 Para cada participante se valora al rival con dos percentiles de la regular
 de ese año, uno de SRS y otro de porcentaje de victorias. Se calculan sobre
 todos los equipos como `(puesto ascendente medio − 1) / (equipos − 1)`.
 Se usa el promedio de los dos, F. L vale 0 con localía en el primer partido,
-1 sin ella y 0,5 en sede neutral (2020). La ronda r va de 1 a 4.
+1 sin ella y 0,5 en sede neutral (2020). El contexto previo **P = 0,80 × F + 0,20 × L**
+se calcula para ambos lados con información conocida antes de J1. Se guarda como
+`winner_pre_difficulty` y `loser_pre_difficulty` según quién acabó ganando.
 
-**D = 1 + 0,50 × F + 0,10 × L + 0,10 × (r − 1)**. Es una convención descriptiva.
-La fuerza del rival aporta hasta 0,50, más que la ronda y la localía juntas.
-Las dos señales de fuerza comparten el mismo presupuesto por su correlación.
-Solo se usan datos conocidos antes del primer partido. Se calcula D para ambos
-lados sin usar el resultado, la duración ni el margen de la serie.
+Para describir cuánto costó ganar, `series_difficulty` usa **D = 1 + 0,50 × R + 0,25 × C + 0,25 × P**.
+R es `loser_wins / (winner_wins − 1)`. Vale 0 en una barrida y 1 tanto en un 3-2
+como en un 4-3. C es `close_games / games`. P corresponde al ganador. Es una
+convención retrospectiva, con tres cuartas partes del ajuste para la resistencia
+observada y el resto para el contexto previo. La ronda no interviene. D y los
+pesos del campeón solo se conocen tras jugar y no se usan en predicción.
 
 Al terminar el camino del campeón, dividir cada D por la media de sus cuatro D.
-Esto conserva una media de pesos de 1 y las unidades en puntos. Todas las rondas
+Esto conserva una media de pesos de 1. Todas las rondas
 entran en el denominador, aunque un jugador se pierda alguna. La dificultad no
 interviene en la clasificación individual de una serie.
 
 ### `data/ml/series_importance/title_runs.parquet` (F8)
 `TITLE_RUNS` tiene una fila por `(season, nba_person_id)` del campeón entre 1997 y 2026.
 `team_abbr` y `player_id` identifican al equipo y al jugador. `series_with_data` cuenta
-las series que jugó. `weighted_importance` suma sus contribuciones multiplicadas
-por `title_weight` y determina `rank`. `simple_importance` y `simple_rank` recogen
-el contraste sin ponderar. Las dos sumas se expresan en puntos.
+las series que jugó. En v2, `weighted_importance` pasa de puntos acumulados a puntos
+por partido y determina `rank`. Es la suma de `contribution_per_game × title_weight`
+dividida por cuatro. `unweighted_per_game` da a cada serie el mismo peso de 1/4.
+Una serie no disputada aporta cero en ambas medias. `simple_importance` y `simple_rank`
+conservan el total de puntos acumulados y su puesto.
 
 ### `data/ml/similarity/neighbors.parquet` (F7)
 `season, player_id, rank, neighbor_season, neighbor_player_id, similarity, model_version` — 10 vecinos por

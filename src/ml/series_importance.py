@@ -140,8 +140,8 @@ def score(frame, *, young=True):
     return rank_players(f)
 
 
-def difficulty(series, teams, side, rival):
-    """Peso bruto fijado en el contrato antes del análisis. No usa el marcador de la serie."""
+def pre_series_difficulty(series, teams, side, rival):
+    """Contexto conocido antes de J1, entre 0 y 1 para cada lado."""
     league = teams.set_index(["season", "team_abbr"])
     by_year = league.groupby(level="season")
     percentiles = (
@@ -150,7 +150,14 @@ def difficulty(series, teams, side, rival):
     opponents = pd.MultiIndex.from_frame(series[["season", rival]])
     strength = percentiles.mean(axis=1, skipna=False).reindex(opponents).to_numpy()
     road = series[side].ne(series.first_home).astype(float).mask(series.season.eq(2020), 0.5)
-    return (10 + 5 * strength + road + (series.round_num - 1)) / 10
+    return (4 * strength + road) / 5
+
+
+def observed_difficulty(series):
+    """Coste retrospectivo para el ganador. Un 3-2 y un 4-3 agotan el formato."""
+    resistance = series.loser_wins / (series.winner_wins - 1)
+    close = series.close_games / series.games
+    return 1 + 0.50 * resistance + 0.25 * close + 0.25 * series.winner_pre_difficulty
 
 
 def series_table(series, teams):
@@ -160,8 +167,9 @@ def series_table(series, teams):
         [table.games_with_box == 0, table.games_with_box == table.games], ["none", "full"], "partial"
     )
     table["method"] = np.where(modern, SERIES_METHOD, "pending")
-    table["series_difficulty"] = difficulty(table[modern], teams, "winner_abbr", "loser_abbr")
-    table["loser_difficulty"] = difficulty(table[modern], teams, "loser_abbr", "winner_abbr")
+    table["winner_pre_difficulty"] = pre_series_difficulty(table[modern], teams, "winner_abbr", "loser_abbr")
+    table["loser_pre_difficulty"] = pre_series_difficulty(table[modern], teams, "loser_abbr", "winner_abbr")
+    table["series_difficulty"] = observed_difficulty(table[modern])
     champions = table.loc[modern & table.round_num.eq(4)].set_index("season").winner_abbr
     path = table.loc[table.winner_abbr.eq(table.season.map(champions))]
     if not path.groupby("season").size().eq(4).all():
@@ -172,11 +180,15 @@ def series_table(series, teams):
 
 
 def title_runs(players, series):
-    weights = series[series.title_weight.notna()][[SID, "winner_abbr", "title_weight"]]
+    weights = series.loc[series.title_weight.notna(), [SID, "winner_abbr", "title_weight"]].copy()
+    # Las cuatro rondas forman el denominador aunque el jugador se pierda alguna.
+    weights["share"] = weights.title_weight / 4
     wins = players.merge(weights.rename(columns={"winner_abbr": "team_abbr"}), on=TEAM, validate="m:1")
-    wins["weighted"] = wins.contribution * wins.title_weight
+    wins["weighted"] = wins.contribution_per_game * wins.share
+    wins["unweighted"] = wins.contribution_per_game / 4
     runs = wins.groupby(["season", "team_abbr", "nba_person_id", "player_id"], as_index=False).agg(
         weighted_importance=("weighted", "sum"),
+        unweighted_per_game=("unweighted", "sum"),
         simple_importance=("contribution", "sum"),
         series_with_data=(SID, "size"),
     )
@@ -186,9 +198,19 @@ def title_runs(players, series):
     return TITLE_RUNS.validate(runs.sort_values(["season", "rank", "nba_person_id"])[list(TITLE_RUNS.columns)])
 
 
+def comparison_metrics(players, series):
+    games = players.series_id.map(series.set_index(SID).games)
+    return players.assign(
+        series_games=games,
+        contribution_per_game=players.contribution / games,
+        margin95_per_game=players.margin95 / games,
+        impact_margin95=1.96 * ERROR,
+    )
+
+
 def tables(players, series, teams):
     meta = series_table(series, teams)
-    published = players.assign(method=SERIES_METHOD, model_version=SERIES_VERSION)
+    published = comparison_metrics(players, meta).assign(method=SERIES_METHOD, model_version=SERIES_VERSION)
     published = PLAYER_SERIES.validate(published[list(PLAYER_SERIES.columns)])
     return {"series": meta, "player_series": published, "title_runs": title_runs(published, meta)}
 

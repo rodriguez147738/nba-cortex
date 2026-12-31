@@ -49,6 +49,7 @@ def load(con):
     series = con.execute(
         """WITH boxes AS (SELECT DISTINCT game_id FROM fact_player_game WHERE season_type='playoffs')
            SELECT s.series_id,s.season,s.round_num,s.winner_abbr,s.loser_abbr,s.games,
+                  s.winner_wins,s.loser_wins,count(*) FILTER (WHERE abs(g.home_pts-g.away_pts)<=5) close_games,
                   count(b.game_id) games_with_box, arg_min(g.home_team_abbr,(g.game_date,g.game_id)) first_home
            FROM fact_playoff_series s JOIN dim_season d USING(season)
            JOIN fact_game g USING(series_id) LEFT JOIN boxes b USING(game_id)

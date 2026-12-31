@@ -163,7 +163,13 @@ def run():
         print("Publicación" if young else "Prototipo", checks(players, data.series, mvp, stints))
     print("Estabilidad", stability(players, frame, games, data.teams, box, data.prior))
     print("Cobertura", coverage())
-    runs = model.tables(players, data.series, data.teams)["title_runs"]
+    tables = model.tables(players, data.series, data.teams)
+    path = tables["series"].dropna(subset=["title_weight"])
+    hardest = path.title_weight.eq(path.groupby("season").title_weight.transform("max"))
+    print("Rondas de mayor peso", path[hardest].round_num.value_counts().sort_index().to_dict())
+    runs = tables["title_runs"]
+    changed = runs["rank"].ne(runs.simple_rank)
+    print("Puestos distintos del acumulado", changed.sum(), "en", runs[changed].season.nunique(), "temporadas")
     print("Cambios de líder", runs.loc[runs["rank"].eq(1) & runs.simple_rank.ne(1), "season"].tolist())
 
 

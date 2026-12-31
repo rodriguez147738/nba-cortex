@@ -146,14 +146,44 @@ el 62,0 % por debajo de 250 posesiones y el 80,7 % a partir de 250. Esta prueba
 depende del ruido supuesto. La cobertura real en la NBA es desconocida.
 El margen se conserva tal como se especificó y debe identificarse como nominal.
 
+## Comparar actuaciones entre series
+
+El acumulado permite ordenar a los compañeros. Para comparar actuaciones entre
+eliminatorias se divide por todos los partidos de la serie, incluso si el jugador
+se perdió alguno. Esta media recoge su tiempo en cancha y sigue dependiendo del
+ritmo y las prórrogas. El impacto por 100 posesiones mide el nivel mientras jugó.
+Puede ser muy ruidoso con pocos minutos. Cada margen se muestra en su propia unidad.
+
+| Finales | Partidos de la serie | Por partido | Impacto por 100 | Acumulado |
+|---|---:|---:|---:|---:|
+| James 2016 | 7 | 13,72 ± 2,96 | 15,28 ± 3,72 | 96,01 ± 20,69 |
+| O’Neal 2002 | 4 | 13,68 ± 2,90 | 15,56 ± 3,72 | 54,70 ± 11,60 |
+
+Las dos actuaciones con mayor contribución por partido en las Finales de 1997–2026
+quedan prácticamente igualadas. La diferencia acumulada refleja en gran medida
+que James disputó tres encuentros más.
+
 ## Camino al anillo
 
-La [fórmula de dificultad](contratos_ml.md#dificultad-fijada-antes-de-calcular-los-rankings-de-t-22)
-se fijó en `413e649` antes de mirar los rankings. Usa únicamente fuerza del rival
-en regular, localía inicial y ronda. Los pesos normalizados del campeón van
-de 0,789 a 1,234. Entre las 398 filas del camino al título cambian 43 puestos
-en 17 temporadas. **En ninguna de las 30 cambia el primero.** Por ejemplo,
-James suma 249,7 puntos en 2016 y 263,4 al ponderar el camino de Cleveland.
+La [fórmula de v2](contratos_ml.md#dificultad-previa-y-dificultad-observada)
+sustituye la bonificación por ronda de `413e649`. El cambio de criterio se hizo
+tras examinar los resultados de v1. Para reflejar cuánto costó ganar se tienen
+en cuenta las derrotas, los finales ajustados, la fuerza del rival y la localía.
+El umbral de cinco puntos y los pesos son convenciones descriptivas. Una victoria
+amplia tras una prórroga puede quedar fuera de los partidos ajustados. Perder
+partidos también puede reflejar un mal rendimiento propio.
+
+En cada ronda se pondera la contribución por partido. Usar el acumulado daría
+peso a la duración por dos vías, las ocasiones de sumar y las derrotas. Los pesos
+normalizados van de 0,734 a 1,298. De 30 campeones, la serie más exigente fue
+la primera ronda en 2 casos, las semifinales de conferencia en 8, las finales
+de conferencia en 7 y las Finales en 13. En 2014 San Antonio tuvo el mayor
+peso ante Dallas (4-3, 1,175) y un peso de 0,911 ante Miami en las Finales (4-1).
+
+Frente al acumulado simple cambian 34 puestos de 398 en 14 temporadas.
+**En ninguna de las 30 cambia el primero.** En 2016 James acumuló 249,7 puntos.
+La media de sus cuatro aportaciones por partido pasa de 11,43 con pesos iguales
+a 11,71 al ponderar la dificultad.
 
 ## Límites
 
