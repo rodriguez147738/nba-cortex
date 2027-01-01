@@ -183,6 +183,10 @@ remuestreo de T-57. Las tres filas usan el mismo ataque corregido.
 | A | −0,0319 [−0,0399, −0,0241] | −0,0219 [−0,0405, −0,0021] | +0,0767 [+0,0275, +0,1256] |
 | B | −0,0364 [−0,0450, −0,0283] | −0,0263 [−0,0468, −0,0055] | +0,0919 [+0,0317, +0,1530] |
 
+En la regular siguiente, el cambio de RMSE del margen en puntos frente a v1
+es +0,083 [+0,061, +0,105] con defensa v1, +0,074 [+0,041, +0,109] con A
+y +0,093 [+0,051, +0,139] con B.
+
 Con A y B mejora la comparación entre quintetos de un mismo partido en ambas
 fases. El error del margen aumenta en las tres combinaciones. Estas valoraciones
 quedan fuera de la estimación de fuerza de equipo y del simulador.
@@ -229,6 +233,9 @@ y segundo año de carrera.
 - El impacto total compara con la media en pista de cada temporada. No permite
   estimar el nivel de una liga frente a otra. El z-score mide lo excepcional que
   fue alguien respecto a los elegibles de su liga y depende de lo igualada que estuviera.
+- La auditoría de la PR #33 estima un error individual del total de ataque más
+  defensa de ±1,9 puntos por 100 posesiones [1,5, 2,2]. Fichas y rankings
+  mostrarán ±2. El cálculo de intervalos de T-22 conserva el 1,9 sin redondear.
 - El error defensivo individual ronda ±1,7 puntos por 100 posesiones. Medio punto
   de diferencia es un empate práctico. En impacto total el primer puesto histórico
   es incierto. Conviene presentar grupos de jugadores con resultados similares.

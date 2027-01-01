@@ -92,19 +92,30 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
 ### F8 · Importancia de cada jugador en cada serie de playoffs
 - **Qué**: para cada serie, cuánto aportó cada jugador a ganarla y, sumando las series del camino al anillo
   **ponderadas por la dificultad de cada serie**, quién fue el jugador más determinante del título.
-- **Importancia en la serie**: cuota del jugador en la producción de su equipo en esos partidos (Game Score o
-  impacto por posesión con lo disponible en su época; +/- desde 1997), ajustada por minutos. Desde 1997 se puede
-  añadir como señal el RAPM de la temporada (T-39): por serie no se calcula, porque 4 a 7 partidos dan muy pocas
-  posesiones por quinteto.
+- **Importancia en la serie.** Ordenar por la contribución en puntos sobre una referencia de −2 por 100
+  posesiones. Puede ser negativa. Se combina el nivel previo de regular (ataque corregido y defensa B)
+  con el cambio observado en la serie y el cuadre con el marcador. Un jugador extraordinario que mantiene
+  su nivel puede ser el primero. Mostrar aparte cuánto superó o quedó por debajo de lo esperado.
+- **Comparar series.** Ordenar por lo aportado por 100 posesiones del equipo. Esta escala
+  incorpora las ausencias y cuánto jugó, sin favorecer series largas, ritmos altos ni prórrogas.
+  Mostrar también el impacto por 100 en pista, la media por partido y el acumulado.
+- **Cómo leer el orden.** Mostrar los márgenes del 95 % para lo aportado en esos partidos y para
+  su nivel subyacente. El primero determina los igualados con el líder. El cambio del box score
+  ayuda a reconstruir esos marcadores y apenas se repite en los demás partidos. Incluir puesto
+  por equipo, posición y contraste con RAPM v1. Avisar del sesgo por 100 posesiones en bases
+  (+1,5), escoltas (+1,1), ala-pívots (−1,4) y pívots (−1,6). El on/off es informativo.
+  La influencia del nivel defensivo previo se reduce en los dos primeros años de carrera.
 - **Partidos de cada serie**: se usan **todos**, también con los quintetos en pista (`fact_lineup_stint`, desde 1997):
   los 8 partidos de playoffs que no pasan sus validaciones no se filtran, porque su error es mínimo y quitar un partido
   cambia mucho más la serie (cuáles son y qué falla en cada uno, en `docs/arquitectura_datos.md`, «Comparar series»).
-- **Dificultad de la serie**: fuerza del rival (SRS y % de victorias en temporada regular), localía y ronda.
-  Un 4-0 a un rival débil pesa menos que un 4-3 a un rival de 60 victorias.
+- **Dificultad de la serie.** Medir cuánto costó ganar con las derrotas y los partidos ajustados,
+  junto con la fuerza del rival y la localía conocidas antes de jugar. Cualquier ronda puede pesar
+  más. Para el título, ponderar las aportaciones por 100 posesiones del equipo en las cuatro series. Mostrar también
+  la media con pesos iguales y la suma simple de puntos.
 - **Datos**: `fact_player_game` + `fact_game.series_id` + `fact_playoff_series` + `obt_team_season`.
-- **Cobertura**: 25 series (p. ej. todas las de 1948) no tienen box score individual y otras lo tienen incompleto;
-  cada resultado dice si la serie está completa, parcial o sin datos. Hasta 1969 faltan minutos en partidos sueltos
-  (3.286 actuaciones): ahí la importancia no se ajusta por minutos.
+- **Cobertura.** La primera entrega cubre las 450 series entre 1997 y 2026. Las anteriores quedan pendientes
+  de una metodología propia y se mantienen fuera del ranking. Se informa de la cobertura de box scores de
+  todas las series. Véanse el [contrato](contratos_ml.md) y la [validación](estudio_importancia_series.md).
 - **Validación cualitativa**: los MVP de las Finales deberían salir arriba con frecuencia, pero no son la etiqueta.
 - **Responsable**: Codex · revisa Claude.
 

@@ -377,23 +377,108 @@ en `fact_player_playoff_on_off` y queda fuera de esta comparación.
 temporada y peso (la web muestra el top 10). `team_abbr = 'TOT'` para los traspasados.
 
 ### `data/ml/series_importance/player_series.parquet` (F8)
-`series_id, season, nba_person_id, player_id, team_abbr, games, minutes, importance, importance_share, model_version`
-— una fila por jugador que jugó la serie, clave `series_id, nba_person_id` (`player_id` solo puede ser nulo
-en la temporada en curso: novatos que BBRef aún no tiene). `importance_share` suma 1 por equipo y serie. Solo series con box score
-individual. Minutos desconocidos (3.286 actuaciones, casi todas de 1947 a 1969): la importancia no se ajusta por
-minutos y `minutes` es nulo. Si se usa `fact_lineup_stint`, entran **todos** los partidos de la serie, sin filtrar por
-`game_validated` ni `possessions_validated`, y todos sus tramos, también los de puntos sin posesiones (ver `docs/arquitectura_datos.md`, «Comparar series de playoffs»).
-El +/- en pista y el On-Off de una serie se calculan con los tramos de los partidos de esa serie: no valen los de
-`fact_player_playoff_on_off`, que son de los playoffs completos e incluyen las demás rondas.
+
+T-22 se regenera con `python -m src.ml.series_importance` a partir de Gold en lectura
+y la [tabla de T-58](#t-57-y-t-58--rapm-de-cierre). Si falta esa tabla, ejecutar antes
+`python -m src.ml.rapm_defense`. Las tres salidas llevan `model_version = series-impact-v3`
+y contratos Pandera en `src/ml/schemas.py`. El [estudio](estudio_importancia_series.md)
+detalla el método, la comprobación frente al prototipo y las limitaciones.
+
+`PLAYER_SERIES` tiene 10.985 filas, una por jugador con minutos positivos en una serie
+entre 1997 y 2026. Clave `(series_id, nba_person_id)`. Se incluyen los dos equipos.
+
+| Campos | Contenido |
+|---|---|
+| `season`, `team_abbr`, `player_id`, `position` | Cierre, equipo, ID de BBRef y primera posición de regular, con respaldo de playoffs. |
+| `games`, `minutes`, `possessions` | Partidos jugados, minutos y posesiones medias de ataque y defensa en pista. Si falta el tramo del jugador en un partido, se usan sus minutos por dos. |
+| `experience`, `missing_prior`, `low_reliability`, `method` | Temporadas previas, ausencia en T-58, poca fiabilidad (sin previa o en sus dos primeras temporadas) y método `rapm-box`. |
+| `prior`, `regular`, `series`, `change`, `adjustment`, `impact` con sufijos `_off` y `_def` | P, R, S, cambio centrado, cuadre e impacto por lado, por 100 posesiones. Positivo en defensa significa mejor defensa. |
+| `prior`, `change`, `impact` | Sumas respectivas de ataque más defensa. |
+| `regular_minutes`, `team_possessions` | Minutos de regular (0 si falta la fila) y semisuma de las posesiones propias y rivales en todos los tramos de la serie. |
+| `contribution_per100_team`, `margin95_per100_team`, `level_margin95_per100_team` | Escala principal entre series. Contribución y sus dos semianchos × 100 / posesiones del equipo. Incluye la proporción de tiempo en pista sin premiar más ritmo ni más partidos. |
+| `impact_margin95`, `level_margin95` | Semianchos para lo aportado y el nivel subyacente por 100 posesiones individuales. |
+| `series_games`, `contribution_per_game`, `margin95_per_game`, `level_margin95_per_game` | Partidos de la serie completa, contribución y semianchos divididos por ese número. Las ausencias aportan cero. |
+| `contribution`, `margin95`, `contribution_level_margin95` | Puntos acumulados sobre −2 por 100 y sus dos semianchos. Se admiten aportaciones negativas. |
+| `vs_expected` | Cambio dividido por su desviación habitual. Solo informa. Nulo sin posesiones. |
+| `series_rank`, `team_rank`, `position_rank` | Puesto descendente por contribución en la serie completa, en el equipo y en la posición entre ambos equipos. Los empates exactos comparten el primer puesto aplicable. |
+| `tied_first` | Distancia al líder inferior al umbral de incertidumbre conjunta. Incluye al líder. |
+| `v1_contribution`, `v1_rank` | Contraste con P de T-56, aplicando la misma regla de experiencia y recalculando el cuadre. |
+| `plus_minus`, `on_off` | Diferencia de puntos en pista y diferencia entre ratings netos con y sin el jugador, por 100 posesiones. Nulos si no se pueden calcular. Solo informativos. |
+
+**Aportación en la serie.** R aplica el margen de regular del equipo de la serie
+a las estadísticas de regular del jugador, incluso si fue traspasado. S y R se
+guardan antes de corregir por rival. Al cambio ofensivo se le suma 0,166 × defensa
+previa rival y al defensivo 0,041 × ataque previo rival. Cada fuerza es cinco
+veces la media de P del rival ponderada por sus posesiones individuales en la
+serie, sin atenuación por experiencia. Después se resta el promedio de fase por
+lado. El contraste con v1 conserva el cambio corregido y recalcula el cuadre.
+
+**Márgenes del 95 %.** Con r = máx(100, 2 × minutos de regular) y n posesiones
+individuales, A = 1,96 × √(1,9² + 2153/r) mide la incertidumbre sobre lo aportado
+en esos partidos. B = 1,96 × √(1,9² + 2153/r + 2153/n) incluye además la variación
+de la serie al inferir el nivel real (mínimo de una posesión para dividir).
+Ambos se multiplican por n/100 para el acumulado. Se muestra siempre A junto
+a la aportación y se distingue B como margen del nivel. `tied_first` usa la
+distancia estrictamente inferior a √(A₁² + A₂²) en la escala acumulada.
+
+En el contraste de la auditoría por posición persiste un sesgo por 100 posesiones
+de +1,5 en bases, +1,1 en escoltas, −1,4 en ala-pívots y −1,6 en pívots. Se
+advierte sin modificar los resultados. El error frente a P cambia −0,908 % en
+los mismos partidos y +0,681 % al excluir el evaluado. El primero comprueba la
+reconstrucción del marcador. El cambio observado apenas se repite.
+
+Los marcadores, el +/- y el on/off usan todos los tramos de los 2.440 partidos,
+incluidos los puntos sin posesiones y los partidos que fallan las validaciones.
+El on/off cuenta como tiempo fuera de pista los partidos de la serie que el jugador
+no disputó. No se usa el on/off agregado de los playoffs. Como en la referencia,
+para su contribución individual se suman estadísticas y posesiones de los partidos
+con minutos positivos en el box score. El [estudio](estudio_importancia_series.md)
+cuantifica las apariciones con cero minutos. El cálculo es retrospectivo.
 
 ### `data/ml/series_importance/series.parquet` (F8)
-`series_id, season, games, games_with_box, coverage, series_difficulty, model_version` — una fila por cada una de
-las 914 series. `coverage ∈ {full, partial, none}`: hoy 889 `full` y 25 `none` (p. ej. todas las de 1948), que no
-tienen filas en `player_series`. `partial` queda definido para box scores incompletos que aparezcan en el futuro.
+`SERIES` tiene una fila por `series_id` para las 914 series. Incluye `season`, `round_num`,
+`winner_abbr`, `loser_abbr`, `games`, `games_with_box` y `coverage` (889 `full`, 25 `none`,
+`partial` si faltan partidos). Las 464 anteriores a 1997 tienen `method = pending`, sin
+dificultad ni valoraciones. Se incluyen `winner_wins`, `loser_wins` y `close_games` (partidos
+con diferencia final de hasta cinco puntos, tras prórrogas). Las 450 modernas usan
+`method = rapm-box` y los indicadores de dificultad que se detallan debajo. Solo se indica
+`title_weight` en las cuatro series de cada campeón.
+
+#### Dificultad previa y dificultad observada
+
+Para cada participante se valora al rival con dos percentiles de la regular
+de ese año, uno de SRS y otro de porcentaje de victorias. Se calculan sobre
+todos los equipos como `(puesto ascendente medio − 1) / (equipos − 1)`.
+Se usa el promedio de los dos, F. L vale 0 con localía en el primer partido,
+1 sin ella y 0,5 en sede neutral (2020). El contexto previo **P = 0,80 × F + 0,20 × L**
+se calcula para ambos lados con información conocida antes de J1. Se guarda como
+`winner_pre_difficulty` y `loser_pre_difficulty` según quién acabó ganando.
+
+Para describir cuánto costó ganar, `series_difficulty` usa **D = 1 + 0,50 × R + 0,25 × C + 0,25 × P**.
+R es `loser_wins / (winner_wins − 1)`. Vale 0 en una barrida y 1 tanto en un 3-2
+como en un 4-3. C es `close_games / games`. P corresponde al ganador. Es una
+convención retrospectiva, con tres cuartas partes del ajuste para la resistencia
+observada y el resto para el contexto previo. La ronda no interviene. D y los
+pesos del campeón solo se conocen tras jugar y no se usan en predicción.
+Los coeficientes del ajuste son 50/25/20/5 %. La proporción de la varianza
+de D asociada a cada término (covarianza con D dividida por su varianza) es
+80/9/7/4 % en las 450 series, en orden de derrotas, partidos ajustados, fuerza
+del rival y localía.
+
+Al terminar el camino del campeón, dividir cada D por la media de sus cuatro D.
+Esto conserva una media de pesos de 1. Todas las rondas
+entran en el denominador, aunque un jugador se pierda alguna. La dificultad no
+interviene en la clasificación individual de una serie.
 
 ### `data/ml/series_importance/title_runs.parquet` (F8)
-`season, team_abbr, nba_person_id, player_id, weighted_importance, series_with_data, rank, model_version` — solo el
-campeón de cada temporada completa; `series_with_data` dice cuántas series de su camino tenían box score.
+`TITLE_RUNS` tiene una fila por `(season, nba_person_id)` del campeón entre 1997 y 2026.
+`team_abbr` y `player_id` identifican al equipo y al jugador. `series_with_data` cuenta
+las series que jugó. En v3, `weighted_importance` se expresa en puntos por 100
+posesiones del equipo y determina `rank`. Es la suma de
+`contribution_per100_team × title_weight` dividida por cuatro.
+`unweighted_per100_team` da a cada serie el mismo peso de 1/4.
+Una serie no disputada aporta cero en ambas medias. `simple_importance` y `simple_rank`
+conservan el total de puntos acumulados y su puesto.
 
 ### `data/ml/similarity/neighbors.parquet` (F7)
 `season, player_id, rank, neighbor_season, neighbor_player_id, similarity, model_version` — 10 vecinos por
