@@ -268,7 +268,9 @@ DEFENSE = pa.DataFrameSchema(
 SERIES_VERSION = "series-impact-v3"
 HISTORY_VERSION = "series-history-v1"
 SERIES_METHOD = "rapm-box"
-SERIES_ERRORS = {"basic-box": 2.8, "partial-bpm": 2.5, "full-bpm": 2.3, SERIES_METHOD: 1.9}
+# Mínimos empíricos en líderes estimados, redondeados hacia arriba a una décima.
+# Recalcular con python -m src.ml.series_history_validation al cambiar el método.
+SERIES_ERRORS = {"basic-box": 3.3, "partial-bpm": 2.5, "full-bpm": 2.3, SERIES_METHOD: 1.9}
 
 
 def series_method(year):

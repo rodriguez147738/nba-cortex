@@ -397,9 +397,13 @@ Se incluyen los dos equipos. Separar las clasificaciones por `method`.
 | 1984–1996 | `full-bpm` | 195 | BPM con cobertura más amplia del box score. |
 | 1997–2026 | `rapm-box` | 450 | T-58 y quintetos observados. |
 
-Antes de 1997 se estiman las posesiones según la media del ritmo de regular de los
-rivales y los minutos. `plus_minus`, `on_off`, `v1_rank` y `v1_contribution` son nulos.
+Antes de 1997 se estiman las posesiones con 0,97 × ritmo medio de regular de los dos
+equipos × minutos / 48, tanto para el jugador como para la serie con prórrogas. `plus_minus`, `on_off`, `v1_rank` y `v1_contribution` son nulos.
 La posición puede ser `G` o `F` si la fuente no precisa más.
+
+En **1963–1973**, `series_rank` queda para el cálculo y la auditoría. La API y la web
+mostrarán el grupo de cabeza completo (`tied_first = true`) sin declarar un ganador.
+Son 14,2 jugadores de 21,2 por serie de media. No mezclar estos puestos con otros métodos.
 
 | Campos | Contenido |
 |---|---|
@@ -420,6 +424,18 @@ La posición puede ser `G` o `F` si la fuente no precisa más.
 | `v1_contribution`, `v1_rank` | Contraste con P de T-56, aplicando la misma regla de experiencia y recalculando el cuadre. |
 | `plus_minus`, `on_off` | Diferencia de puntos en pista y diferencia entre ratings netos con y sin el jugador, por 100 posesiones. Nulos si no se pueden calcular. Solo informativos. |
 
+**Escala de 1963–1996.** A las tasas por 100 se les resta la media de la regular del año
+ponderada por minutos disponibles para cada campo y se les suma la media simple de las 30
+medias de 1997–2026. Se aplica al entrenar y al calcular P, R y S. S utiliza la regular
+del mismo año. Antes de 1974 se estiman las tasas y sus medias con minutos y ritmo de
+regular, sin aplicarles el factor de playoffs. Desde 1974, si a un veterano le falta
+el BPM anterior, P se estima con una regresión sin ninguno de los dos BPM retardados.
+Los debutantes conservan los retardos a cero. Un cero observado es un dato válido.
+
+Para P se usa el peso `min(1, minutos / 500)` y para R, `minutos / (minutos + 200)`.
+El peso restante va a (−1, −0,5). Se mantienen las ponderaciones internas del BPM
+actual y anterior y la regla defensiva para los dos primeros años de carrera.
+
 **Aportación en la serie.** R aplica el margen de regular del equipo de la serie
 a las estadísticas de regular del jugador, incluso si fue traspasado. S y R se
 guardan antes de corregir por rival. Al cambio ofensivo se le suma 0,166 × defensa
@@ -436,9 +452,12 @@ Ambos se multiplican por n/100 para el acumulado. Se muestra siempre A junto
 a la aportación y se distingue B como margen del nivel. `tied_first` usa la
 distancia estrictamente inferior a √(A₁² + A₂²) en la escala acumulada.
 
-Antes de 1997 se sustituye 1,9 por 2,3 (1984–1996), 2,5 (1974–1983) y 2,8 (1963–1973).
-Son supuestos de incertidumbre. Los márgenes y empates históricos son orientativos, sin
-cobertura del 95 % demostrada. `vs_expected` ajusta la dispersión por método.
+Antes de 1997 se sustituye 1,9 por 2,3 (1984–1996), 2,5 (1974–1983) y 3,3 (1963–1973).
+Se calcula √(1,9² + media de (impacto estimado − impacto v3)²) en los primeros de la
+estimación enmascarada, sin corte de posesiones, y se redondea hacia arriba a una décima.
+Son mínimos empíricos bajo el supuesto de errores independientes. Falta el error de
+trasladar relaciones modernas a otra época. Los márgenes y empates históricos son
+orientativos, sin cobertura del 95 % demostrada. `vs_expected` ajusta la dispersión por método.
 
 En el contraste de la auditoría moderna por posición persiste un sesgo por 100 posesiones
 de +1,5 en bases, +1,1 en escoltas, −1,4 en ala-pívots y −1,6 en pívots. Se

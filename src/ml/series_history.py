@@ -3,12 +3,16 @@
 import numpy as np
 import pandas as pd
 
-from src.ml.series_data import PLAYER, STATS, TEAM, team_context
+from src.ml.series_data import PLAYER, STATS, TEAM, YEARS, team_context
 
 KEY = ["season", "player_id"]
 BASIC = ["pts", "fga", "fta", "trb", "ast", "pf"]
-BPM = ["obpm_now", "dbpm_now", "obpm_previous", "dbpm_previous", "blk", "stl", "drb", "ast"]
+CURRENT = ["obpm_now", "dbpm_now", "blk", "stl", "drb", "ast"]
+LAGS = ["obpm_previous", "dbpm_previous"]
+BPM = [*CURRENT, *LAGS]
 FALLBACK = np.array([-1.0, -0.5])
+# El ritmo de regular sobrestima las posesiones observadas de playoffs un 2,7 % desde 1997.
+PLAYOFF_PACE_FACTOR = 0.97
 
 
 def descriptive(con):
@@ -42,7 +46,7 @@ def regular_data(con):
     for col in BASIC:
         approx = reg[col] * 4800 / (reg.mp.replace(0, np.nan) * reg.pace)
         reg[col + "_estimated"] = approx
-        reg[col] = reg.pop(col + "_per100").fillna(approx)
+        reg[col] = reg.pop(col + "_per100").where(reg.season.ge(1974), approx).fillna(approx)
     return prior_features(reg)
 
 
@@ -53,9 +57,48 @@ def prior_features(reg):
         reg[col + "_now"] = reg[col] * reg.mp / (reg.mp + 500)
         lag[col + "_previous"] = reg[col] * reg.mp / (reg.mp + 1000)
     reg = reg.merge(lag, on=KEY, how="left", validate="1:1")
-    for col in ("obpm_previous", "dbpm_previous"):
-        reg[col] = reg[col].fillna(0)
+    reg["missing_lag"] = reg[LAGS].isna().any(axis=1)
+    reg[LAGS] = reg[LAGS].fillna(0)
     return reg
+
+
+def _league_means(rates, reg):
+    weights = rates.notna().mul(reg.mp, axis=0).groupby(reg.season).sum()
+    return rates.mul(reg.mp, axis=0).groupby(reg.season).sum() / weights
+
+
+def league_rates(regular, *, emulate_basic=False):
+    """Traslada las tasas de cada regular a la media de las 30 ligas modernas."""
+    reg = regular.copy()
+    fields = [*STATS, "trb"]
+    rates = reg[fields]
+    means = _league_means(rates, reg)
+    target = means.loc[YEARS[0] : YEARS[1]].mean()
+    offsets = target - means
+    reg[rates.columns] = rates + offsets.reindex(reg.season).to_numpy()
+    if emulate_basic:
+        # La emulación sin tasas oficiales tampoco puede usar su media al valorar S.
+        estimated = [c + "_estimated" for c in BASIC]
+        approx = regular[estimated].set_axis(BASIC, axis=1)
+        offsets = target[BASIC] - _league_means(approx, reg)
+        reg[estimated] = approx + offsets.reindex(reg.season).to_numpy()
+    return reg, offsets
+
+
+def initial_rating(train, reg, year):
+    """Sin historial de BPM, un veterano usa solo información de la campaña actual."""
+
+    def project(fields, rows):
+        beta = fit(train, [*fields, "net"], ["off_corrected", "def_b"])
+        return predict(beta, rows, fields, rows.net.fillna(0))
+
+    p = project(BPM if year >= 1974 else BASIC, reg)
+    if year >= 1974:
+        veteran = reg.experience.gt(1) & reg.missing_lag.eq(True)
+        if veteran.any():
+            p[veteran] = project(CURRENT, reg.loc[veteran])
+    weight = (reg.mp.fillna(0) / 500).clip(upper=1).to_numpy()[:, None]
+    return p * weight + FALLBACK * (1 - weight)
 
 
 def complete_minutes(box):
@@ -93,7 +136,7 @@ def aggregate(con, teams, years=(1963, 1996), *, hide_minutes=0):
     ).df()
     pace = teams.set_index(["season", "team_abbr"]).pace
     own = pace.reindex(pd.MultiIndex.from_frame(games[["season", "team_abbr"]])).to_numpy()
-    games["pace"] = pd.Series(own).groupby(games.game_id).transform("mean")
+    games["pace"] = PLAYOFF_PACE_FACTOR * pd.Series(own).groupby(games.game_id).transform("mean")
     games["own_poss"] = games["opponent_poss"] = games.pace * games.duration / 48
     box = con.execute(
         """SELECT p.game_id,p.team_abbr,p.player_id,p.nba_person_id,p.minutes,o.mp_per_g,
@@ -160,6 +203,8 @@ def predict(beta, frame, cols, net):
 
 def components(agg, regular, prior, *, emulate=None, profiles=None):
     """Proyecta P sobre la información histórica. La emulación excluye el año evaluado."""
+    emulating_basic = emulate is not None and emulate < 1974
+    regular, offsets = league_rates(regular, emulate_basic=emulating_basic)
     train = regular[regular.mp.ge(500)].merge(prior[[*KEY, "off_corrected", "def_b"]], on=KEY, validate="1:1")
     fields = profiles or {sid: available_stats(g, emulate or g.season.iloc[0]) for sid, g in agg.groupby("series_id")}
     by_series = {sid: ",".join(cols) for sid, cols in fields.items()}
@@ -170,14 +215,11 @@ def components(agg, regular, prior, *, emulate=None, profiles=None):
         fit_rows = train[~train.season.isin([season, season + 1])] if emulate else train
         group = group.reset_index(drop=True)
         reg = group[KEY].merge(regular, on=KEY, how="left", validate="m:1")
-        if year < 1974:
+        if emulating_basic:
             reg[BASIC] = reg[[c + "_estimated" for c in BASIC]].to_numpy()
         mp = reg.mp.fillna(0)
         weight = (mp / (mp + 200)).to_numpy()[:, None]
-        inputs = BPM if year >= 1974 else BASIC
-        beta = fit(fit_rows, [*inputs, "net"], ["off_corrected", "def_b"])
-        p = predict(beta, reg, inputs, reg.net.fillna(0))
-        p = p * weight + FALLBACK * (1 - weight)
+        p = initial_rating(fit_rows, reg, year)
         r = np.empty_like(p)
         s = np.empty_like(p)
         group["box_fields"] = group.series_id.map(by_series)
@@ -187,6 +229,8 @@ def components(agg, regular, prior, *, emulate=None, profiles=None):
             cols = names.split(",")
             beta = fit(fit_rows, [*cols, "net"], ["obpm", "dbpm"])
             rates = group.iloc[idx][cols].mul(100 / group.possessions.iloc[idx].clip(lower=1), axis=0)
+            # S se lleva a la misma escala que R con la regular del año, nunca con la serie.
+            rates += offsets.loc[season, cols]
             r[idx] = predict(beta, reg.iloc[idx], cols, group.regular_net.iloc[idx])
             s[idx] = predict(beta, rates, cols, group.series_net.iloc[idx])
         r = np.clip(r, [-15, -10], [20, 12]) * weight + FALLBACK * (1 - weight)
