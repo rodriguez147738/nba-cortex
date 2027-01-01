@@ -93,13 +93,13 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
 - **Qué**: para cada serie, cuánto aportó cada jugador a ganarla y, sumando las series del camino al anillo
   **ponderadas por la dificultad de cada serie**, quién fue el jugador más determinante del título.
 - **Importancia en la serie.** Ordenar por la contribución en puntos sobre una referencia de −2 por 100
-  posesiones. Puede ser negativa. Se combina el nivel previo de regular (ataque corregido y defensa B)
+  posesiones. Puede ser negativa. Se combina el nivel previo de regular (ataque corregido y defensa B desde 1997)
   con el cambio observado en la serie y el cuadre con el marcador. Un jugador extraordinario que mantiene
   su nivel puede ser el primero. Mostrar aparte cuánto superó o quedó por debajo de lo esperado.
 - **Comparar series.** Ordenar por lo aportado por 100 posesiones del equipo. Esta escala
   incorpora las ausencias y cuánto jugó, sin favorecer series largas, ritmos altos ni prórrogas.
   Mostrar también el impacto por 100 en pista, la media por partido y el acumulado.
-- **Cómo leer el orden.** Mostrar los márgenes del 95 % para lo aportado en esos partidos y para
+- **Cómo leer el orden desde 1997.** Mostrar los márgenes del 95 % para lo aportado en esos partidos y para
   su nivel subyacente. El primero determina los igualados con el líder. El cambio del box score
   ayuda a reconstruir esos marcadores y apenas se repite en los demás partidos. Incluir puesto
   por equipo, posición y contraste con RAPM v1. Avisar del sesgo por 100 posesiones en bases
@@ -110,12 +110,14 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
   cambia mucho más la serie (cuáles son y qué falla en cada uno, en `docs/arquitectura_datos.md`, «Comparar series»).
 - **Dificultad de la serie.** Medir cuánto costó ganar con las derrotas y los partidos ajustados,
   junto con la fuerza del rival y la localía conocidas antes de jugar. Cualquier ronda puede pesar
-  más. Para el título, ponderar las aportaciones por 100 posesiones del equipo en las cuatro series. Mostrar también
+  más. Para el título, ponderar las aportaciones por 100 posesiones del equipo en las series que jugó el campeón. Mostrar también
   la media con pesos iguales y la suma simple de puntos.
 - **Datos**: `fact_player_game` + `fact_game.series_id` + `fact_playoff_series` + `obt_team_season`.
-- **Cobertura.** La primera entrega cubre las 450 series entre 1997 y 2026. Las anteriores quedan pendientes
-  de una metodología propia y se mantienen fuera del ranking. Se informa de la cobertura de box scores de
-  todas las series. Véanse el [contrato](contratos_ml.md) y la [validación](estudio_importancia_series.md).
+- **Cobertura.** Separar los rankings de 1997–2026, 1984–1996, 1974–1983 y 1963–1973. En las 366 series
+  anteriores a 1997 con valoración, las posesiones son estimadas y los márgenes orientativos. Señalar minutos
+  imputados y baja fiabilidad. Para 1947–1962 mostrar únicamente estadísticas disponibles y cobertura.
+  Véanse el [contrato](contratos_ml.md), la [validación moderna](estudio_importancia_series.md) y la
+  [comparación de métodos históricos](estudio_series_historicas.md).
 - **Validación cualitativa**: los MVP de las Finales deberían salir arriba con frecuencia, pero no son la etiqueta.
 - **Responsable**: Codex · revisa Claude.
 

@@ -357,13 +357,13 @@ def test_full_series_reference_tables_and_diagnostics(gold):
     expected_games = absent.series_id.map(data.games.groupby("series_id").size())
     np.testing.assert_allclose(absent.contribution_per_game, absent.contribution / expected_games)
     np.testing.assert_allclose(absent.impact, full.loc[absent.index, "impact"])
-    assert len(series) == 914 and series.method.eq("pending").sum() == 464
+    assert len(series) == 450 and series.method.eq("rapm-box").all()
     assert series.title_weight.count() == 120 and titles.season.nunique() == 30
     assert titles.groupby("season")["rank"].min().eq(1).all()
     path = series.dropna(subset=["title_weight"])
     assert set(path.loc[path.groupby("season").title_weight.idxmax()].round_num) == {1, 2, 3, 4}
     assert players.loc[players.player_id.eq("wembavi01") & players.season.eq(2026), "experience"].eq(2).all()
-    for field in ("contribution", "impact_margin95", "level_margin95_per100_team"):
+    for field in ("prior", "change", "contribution", "impact_margin95", "level_margin95_per100_team"):
         bad = players.copy()
         bad.loc[0, field] += 1
         with pytest.raises(SchemaError):
