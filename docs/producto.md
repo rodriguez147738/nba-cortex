@@ -96,19 +96,21 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
   posesiones. Puede ser negativa. Se combina el nivel previo de regular (ataque corregido y defensa B)
   con el cambio observado en la serie y el cuadre con el marcador. Un jugador extraordinario que mantiene
   su nivel puede ser el primero. Mostrar aparte cuánto superó o quedó por debajo de lo esperado.
-- **Comparar series.** Mostrar el impacto por 100 posesiones, la contribución por partido de la
-  eliminatoria y el acumulado. Ordenar las actuaciones entre series por la segunda medida, contando
-  también los partidos que el jugador se perdió. Dentro de cada serie el orden por acumulado coincide.
-- **Cómo leer el orden.** Mostrar siempre el margen nominal del 95 % y los igualados con el primero.
-  La simulación de T-22 encontró una cobertura menor, especialmente en pocas posesiones.
-  Incluir puesto por equipo, posición y el contraste con RAPM v1. El on/off de la serie es informativo.
+- **Comparar series.** Ordenar por lo aportado por 100 posesiones del equipo. Esta escala
+  incorpora las ausencias y cuánto jugó, sin favorecer series largas, ritmos altos ni prórrogas.
+  Mostrar también el impacto por 100 en pista, la media por partido y el acumulado.
+- **Cómo leer el orden.** Mostrar los márgenes del 95 % para lo aportado en esos partidos y para
+  su nivel subyacente. El primero determina los igualados con el líder. El cambio del box score
+  ayuda a reconstruir esos marcadores y apenas se repite en los demás partidos. Incluir puesto
+  por equipo, posición y contraste con RAPM v1. Avisar del sesgo por 100 posesiones en bases
+  (+1,5), escoltas (+1,1), ala-pívots (−1,4) y pívots (−1,6). El on/off es informativo.
   La influencia del nivel defensivo previo se reduce en los dos primeros años de carrera.
 - **Partidos de cada serie**: se usan **todos**, también con los quintetos en pista (`fact_lineup_stint`, desde 1997):
   los 8 partidos de playoffs que no pasan sus validaciones no se filtran, porque su error es mínimo y quitar un partido
   cambia mucho más la serie (cuáles son y qué falla en cada uno, en `docs/arquitectura_datos.md`, «Comparar series»).
 - **Dificultad de la serie.** Medir cuánto costó ganar con las derrotas y los partidos ajustados,
   junto con la fuerza del rival y la localía conocidas antes de jugar. Cualquier ronda puede pesar
-  más. Para el título, ponderar las medias por partido de las cuatro eliminatorias. Mostrar también
+  más. Para el título, ponderar las aportaciones por 100 posesiones del equipo en las cuatro series. Mostrar también
   la media con pesos iguales y la suma simple de puntos.
 - **Datos**: `fact_player_game` + `fact_game.series_id` + `fact_playoff_series` + `obt_team_season`.
 - **Cobertura.** La primera entrega cubre las 450 series entre 1997 y 2026. Las anteriores quedan pendientes

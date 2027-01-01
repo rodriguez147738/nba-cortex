@@ -10,9 +10,10 @@ from src.ml import series_importance as model
 from src.ml.series_data import TEAM, YEARS
 
 
-def within_game(stints, players):
+def within_game(stints, players, *, by_game=False):
     """Error descriptivo por ataque y partido. Solo aquí hace falta dividir por posesiones."""
-    ratings = players.set_index(["series_id", "player_id"])
+    key_column = "game_id" if by_game else "series_id"
+    ratings = players.set_index([key_column, "player_id"])
     w = np.r_[stints.home_poss, stints.away_poss].astype(float)
     keep = w > 0
     w = w[keep]
@@ -24,7 +25,7 @@ def within_game(stints, players):
 
     def quintets(side):
         ids = stints[[f"{side}_player_{i}" for i in range(1, 6)]].to_numpy().ravel()
-        ix = pd.MultiIndex.from_arrays([np.repeat(stints.series_id, 5), ids])
+        ix = pd.MultiIndex.from_arrays([np.repeat(stints[key_column], 5), ids])
         cols = ["prior_off", "prior_def", "impact_off", "impact_def"]
         return ratings[cols].reindex(ix).fillna(0.0).to_numpy().reshape(len(stints), 5, 4).sum(axis=1)
 
@@ -42,6 +43,39 @@ def within_game(stints, players):
     sample = np.random.default_rng(3).integers(len(base), size=(1000, len(base)))
     changes = 100 * (new[sample].sum(1) / base[sample].sum(1) - 1)
     return 100 * (new.sum() / base.sum() - 1), *np.quantile(changes, [0.025, 0.975])
+
+
+def _phase_sums(frame):
+    w = frame.possessions
+    weighted = frame[["raw_off", "raw_def"]].mul(w, axis=0).assign(weight=w)
+    return weighted.groupby([frame.season, frame.series_id]).sum()
+
+
+def held_out_players(games, teams, box, prior, full, *, legacy=False):
+    """Un pliegue por partido. Se procesan juntos los J1, los J2, etc. de distintas series."""
+    whole = _phase_sums(full)
+    others = whole.groupby(level="season").transform("sum") - whole
+    roster = full[["series_id", "player_id", "off_corrected", "def_b"]].rename(
+        columns={"off_corrected": "prior_off", "def_b": "prior_def"}
+    )
+    folds = []
+    for number, matches in games[0].groupby("game_number"):
+        ids = matches[["series_id", "game_id"]].drop_duplicates()
+        train = tuple(frame[frame.game_number != number] for frame in games)
+        partial = model.components(source.aggregate(train, teams), box, prior, legacy=legacy)
+        # Para cada serie, conservar los demás cruces completos y sustituir solo el propio.
+        phase = others + _phase_sums(partial)
+        center = phase[["raw_off", "raw_def"]].div(phase.weight, axis=0).droplevel("season")
+        key = ["series_id", "player_id"]
+        played = partial.loc[partial.possessions.gt(0), [*key, "raw_off", "raw_def"]].copy()
+        for side in ("off", "def"):
+            col = f"raw_{side}"
+            played[col] -= played.series_id.map(center[col])
+        held = ids.merge(roster, on="series_id", validate="1:m").merge(played, on=key, how="left", validate="1:1")
+        for side in ("off", "def"):
+            held[f"impact_{side}"] = held[f"prior_{side}"] + held[f"raw_{side}"].fillna(0)
+        folds.append(held)
+    return pd.concat(folds, ignore_index=True)
 
 
 def leaders(frame, metric):
@@ -117,13 +151,18 @@ def coverage(n=3000, seed=42):
     sid = np.repeat(np.arange(n), 20)
     side = np.tile(np.repeat(["a", "b"], 10), n)
     level = rng.normal(0, 2, (count, 2))
-    change = rng.normal(0, np.sqrt(3.02 / 2), (count, 2))
+    change = rng.normal(0, np.sqrt(2.81 / 2), (count, 2))
     true = level + change
     prior = level + rng.normal(0, model.ERROR / np.sqrt(2), (count, 2))
-    observed = change + rng.normal(size=(count, 2)) * np.sqrt(1782 / (2 * pos[:, None]))
-    effects = (true * pos[:, None]).reshape(-1, 10, 2).sum(axis=1) / team_poss[:, None]
-    expected = 110 + effects[:, 0] - effects[:, 1].reshape(n, 2)[:, ::-1].ravel()
-    points = rng.poisson(expected * team_poss / 100)
+    minutes = rng.uniform(0, 3000, count)
+    regular_pos = np.maximum(2 * minutes, 100)
+    # Varianzas por lado de la auditoría. El ruido de S forma parte del marcador.
+    variance = np.array([1833, 320])
+    regular = level + rng.normal(size=level.shape) * np.sqrt(variance / regular_pos[:, None])
+    observed = true + rng.normal(size=level.shape) * np.sqrt(variance / pos[:, None])
+    effects = (observed * pos[:, None]).reshape(-1, 10, 2).sum(axis=1) / team_poss[:, None]
+    rating = 110 + effects[:, 0] - effects[:, 1].reshape(n, 2)[:, ::-1].ravel()
+    rating += rng.normal(size=len(rating)) * np.sqrt((12900 - 5 * variance.sum()) / team_poss)
     f = pd.DataFrame(
         {
             "series_id": sid,
@@ -135,18 +174,21 @@ def coverage(n=3000, seed=42):
             "missing_prior": False,
             "off_corrected": prior[:, 0],
             "def_b": prior[:, 1],
-            "regular_off": level[:, 0],
-            "regular_def": level[:, 1],
-            "series_off": level[:, 0] + observed[:, 0],
-            "series_def": level[:, 1] + observed[:, 1],
-            "rating": np.repeat(100 * points / team_poss, 10),
-            "base": 100 * points.sum() / team_poss.sum(),
+            "regular_minutes": minutes,
+            "regular_off": regular[:, 0],
+            "regular_def": regular[:, 1],
+            "series_off": observed[:, 0],
+            "series_def": observed[:, 1],
+            "rating": np.repeat(rating, 10),
+            "base": np.average(rating, weights=team_poss),
         }
     )
+    # S ya está simulado en la escala corregida por rival.
     result = model.estimate(model.changes(f))
-    actual = (true.sum(axis=1) + 2) * pos / 100
-    covered = (actual - result.contribution).abs() <= result.margin95
-    return {"all": covered.mean(), "below_250": covered[pos < 250].mean(), "from_250": covered[pos >= 250].mean()}
+    return {
+        "contribution": ((observed.sum(axis=1) - result.impact).abs() <= result.impact_margin95).mean(),
+        "level": ((true.sum(axis=1) - result.impact).abs() <= result.level_margin95).mean(),
+    }
 
 
 def run():
@@ -155,12 +197,19 @@ def run():
         mvp = con.execute("SELECT season,player_id FROM fact_finals_mvp WHERE season BETWEEN ? AND ?", YEARS).df()
     games = source.game_inputs(data)
     stints = data.stints.merge(data.games[["game_id", "series_id"]], on="game_id", validate="m:1")
-    box = model.box_inputs(data.regular)
-    frame = model.components(source.aggregate(games, data.teams), box, data.prior)
-    print("Desviación", model.deviation_fit(frame))
-    for young in (False, True):
-        players = model.score(frame, young=young)
-        print("Publicación" if young else "Prototipo", checks(players, data.series, mvp, stints))
+    agg = source.aggregate(games, data.teams)
+    for version in ("v2", "v3"):
+        legacy = version == "v2"
+        box = model.box_inputs(data.regular, agg, legacy=legacy)
+        frame = model.components(agg, box, data.prior, legacy=legacy)
+        players = model.score(frame)
+        print(version, "desviación", model.deviation_fit(frame))
+        if legacy:
+            print(version, "mismos partidos", within_game(stints, players))
+        else:
+            print(version, "mismos partidos", checks(players, data.series, mvp, stints))
+        held = held_out_players(games, data.teams, box, data.prior, frame, legacy=legacy)
+        print(version, "partidos excluidos", within_game(stints, held, by_game=True))
     print("Estabilidad", stability(players, frame, games, data.teams, box, data.prior))
     print("Cobertura", coverage())
     tables = model.tables(players, data.series, data.teams)

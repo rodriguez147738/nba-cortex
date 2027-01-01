@@ -265,7 +265,7 @@ DEFENSE = pa.DataFrameSchema(
     unique=["season", "player_id"], strict=True, ordered=True,
 )
 
-SERIES_VERSION = "series-impact-v2"
+SERIES_VERSION = "series-impact-v3"
 SERIES_METHOD = "rapm-box"
 
 
@@ -278,6 +278,21 @@ def _series_keys():
     }
 
 
+def _series_intervals(d):
+    variance = 1.9**2 + 2153 / (2 * d.regular_minutes).clip(lower=100)
+    observed = 1.96 * variance.pow(0.5)
+    level = 1.96 * (variance + 2153 / d.possessions.clip(lower=1)).pow(0.5)
+    return (
+        (d.impact_margin95 - observed).abs().lt(1e-9)
+        & (d.level_margin95 - level).abs().lt(1e-9)
+        & (d.margin95 - observed * d.possessions / 100).abs().lt(1e-9)
+        & (d.contribution_level_margin95 - level * d.possessions / 100).abs().lt(1e-9)
+        & (d.margin95_per100_team - observed * d.possessions / d.team_possessions).abs().lt(1e-9)
+        & (d.level_margin95_per100_team - level * d.possessions / d.team_possessions).abs().lt(1e-9)
+        & (d.level_margin95_per_game * d.series_games - d.contribution_level_margin95).abs().lt(1e-9)
+    )
+
+
 PLAYER_SERIES = pa.DataFrameSchema(
     {
         "series_id": pa.Column(str),
@@ -286,6 +301,8 @@ PLAYER_SERIES = pa.DataFrameSchema(
         "experience": pa.Column(int, pa.Check.ge(0)),
         "games": pa.Column(int, pa.Check.in_range(1, 7)),
         "series_games": pa.Column(int, pa.Check.in_range(3, 7)),
+        "regular_minutes": pa.Column(float, pa.Check.ge(0)),
+        "team_possessions": pa.Column(float, pa.Check.gt(0)),
         "minutes": pa.Column(float, pa.Check.gt(0)),
         "possessions": pa.Column(float, pa.Check.ge(0)),
         **{
@@ -297,7 +314,13 @@ PLAYER_SERIES = pa.DataFrameSchema(
         "margin95": pa.Column(float, pa.Check.ge(0)),
         "contribution_per_game": pa.Column(float),
         "margin95_per_game": pa.Column(float, pa.Check.ge(0)),
-        "impact_margin95": pa.Column(float, pa.Check.eq(1.96 * 1.9)),
+        "impact_margin95": pa.Column(float, pa.Check.gt(0)),
+        "level_margin95": pa.Column(float, pa.Check.gt(0)),
+        "contribution_level_margin95": pa.Column(float, pa.Check.ge(0)),
+        "level_margin95_per_game": pa.Column(float, pa.Check.ge(0)),
+        "contribution_per100_team": pa.Column(float),
+        "margin95_per100_team": pa.Column(float, pa.Check.ge(0)),
+        "level_margin95_per100_team": pa.Column(float, pa.Check.ge(0)),
         "vs_expected": pa.Column(float, nullable=True),
         "plus_minus": pa.Column(float, nullable=True),
         "on_off": pa.Column(float, nullable=True),
@@ -311,7 +334,8 @@ PLAYER_SERIES = pa.DataFrameSchema(
     checks=[
         pa.Check(lambda d: (d.impact_off + d.impact_def - d.impact).abs().lt(1e-9)),
         pa.Check(lambda d: ((d.impact + 2) * d.possessions / 100 - d.contribution).abs().lt(1e-9)),
-        pa.Check(lambda d: (1.96 * 1.9 * d.possessions / 100 - d.margin95).abs().lt(1e-9)),
+        pa.Check(_series_intervals),
+        pa.Check(lambda d: (d.contribution_per100_team * d.team_possessions / 100 - d.contribution).abs().lt(1e-9)),
         pa.Check(lambda d: d.games <= d.series_games),
         pa.Check(lambda d: (d.contribution_per_game * d.series_games - d.contribution).abs().lt(1e-9)),
         pa.Check(lambda d: (d.margin95_per_game * d.series_games - d.margin95).abs().lt(1e-9)),
@@ -370,7 +394,7 @@ TITLE_RUNS = pa.DataFrameSchema(
         "series_with_data": pa.Column(int, pa.Check.in_range(1, 4)),
         "simple_importance": pa.Column(float),
         "weighted_importance": pa.Column(float),
-        "unweighted_per_game": pa.Column(float),
+        "unweighted_per100_team": pa.Column(float),
         "simple_rank": pa.Column(int, pa.Check.ge(1)),
         "rank": pa.Column(int, pa.Check.ge(1)),
         "model_version": pa.Column(str, pa.Check.eq(SERIES_VERSION)),

@@ -14,6 +14,9 @@ FALLBACK = np.array([-1.0, -0.5])
 KEY = ["season", "player_id"]
 SID = "series_id"
 ERROR = 1.9
+BOX_VARIANCE = 2153
+OPPONENT_DEFENSE_WEIGHT = 0.166
+OPPONENT_OFFENSE_WEIGHT = 0.041
 
 
 def box_coefficients(regular, year):
@@ -30,25 +33,43 @@ def box_value(beta, stats, net):
     return np.clip(x @ beta, [-15, -10], [20, 12])
 
 
-def box_inputs(regular):
-    models = {}
+def box_inputs(regular, participants, *, legacy=False):
+    """Se mantienen los ajustes históricos. R usa el contexto del equipo de la serie."""
+    models = {year: box_coefficients(regular, year) for year in regular.season.unique()}
+    keys = [*KEY, "team_abbr"]
+    roster = participants[[*keys, "regular_net"]].drop_duplicates().merge(regular, on=KEY, validate="m:1")
     previous = []
-    for year, frame in regular.groupby("season"):
-        beta = box_coefficients(regular, year)
-        models[year] = beta
-        score = box_value(beta, frame[STATS].fillna(0), frame.net)
+    for year, frame in roster.groupby("season"):
+        score = box_value(models[year], frame[STATS].fillna(0), frame.net if legacy else frame.regular_net)
         weight = (frame.mp / (frame.mp + 200)).to_numpy()[:, None]
         r = weight * score + (1 - weight) * FALLBACK
-        previous.append(frame[[*KEY, "pos", "experience"]].assign(regular_off=r[:, 0], regular_def=r[:, 1]))
+        previous.append(
+            frame[[*keys, "pos", "experience"]].assign(
+                regular_minutes=frame.mp, regular_off=r[:, 0], regular_def=r[:, 1]
+            )
+        )
     return models, pd.concat(previous, ignore_index=True)
 
 
-def changes(frame):
+def opponent_adjustments(frame):
+    """Fuerza de la rotación contraria con P sin atenuar, también para el contraste v1."""
+    w = frame.possessions
+    totals = frame.assign(o=frame.off_corrected * w, d=frame.def_b * w).groupby(TEAM)[["o", "d", "possessions"]].sum()
+    rivals = totals.reindex(pd.MultiIndex.from_frame(frame[[SID, "opponent"]]))
+    scale = 5 / rivals.possessions
+    return (OPPONENT_DEFENSE_WEIGHT * rivals.d * scale).to_numpy(), (
+        OPPONENT_OFFENSE_WEIGHT * rivals.o * scale
+    ).to_numpy()
+
+
+def changes(frame, *, adjust_rival=False):
     out = frame.copy()
     weights = out.possessions
     total = weights.groupby(out.season).transform("sum")
-    for role in ("off", "def"):
-        raw = out[f"series_{role}"] - out[f"regular_{role}"]
+    bonuses = opponent_adjustments(out) if adjust_rival else (0, 0)
+    for role, bonus in zip(("off", "def"), bonuses, strict=True):
+        raw = out[f"series_{role}"] - out[f"regular_{role}"] + bonus
+        out[f"raw_{role}"] = raw
         out[f"change_{role}"] = raw - (raw * weights).groupby(out.season).transform("sum") / total
     out["change"] = out.change_off + out.change_def
     return out
@@ -60,14 +81,15 @@ def deviation_fit(frame):
     return np.linalg.lstsq(x, sample.change.to_numpy() ** 2, rcond=None)[0]
 
 
-def components(aggregated, box, prior):
+def components(aggregated, box, prior, *, legacy=False):
     models, regular = box
     frames = []
     for year, g in aggregated.groupby("season"):
         rates = 100 * g[STATS].to_numpy() / g.possessions.clip(lower=1).to_numpy()[:, None]
         s = box_value(models[year], rates, g.series_net)
         frames.append(g.assign(series_off=s[:, 0], series_def=s[:, 1]))
-    f = pd.concat(frames, ignore_index=True).merge(regular, on=KEY, how="left", validate="m:1")
+    f = pd.concat(frames, ignore_index=True).merge(regular, on=[*KEY, "team_abbr"], how="left", validate="m:1")
+    f["regular_minutes"] = f.regular_minutes.fillna(0.0)
     f = f.merge(
         prior[[*KEY, "off_corrected", "off_rapm", "def_rapm", "def_a", "def_b"]], on=KEY, how="left", validate="m:1"
     )
@@ -79,7 +101,7 @@ def components(aggregated, box, prior):
     f["position"] = f.pos.fillna(f.playoff_pos).str.split("-").str[0]
     # Gold cuenta la campaña en curso como 1. En su ausencia contamos regulares anteriores.
     f["experience"] = (f.experience - 1).fillna(f.previous_seasons).astype(int)
-    return changes(f)
+    return changes(f, adjust_rival=not legacy)
 
 
 def adjustments(f, offense, defense):
@@ -110,12 +132,16 @@ def estimate(frame, *, prior="B", young=True):
     f["impact_def"] = defense + f.adjustment_def
     f["impact"] = f.impact_off + f.impact_def
     f["contribution"] = (f.impact + 2) * f.possessions / 100
-    f["margin95"] = 1.96 * ERROR * f.possessions / 100
+    variance = ERROR**2 + BOX_VARIANCE / (2 * f.regular_minutes).clip(lower=100)
+    f["impact_margin95"] = 1.96 * np.sqrt(variance)
+    f["level_margin95"] = 1.96 * np.sqrt(variance + BOX_VARIANCE / f.possessions.clip(lower=1))
+    f["margin95"] = f.impact_margin95 * f.possessions / 100
+    f["contribution_level_margin95"] = f.level_margin95 * f.possessions / 100
     return f
 
 
-def tied(a, b, pos_a, pos_b):
-    return np.abs(a - b) < 1.96 * ERROR * np.hypot(pos_a, pos_b) / 100
+def tied(a, b, margin_a, margin_b):
+    return np.abs(a - b) < np.hypot(margin_a, margin_b)
 
 
 def rank_players(f):
@@ -124,7 +150,7 @@ def rank_players(f):
         f[name] = f.groupby(keys).contribution.rank(method="min", ascending=False).astype(int)
     leaders = f.loc[f.series_rank == 1].drop_duplicates(SID).set_index(SID)
     f["tied_first"] = tied(
-        f.contribution, f.series_id.map(leaders.contribution), f.possessions, f.series_id.map(leaders.possessions)
+        f.contribution, f.series_id.map(leaders.contribution), f.margin95, f.series_id.map(leaders.margin95)
     )
     f["v1_rank"] = f.groupby(SID).v1_contribution.rank(method="min", ascending=False).astype(int)
     return f.sort_values([SID, "series_rank", "nba_person_id"]).reset_index(drop=True)
@@ -184,11 +210,11 @@ def title_runs(players, series):
     # Las cuatro rondas forman el denominador aunque el jugador se pierda alguna.
     weights["share"] = weights.title_weight / 4
     wins = players.merge(weights.rename(columns={"winner_abbr": "team_abbr"}), on=TEAM, validate="m:1")
-    wins["weighted"] = wins.contribution_per_game * wins.share
-    wins["unweighted"] = wins.contribution_per_game / 4
+    wins["weighted"] = wins.contribution_per100_team * wins.share
+    wins["unweighted"] = wins.contribution_per100_team / 4
     runs = wins.groupby(["season", "team_abbr", "nba_person_id", "player_id"], as_index=False).agg(
         weighted_importance=("weighted", "sum"),
-        unweighted_per_game=("unweighted", "sum"),
+        unweighted_per100_team=("unweighted", "sum"),
         simple_importance=("contribution", "sum"),
         series_with_data=(SID, "size"),
     )
@@ -204,7 +230,10 @@ def comparison_metrics(players, series):
         series_games=games,
         contribution_per_game=players.contribution / games,
         margin95_per_game=players.margin95 / games,
-        impact_margin95=1.96 * ERROR,
+        level_margin95_per_game=players.contribution_level_margin95 / games,
+        contribution_per100_team=100 * players.contribution / players.team_possessions,
+        margin95_per100_team=100 * players.margin95 / players.team_possessions,
+        level_margin95_per100_team=100 * players.contribution_level_margin95 / players.team_possessions,
     )
 
 
@@ -219,7 +248,8 @@ def run():
     with duckdb.connect(str(paths.GOLD_DB), read_only=True) as con:
         data = series_data.load(con)
     games = series_data.game_inputs(data)
-    frame = components(series_data.aggregate(games, data.teams), box_inputs(data.regular), data.prior)
+    agg = series_data.aggregate(games, data.teams)
+    frame = components(agg, box_inputs(data.regular, agg), data.prior)
     results = tables(score(frame), data.series, data.teams)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name, table in results.items():

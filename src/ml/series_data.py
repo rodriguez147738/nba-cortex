@@ -130,6 +130,8 @@ def aggregate(games, regular_teams, parity=None):
     t["base"] = 100 * phase.points.transform("sum") / phase.own_poss.transform("sum")
     net = regular_teams.set_index(["season", "team_abbr"]).net
     own = net.reindex(pd.MultiIndex.from_frame(t[["season", "team_abbr"]])).to_numpy()
+    t["regular_net"] = own
+    t["team_possessions"] = (t.own_poss + t.opponent_poss) / 2
     opp = net.reindex(pd.MultiIndex.from_frame(t[["season", "opponent"]])).to_numpy()
     t["series_net"] = (t.margin + t.team_games * opp + 5 * own) / (t.team_games + 5)
     totals = box.groupby(["season", *PLAYER, "nba_person_id"], as_index=False).agg(

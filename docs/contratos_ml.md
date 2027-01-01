@@ -380,7 +380,7 @@ temporada y peso (la web muestra el top 10). `team_abbr = 'TOT'` para los traspa
 
 T-22 se regenera con `python -m src.ml.series_importance` a partir de Gold en lectura
 y la [tabla de T-58](#t-57-y-t-58--rapm-de-cierre). Si falta esa tabla, ejecutar antes
-`python -m src.ml.rapm_defense`. Las tres salidas llevan `model_version = series-impact-v2`
+`python -m src.ml.rapm_defense`. Las tres salidas llevan `model_version = series-impact-v3`
 y contratos Pandera en `src/ml/schemas.py`. El [estudio](estudio_importancia_series.md)
 detalla el método, la comprobación frente al prototipo y las limitaciones.
 
@@ -394,14 +394,38 @@ entre 1997 y 2026. Clave `(series_id, nba_person_id)`. Se incluyen los dos equip
 | `experience`, `missing_prior`, `low_reliability`, `method` | Temporadas previas, ausencia en T-58, poca fiabilidad (sin previa o en sus dos primeras temporadas) y método `rapm-box`. |
 | `prior`, `regular`, `series`, `change`, `adjustment`, `impact` con sufijos `_off` y `_def` | P, R, S, cambio centrado, cuadre e impacto por lado, por 100 posesiones. Positivo en defensa significa mejor defensa. |
 | `prior`, `change`, `impact` | Sumas respectivas de ataque más defensa. |
-| `impact_margin95` | Semiancho nominal de `impact`, en puntos por 100 posesiones en pista (1,96 × 1,9). |
-| `series_games`, `contribution_per_game`, `margin95_per_game` | Partidos de la eliminatoria completa, contribución y margen divididos por ese número. Es la escala principal para comparar series. Perderse un partido cuenta como aportar cero en él. |
-| `contribution`, `margin95` | Puntos sobre la referencia de −2 y semiancho nominal de incertidumbre. Se muestran juntos. No se reparten porcentajes porque hay aportaciones negativas. |
+| `regular_minutes`, `team_possessions` | Minutos de regular (0 si falta la fila) y semisuma de las posesiones propias y rivales en todos los tramos de la serie. |
+| `contribution_per100_team`, `margin95_per100_team`, `level_margin95_per100_team` | Escala principal entre series. Contribución y sus dos semianchos × 100 / posesiones del equipo. Incluye la proporción de tiempo en pista sin premiar más ritmo ni más partidos. |
+| `impact_margin95`, `level_margin95` | Semianchos para lo aportado y el nivel subyacente por 100 posesiones individuales. |
+| `series_games`, `contribution_per_game`, `margin95_per_game`, `level_margin95_per_game` | Partidos de la serie completa, contribución y semianchos divididos por ese número. Las ausencias aportan cero. |
+| `contribution`, `margin95`, `contribution_level_margin95` | Puntos acumulados sobre −2 por 100 y sus dos semianchos. Se admiten aportaciones negativas. |
 | `vs_expected` | Cambio dividido por su desviación habitual. Solo informa. Nulo sin posesiones. |
 | `series_rank`, `team_rank`, `position_rank` | Puesto descendente por contribución en la serie completa, en el equipo y en la posición entre ambos equipos. Los empates exactos comparten el primer puesto aplicable. |
 | `tied_first` | Distancia al líder inferior al umbral de incertidumbre conjunta. Incluye al líder. |
 | `v1_contribution`, `v1_rank` | Contraste con P de T-56, aplicando la misma regla de experiencia y recalculando el cuadre. |
 | `plus_minus`, `on_off` | Diferencia de puntos en pista y diferencia entre ratings netos con y sin el jugador, por 100 posesiones. Nulos si no se pueden calcular. Solo informativos. |
+
+**Aportación en la serie.** R aplica el margen de regular del equipo de la serie
+a las estadísticas de regular del jugador, incluso si fue traspasado. S y R se
+guardan antes de corregir por rival. Al cambio ofensivo se le suma 0,166 × defensa
+previa rival y al defensivo 0,041 × ataque previo rival. Cada fuerza es cinco
+veces la media de P del rival ponderada por sus posesiones individuales en la
+serie, sin atenuación por experiencia. Después se resta el promedio de fase por
+lado. El contraste con v1 conserva el cambio corregido y recalcula el cuadre.
+
+**Márgenes del 95 %.** Con r = máx(100, 2 × minutos de regular) y n posesiones
+individuales, A = 1,96 × √(1,9² + 2153/r) mide la incertidumbre sobre lo aportado
+en esos partidos. B = 1,96 × √(1,9² + 2153/r + 2153/n) incluye además la variación
+de la serie al inferir el nivel real (mínimo de una posesión para dividir).
+Ambos se multiplican por n/100 para el acumulado. Se muestra siempre A junto
+a la aportación y se distingue B como margen del nivel. `tied_first` usa la
+distancia estrictamente inferior a √(A₁² + A₂²) en la escala acumulada.
+
+En el contraste de la auditoría por posición persiste un sesgo por 100 posesiones
+de +1,5 en bases, +1,1 en escoltas, −1,4 en ala-pívots y −1,6 en pívots. Se
+advierte sin modificar los resultados. El error frente a P cambia −0,908 % en
+los mismos partidos y +0,681 % al excluir el evaluado. El primero comprueba la
+reconstrucción del marcador. El cambio observado apenas se repite.
 
 Los marcadores, el +/- y el on/off usan todos los tramos de los 2.440 partidos,
 incluidos los puntos sin posesiones y los partidos que fallan las validaciones.
@@ -436,6 +460,10 @@ como en un 4-3. C es `close_games / games`. P corresponde al ganador. Es una
 convención retrospectiva, con tres cuartas partes del ajuste para la resistencia
 observada y el resto para el contexto previo. La ronda no interviene. D y los
 pesos del campeón solo se conocen tras jugar y no se usan en predicción.
+Los coeficientes del ajuste son 50/25/20/5 %. La proporción de la varianza
+de D asociada a cada término (covarianza con D dividida por su varianza) es
+80/9/7/4 % en las 450 series, en orden de derrotas, partidos ajustados, fuerza
+del rival y localía.
 
 Al terminar el camino del campeón, dividir cada D por la media de sus cuatro D.
 Esto conserva una media de pesos de 1. Todas las rondas
@@ -445,9 +473,10 @@ interviene en la clasificación individual de una serie.
 ### `data/ml/series_importance/title_runs.parquet` (F8)
 `TITLE_RUNS` tiene una fila por `(season, nba_person_id)` del campeón entre 1997 y 2026.
 `team_abbr` y `player_id` identifican al equipo y al jugador. `series_with_data` cuenta
-las series que jugó. En v2, `weighted_importance` pasa de puntos acumulados a puntos
-por partido y determina `rank`. Es la suma de `contribution_per_game × title_weight`
-dividida por cuatro. `unweighted_per_game` da a cada serie el mismo peso de 1/4.
+las series que jugó. En v3, `weighted_importance` se expresa en puntos por 100
+posesiones del equipo y determina `rank`. Es la suma de
+`contribution_per100_team × title_weight` dividida por cuatro.
+`unweighted_per100_team` da a cada serie el mismo peso de 1/4.
 Una serie no disputada aporta cero en ambas medias. `simple_importance` y `simple_rank`
 conservan el total de puntos acumulados y su puesto.
 
