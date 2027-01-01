@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 import pytest
 from fastmcp import Client
 
+from src.agent.evaluation import CASES
 from src.common import paths
 from src.mcp_server.server import TOOLS, create_server
 
@@ -28,6 +30,13 @@ LONGEST = {
     "award_winners": {"award": "roy"},
     "season_selections": {"kind": "all_star", "season": 1973},
     "draft": {"year": 1984, "round_number": 1},
+    "career_leaders": {"stat": "pts", "limit": 50},
+    "season_records": {"stat": "fg2", "limit": 50},
+    "game_records": {"stat": "fg2", "limit": 50},
+    "franchises": {},
+    "franchise_history": {"team_abbr": "LAL"},
+    "franchise_awards": {"team_abbr": "LAL", "award": "all_nba"},
+    "search_notes": {"topic": "desde cuándo se registra cada estadística, premios y temporadas"},
 }
 MAX_CHARACTERS = 15_000  # unos 5.000 tokens
 
@@ -85,6 +94,15 @@ def test_every_answer_fits_in_the_context_of_a_model(ask):
     assert [tool for tool, r in answers.items() if r.is_error] == []
     sizes = {tool: len(r.content[0].text) for tool, r in answers.items()}
     assert {tool: size for tool, size in sizes.items() if size > MAX_CHARACTERS} == {}
+
+
+def test_the_answers_of_the_agent_exam_are_in_the_data(ask):
+    """Las respuestas que se esperan del agente (src/agent/evaluation.py) salen de una consulta; el simulador, sin Gold,
+    aparte."""
+    cases = [c for c in CASES if c.source and c.source[0] != "playoff_odds"]
+    assert len(cases) >= 15
+    for case, r in zip(cases, ask(*(c.source[:2] for c in cases)), strict=True):
+        assert not r.is_error and re.search(case.source[2], r.content[0].text), case.name
 
 
 def test_every_traded_season_has_its_teams(gold):

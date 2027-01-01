@@ -67,8 +67,10 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
 ### F5 · Agente LLM sobre los datos
 - **Qué**: preguntas en lenguaje natural («¿quién lideró en tapones los playoffs de 1994?») respondidas con
   **herramientas MCP** que consultan Gold con SQL parametrizado y plantillas cerradas, no SQL libre generado por el modelo.
-- **RAG** solo para el glosario de estadísticas y las notas de datos (`docs/arquitectura_datos.md`, cobertura).
-- **Proveedor del LLM**: por decidir; el servidor MCP no depende de él.
+- **RAG** solo para explicar: el glosario de estadísticas y notas de datos (`docs/glosario.md`), escrito para aficionados.
+  Las notas técnicas de arquitectura y cobertura no entran.
+- **LLM**: GPT-6 Luna de OpenAI (decidido el 1-1-2027 por precio: se estiman 2 $ cada 1.000 preguntas). Ni el servidor MCP ni
+  el agente dependen de él: cambiarlo es cambiar un fichero (`src/agent/openai_llm.py`).
 - **Responsable**: Claude (servidor MCP y agente) · revisa Codex (seguridad OWASP LLM).
 
 ### F6 · Laboratorio *what-if*

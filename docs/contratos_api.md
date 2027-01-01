@@ -7,8 +7,8 @@ la API arrancada). Este documento fija las rutas, las reglas y el contenido. Cam
 una PR revisada por Codex.
 
 Arranque local: `uvicorn src.api.main:app --reload` → http://127.0.0.1:8000/docs. Variables opcionales:
-`NBA_CORTEX_GOLD_DB` (ruta de Gold), `NBA_CORTEX_ML_DIR` (salidas de los modelos, por defecto `data/ml`) y
-`NBA_CORTEX_CORS_ORIGINS` (por defecto, el servidor de Vite en el puerto 5173).
+`NBA_CORTEX_GOLD_DB` (ruta de Gold), `NBA_CORTEX_ML_DIR` (salidas de los modelos, por defecto `data/ml`),
+`NBA_CORTEX_CORS_ORIGINS` (por defecto, el servidor de Vite en el puerto 5173) y las del agente («Chat», más abajo).
 La API mantiene Gold abierto en solo lectura: para reconstruirlo con el pipeline, párala antes y arráncala después.
 Las salidas de los modelos (parquet) se leen en cada petición: si falta una, sus rutas responden `503` con el comando
 que la genera, y el resto de la API sigue funcionando.
@@ -24,8 +24,8 @@ simulador (T-12): `/playoffs/{season}/odds` y `/playoffs/series/{series_id}/odds
 `/selections/{kind}` (quintetos y All-Star de cada temporada). **En T-49**: todas las avanzadas en
 `/players/{player_id}` y en `/leaders/{season}`. **En T-55**: los históricos (`/career-leaders`, `/season-highs` y
 `/game-highs`), y mínimos de partidos nuevos en `/leaders/{season}`. **En T-59**: sus triples-dobles y dobles-dobles.
-**En T-60**: las franquicias (`/franchises`). El resto de rutas dependen de las salidas de ML o del agente y llegan con sus
-tareas (T-20 a T-25, T-30 a T-32).
+**En T-60**: las franquicias (`/franchises`). **En T-24**: el agente (`POST /chat`). El resto de
+rutas dependen de las salidas de ML y llegan con sus tareas (T-20 a T-22, T-30 a T-32).
 
 **Tipos de la web**: `web/src/api/types.gen.ts` se genera desde estos esquemas con `python -m src.api.typescript`;
 un test comprueba que está al día, así que cambiar un esquema obliga a regenerarlo (y a ver qué rompe en la web).
@@ -85,7 +85,7 @@ declara en `web/src/api/client.ts`.
 | `GET /awards/{award}/{season}?weight_stats=0.7` | F2, F3 | `award ∈ {mvp, dpoy}`, `season ≥ 1974`, `weight_stats ∈ {0.0, 0.1, …, 1.0}` (otro valor → `422`). Top 25 para ese reparto de pesos (la web muestra 10) y, al lado, la votación real cuando existe (DPOY: desde 1983). Traspasados: estadística `TOT` y `teams[]` con sus equipos reales (Durant 2023: BRK y PHO), nunca un enlace a `TOT` |
 | `GET /whatif/scenarios` | F6 | escenarios con `available` y `unavailable_reason` (p. ej. Lillard por Curry en 2020 y 2021: sin playoffs de GSW) |
 | `GET /archetypes?season=2016` | F7 | puntos del mapa de arquetipos |
-| `POST /chat` | F5 | `{"messages": [...]}` → respuesta del agente (en streaming), con las herramientas MCP que usó y sus argumentos. Sin estado en el servidor; límite de longitud y de peticiones por minuto |
+| `POST /chat` | F5 | `{"messages": [...]}` → respuesta del agente en streaming, con las herramientas MCP que usa y sus argumentos («Chat», más abajo). `503` si el servidor no tiene clave del LLM; `429` con `Retry-After` si se pasa de los topes; `413` si ocupa más de 250.000 bytes |
 
 ## Ejemplo de respuesta: `GET /games?date=2007-11-14`
 
@@ -102,9 +102,53 @@ declara en `web/src/api/client.ts`.
 ```
 (Respuesta real con `limit=1`. `tests/test_api.py` comprueba que este ejemplo cumple el esquema.)
 
+## Chat (F5)
+
+`POST /chat` responde con el agente de `src/agent/` (T-24), que consulta los datos solo con las herramientas MCP de abajo.
+
+**Petición**: la conversación entera, porque el servidor no guarda nada; se responde al último mensaje. Otra cosa → `422`.
+
+```json
+{"messages": [{"role": "user", "content": "¿Quién fue el MVP de las Finales de 2016?"},
+              {"role": "assistant", "content": "LeBron James, con los Cleveland Cavaliers."},
+              {"role": "user", "content": "¿Y cuántas veces lo ha ganado?"}]}
+```
+
+Entre 1 y 20 mensajes, el último del usuario; los del usuario, hasta 2.000 caracteres; los del asistente, hasta 12.000; y
+la conversación, hasta 40.000. Si se alarga, el cliente quita los más antiguos. En los `422` de esta ruta, `input` es
+siempre `null`: lo que se envió no se repite.
+
+**Respuesta**: Server-Sent Events (`text/event-stream`), un objeto JSON en cada `data:`. `EventSource` del navegador solo
+hace `GET`: hay que leerla con `fetch`. Las líneas que empiezan por `:` son avisos de que sigue viva y se ignoran.
+
+| `type` | Campos | Qué es |
+|---|---|---|
+| `text` | `delta` | un trozo de texto (Markdown). El de antes de un `tool_call` es lo que cuenta mientras busca; la respuesta es el de después del último |
+| `tool_call` | `id`, `name`, `arguments` | empieza una consulta. Puede haber varias a la vez |
+| `tool_result` | `id`, `ok` | acaba; con `ok: false` no dio el dato y el agente decide cómo seguir |
+| `done` | `model`, `input_tokens`, `cached_tokens`, `output_tokens` | la respuesta está completa |
+| `error` | `code`, `message` | no hay respuesta o está a medias. `busy`: vale la pena reintentar; `unavailable`: no (sin saldo, clave no válida); `incomplete`: demasiado larga o complicada. `message` se puede enseñar tal cual |
+
+El último evento siempre es `done` o `error`; si no llega ninguno, se cortó la conexión. Si el cliente la cierra, el agente
+para.
+
+**Topes**, para acotar el gasto: por cliente (su IP), 6 preguntas por minuto (`NBA_CORTEX_CHAT_PER_MINUTE`) y 50 al día
+(`NBA_CORTEX_CHAT_PER_CLIENT`); entre todos, 200 al día (`NBA_CORTEX_CHAT_PER_DAY`). Se cuentan en memoria. En cada
+pregunta, 8 llamadas al LLM y 20 consultas; a los 60 segundos deja de consultar y responde con lo que tiene, y a los 120
+se corta (`incomplete`).
+
+**LLM**: GPT-6 Luna de OpenAI (`gpt-6-luna`), que se elige con `NBA_CORTEX_LLM_MODEL` y `NBA_CORTEX_LLM_EFFORT` y cuya clave
+se lee de `OPENAI_API_KEY` (README). Es lo único que depende del proveedor y está en `src/agent/openai_llm.py`. A OpenAI
+van la conversación y las respuestas de las herramientas, con `store: false`. En el registro de la API queda de cada
+pregunta el modelo, el resultado (`cortado` si el cliente se fue), los segundos, las llamadas, los tokens y las
+herramientas; nunca la pregunta ni la respuesta.
+
+**Examen**: `python -m src.agent.evaluation` hace 21 preguntas con respuesta conocida y gasta saldo; sirve para comparar
+modelos o cambios en las instrucciones (`src/agent/prompt.py`).
+
 ## Herramientas MCP (F5)
 
-El servidor MCP (`src/mcp_server/`, FastMCP; T-23) expone las consultas de la API como herramientas de solo lectura con
+El servidor MCP (`src/mcp_server/`, FastMCP; T-23 y T-24) expone las consultas de la API como herramientas de solo lectura con
 argumentos tipados. Llama a la API dentro de su propio proceso (no hace falta tenerla arrancada), así que hereda su
 validación, su SQL parametrizado y Gold en solo lectura: no hay SQL en el servidor ni ninguna herramienta que lo reciba.
 
@@ -120,12 +164,19 @@ validación, su SQL parametrizado y Gold en solo lectura: no hay SQL en el servi
 | `season_standings(season)` | `/seasons/{season}` | |
 | `team_season(team_abbr, season)` | `/teams/{team_abbr}/{season}` | |
 | `season_leaders(season, stat, per, season_type, limit=10)` | `/leaders/{season}` | máximo 50; con `season_complete` |
+| `career_leaders(stat, season_type, team_abbr, limit=10)` | `/career-leaders/{season_type}/{stat}` o, con equipo, `/franchises/{team_abbr}/leaders/{season_type}/{stat}` | máximo 50 |
+| `season_records(stat, season_type, limit=10)` | `/season-highs/{season_type}/{stat}` | máximo 50 |
+| `game_records(stat, season_type, limit=10)` | `/game-highs/{season_type}/{stat}` | máximo 50 |
+| `franchises()` | `/franchises` | una línea por franquicia, con cuántos títulos tiene en vez de cuáles |
+| `franchise_history(team_abbr)` | `/franchises/{team_abbr}` | balance y última serie de cada temporada, sin los premios; `season_complete: false` en la que está en curso |
+| `franchise_awards(team_abbr, award)` | `/franchises/{team_abbr}` | un solo premio, quinteto o All-Star, agrupado por jugador; con los mismos avisos (`note`) que `award_winners` y `season_selections` |
 | `playoff_bracket(season)` | `/playoffs/{season}` | series sin sus partidos |
 | `playoff_series(series_id)` | `/playoffs/{season}` y `/playoffs/series/{series_id}/players` | los partidos y los promedios de una serie |
 | `playoff_odds(season, from_game)` | `/playoffs/{season}/odds` | `p_win` por el nombre de la ronda; en 1954, aviso (`note`): en la liguilla es la probabilidad de pasar de fase |
 | `award_winners(award, season)` | `/award-winners` | al menos uno de los dos; sin `season`, sin votos ni 2.º y 3.º; con mejores novatos de antes de 1953, aviso (`note`; también en `player_profile`) |
 | `season_selections(kind, season)` | `/selections/{kind}` | sin la navegación entre temporadas; en `all_rookie` de 1989, aviso (`note`) de que falta el segundo quinteto |
 | `draft(year, round_number)` | `/draft/{season}` | se puede pedir una sola ronda (hasta 1988 eran muchas: 30.000 caracteres el de 1970) |
+| `search_notes(topic)` | ninguna | el RAG: las cuatro fichas de `docs/glosario.md` que más se parecen (`src/mcp_server/notes.py`) |
 
 - En todas: sin `franchise_id` ni `nba_person_id` (ninguna herramienta los pide) y con cuatro decimales, para ocupar
   menos contexto. Los nombres de los campos son los de la API.
@@ -133,7 +184,9 @@ validación, su SQL parametrizado y Gold en solo lectura: no hay SQL en el servi
   que ha fallado. Si los argumentos no son válidos, el error dice cuál y por qué, sin repetir lo que se envió: ni valores
   ni nombres de argumentos inventados (podrían colar instrucciones en la respuesta).
 - `award_ranking` (MVP y DPOY sin votantes, T-20 y T-21) y `series_importance` (T-22) se añaden cuando exista su ruta en
-  la API. RAG solo sobre el glosario y las notas de datos (T-24).
+  la API.
+- `search_notes` busca por parecido de las palabras (TF-IDF de grupos de letras), sin otro servicio ni otro modelo. Para que
+  el agente sepa explicar algo nuevo, se añade un apartado `###` a `docs/glosario.md`.
 
 Arranque por stdio: lo lanza el cliente MCP. En Claude Code, desde la raíz del proyecto:
 `claude mcp add nba-cortex -- .venv/Scripts/python.exe -m src.mcp_server`. Usa las mismas variables opcionales que la API

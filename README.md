@@ -48,7 +48,25 @@ git config core.hooksPath .githooks          # hooks comunes (tests y protecció
 # 3. Tests
 .venv\Scripts\python.exe -m pytest -m "not data"   # unitarios
 .venv\Scripts\python.exe -m pytest -m data         # invariantes de Gold
+
+# 4. API (http://127.0.0.1:8000/docs) y web (http://127.0.0.1:5173)
+.venv\Scripts\python.exe -m uvicorn src.api.main:app --env-file .env   # sin el agente, sobra --env-file
+npm --prefix web install
+npm --prefix web run dev
 ```
+
+### La clave del agente
+
+El agente usa un LLM de OpenAI y necesita una clave con saldo; sin ella, todo lo demás funciona. Se crea en
+https://platform.openai.com/api-keys y se pone en un fichero `.env` en la raíz del proyecto, que git ignora:
+
+```
+OPENAI_API_KEY=sk-...
+```
+
+Para probarlo sin la web: `.venv\Scripts\python.exe -m src.agent "¿Quién ganó el MVP de 2015-16?"`. Cada pregunta gasta
+saldo: la API admite por cliente 6 por minuto y 50 al día, y 200 al día en total (`docs/contratos_api.md`, «Chat»). En
+la cuenta de OpenAI conviene poner además un límite de gasto.
 
 ## Documentación
 

@@ -15,13 +15,17 @@ beautifulsoup4>=4.12.0
 html5lib>=1.1
 
 # API (src/api)
-fastapi>=0.115
+fastapi>=0.168  # con fastapi.sse, para el chat
 pydantic>=2.6  # genéricos con la sintaxis de Python 3.12 (Page[T])
 uvicorn>=0.30
 
 # Servidor MCP (src/mcp_server)
 fastmcp>=4.2,<5
 httpx2>=2.5  # cliente con el que llama a la API en el mismo proceso; el que usa FastMCP
+
+# Agente LLM (src/agent)
+openai>=3.77,<4
+python-dotenv>=1.0  # lee la clave; también la opción --env-file de uvicorn
 
 # Modelo de partido
 scikit-learn>=1.5

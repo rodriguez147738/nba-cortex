@@ -4,9 +4,9 @@ por Codex (docs/contratos_api.md). Convenciones: snake_case, porcentajes en 0-1,
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class Page[T](BaseModel):
@@ -747,3 +747,75 @@ class GameHighsPage(RecordsPage[GameHigh]):
 class GameHighsSummary(BaseModel):
     season_type: str
     stats: list[GameHighsPage]
+
+
+# --- chat (agente LLM) ----------------------------------------------------------------------------------------------
+MAX_QUESTION = 2_000   # caracteres de un mensaje del usuario
+MAX_CHAT = 40_000      # de toda la conversación
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=12_000, description=f"Los del usuario, hasta {MAX_QUESTION} caracteres")
+
+
+class ChatRequest(BaseModel):
+    """La conversación entera: el servidor no la guarda. El último mensaje es la pregunta que se responde."""
+    messages: list[ChatMessage] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.messages[-1].role != "user" or not self.messages[-1].content.strip():
+            raise ValueError("El último mensaje tiene que ser una pregunta del usuario")
+        if any(len(m.content) > MAX_QUESTION for m in self.messages if m.role == "user"):
+            raise ValueError(f"Cada mensaje del usuario puede tener hasta {MAX_QUESTION} caracteres")
+        if sum(len(m.content) for m in self.messages) > MAX_CHAT:
+            raise ValueError(f"La conversación puede tener hasta {MAX_CHAT} caracteres: empieza otra o quita los mensajes "
+                             "más antiguos")
+        return self
+
+
+class ChatText(BaseModel):
+    """Un trozo de texto. El de antes de un `tool_call` es lo que cuenta mientras busca; la respuesta es el de después
+    del último."""
+    type: Literal["text"]
+    delta: str
+
+
+class ChatToolCall(BaseModel):
+    """El agente consulta una herramienta MCP."""
+    type: Literal["tool_call"]
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+class ChatToolResult(BaseModel):
+    """La consulta ha acabado. Con `ok` falso no dio el dato (no existe, argumentos no válidos…) y el agente decide cómo
+    seguir."""
+    type: Literal["tool_result"]
+    id: str
+    ok: bool
+
+
+class ChatDone(BaseModel):
+    """Respuesta completa, con los tokens que ha gastado (los de entrada incluyen los que estaban en caché)."""
+    type: Literal["done"]
+    model: str
+    input_tokens: int
+    cached_tokens: int
+    output_tokens: int
+
+
+ChatErrorCode = Literal["busy", "unavailable", "incomplete"]
+
+
+class ChatError(BaseModel):
+    """No hay respuesta, o está a medias. `busy`: vale la pena volver a intentarlo. `message` se puede enseñar tal
+    cual."""
+    type: Literal["error"]
+    code: ChatErrorCode
+    message: str
+
+
+type ChatEvent = Annotated[ChatText | ChatToolCall | ChatToolResult | ChatDone | ChatError, Field(discriminator="type")]

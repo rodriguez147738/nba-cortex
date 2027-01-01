@@ -69,6 +69,49 @@ export interface Championship {
   team_abbr: string;
 }
 
+export interface ChatDone {
+  type: "done";
+  model: string;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+}
+
+export interface ChatError {
+  type: "error";
+  code: "busy" | "unavailable" | "incomplete";
+  message: string;
+}
+
+export type ChatEvent = ChatText | ChatToolCall | ChatToolResult | ChatDone | ChatError;
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ChatRequest {
+  messages: ChatMessage[];
+}
+
+export interface ChatText {
+  type: "text";
+  delta: string;
+}
+
+export interface ChatToolCall {
+  type: "tool_call";
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface ChatToolResult {
+  type: "tool_result";
+  id: string;
+  ok: boolean;
+}
+
 export interface Draft {
   season: number;
   previous: number | null;
