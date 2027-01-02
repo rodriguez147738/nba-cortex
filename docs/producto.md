@@ -69,7 +69,7 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
   **herramientas MCP** que consultan Gold con SQL parametrizado y plantillas cerradas, no SQL libre generado por el modelo.
 - **RAG** solo para explicar: el glosario de estadísticas y notas de datos (`docs/glosario.md`), escrito para aficionados.
   Las notas técnicas de arquitectura y cobertura no entran.
-- **LLM**: GPT-6 Luna de OpenAI (decidido el 1-1-2027 por precio: las 21 preguntas del examen cuestan 0,006 $). Ni el
+- **LLM**: GPT-6 Luna de OpenAI (decidido el 1-1-2027 por precio: el examen entero cuesta menos de 0,01 $). Ni el
   servidor MCP ni el agente dependen de él: cambiarlo es cambiar un fichero (`src/agent/openai_llm.py`).
 - **Responsable**: Claude (servidor MCP y agente) · revisa Codex (seguridad OWASP LLM).
 

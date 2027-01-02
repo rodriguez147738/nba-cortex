@@ -143,7 +143,7 @@ van la conversación y las respuestas de las herramientas, con `store: false`. E
 pregunta el modelo, el resultado (`cortado` si el cliente se fue), los segundos, las llamadas, los tokens y las
 herramientas; nunca la pregunta ni la respuesta.
 
-**Examen**: `python -m src.agent.evaluation` hace 21 preguntas con respuesta conocida y gasta saldo; sirve para comparar
+**Examen**: `python -m src.agent.evaluation` hace 22 preguntas con respuesta conocida y gasta saldo; sirve para comparar
 modelos o cambios en las instrucciones (`src/agent/prompt.py`).
 
 ## Herramientas MCP (F5)

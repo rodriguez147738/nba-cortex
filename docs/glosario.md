@@ -36,15 +36,19 @@ tapón, aunque pusieron muchos.
 
 ### Mínimos para liderar un promedio
 Para liderar un promedio en temporada regular hay que jugar 55 partidos en las temporadas de 82; 45 en 2019-20 y
-2020-21, 42 en 2011-12, 30 en 1998-99 y el 65 % de los partidos en las demás que fueron más cortas. En la temporada en
-curso, el 65 % de los que se llevan jugados. En playoffs, 4 partidos. Las tasas (PER, TS%, BPM…) piden además un mínimo
-de minutos en total: 15 por cada partido del mínimo, o sea, 825 en una temporada de 82. Son criterios de NBA Cortex,
-distintos de los oficiales de la NBA: el líder oficial puede ser otro. Los totales no tienen mínimo.
+2020-21, 42 en 2011-12 y 30 en 1998-99. En las anteriores a 1967-68 y en la que está en curso, el 65 % de los que ha
+jugado el equipo que más lleva, redondeado hacia arriba. En playoffs, 4 partidos. Las tasas (PER, TS%, BPM…) piden
+además un mínimo de minutos en total: 15 por cada partido del mínimo, o sea, 825 en una temporada de 82 y 60 en
+playoffs; hasta 1950-51 no, porque los minutos no se registraban. El On-Off de playoffs pide también 60 minutos de su
+equipo sin él. Son criterios de NBA Cortex, distintos de los oficiales de la NBA: el líder oficial puede ser otro. Los
+totales no tienen mínimo.
 
 ### Temporadas con menos partidos
-Son de 82 partidos desde 1967-68, salvo 1998-99 (50) y 2011-12 (66), por cierres patronales (lockouts); 2019-20 (entre
-64 y 75, parada por la pandemia y acabada en la burbuja de Orlando) y 2020-21 (72). Antes de 1967-68 hubo entre 48 y 81.
-Un total de una temporada corta no se puede comparar sin más con el de una de 82; un promedio, sí.
+El calendario es de 82 partidos desde 1967-68, salvo 1998-99 (50) y 2011-12 (66), por cierres patronales (lockouts);
+2019-20 (entre 64 y 75, parada por la pandemia y acabada en la burbuja de Orlando) y 2020-21 (72). Antes de 1967-68 era
+más corto: de 48 en 1947-48 a 81 en 1966-67. Un equipo puede haber jugado menos que los demás: los Washington Capitols
+se retiraron en 1950-51 tras 35 partidos, y Boston e Indiana se quedaron en 81 en 2012-13 por uno cancelado. Un total de
+una temporada corta no se puede comparar sin más con el de una de 82; un promedio, sí.
 
 ## Estadísticas básicas
 
@@ -94,12 +98,13 @@ Pérdidas por cada 100 jugadas: TOV / (FGA + 0,44 × FTA + TOV). Cuanto más baj
 
 ### ORB%, DRB% y TRB% · porcentaje de rebotes
 Porcentaje aproximado de los rebotes disponibles (ofensivos, defensivos o totales) que captura el jugador mientras está
-en pista. Permite comparar épocas con más o menos tiros fallados. TRB% desde 1970-71; los otros dos, desde 1973-74.
+en pista. Permite comparar épocas con más o menos tiros fallados. TRB% desde 1970-71 (en los playoffs de 1956 y 1957
+solo consta el de los Minneapolis Lakers); los otros dos, desde 1973-74.
 
 ### AST%, STL% y BLK% · porcentaje de asistencias, robos y tapones
 AST%: canastas de sus compañeros a las que asiste mientras está en pista. STL%: posesiones rivales que acaban en un robo
-suyo. BLK%: tiros de dos del rival que tapona. Son estimaciones a partir del box score. AST% desde 1964-65; los otros
-dos, desde 1973-74.
+suyo. BLK%: tiros de dos del rival que tapona. Son estimaciones a partir del box score. AST% desde 1964-65 en temporada
+regular y desde 1951-52 en playoffs; los otros dos, desde 1973-74.
 
 ## Estadísticas de impacto
 
@@ -130,9 +135,10 @@ Diferencia entre el Net Rating del equipo con el jugador en pista y sin él. +10
 puntos por cada 100 posesiones mejor con él. Con pocos minutos engaña mucho. Desde 1996-97.
 
 ### RAPM
-+/- ajustado: una regresión sobre todos los tramos de la temporada que reparte la diferencia de puntos entre los diez
-jugadores que había en pista, para no premiar a quien juega con buenos compañeros. Sale de los quintetos, así que solo
-existe desde 1996-97, y de una sola temporada tiene bastante margen de error.
++/- ajustado: una regresión que reparte entre los diez jugadores en pista los puntos de cada tramo de partido, según sus
+posesiones, para no premiar a quien juega con buenos compañeros. Separa el ataque de la defensa. Usa los tramos de
+temporada regular cuyo quinteto está comprobado, así que solo existe desde 1996-97, y de una sola temporada tiene
+bastante margen de error.
 
 ## Equipos
 
@@ -169,7 +175,8 @@ que estaba en ese momento.
 ### Simulador de playoffs y probabilidades
 Un modelo da la probabilidad de ganar de cada equipo en cada partido y se simulan los playoffs 10.000 veces. La
 probabilidad de campeón es la parte de las simulaciones en las que gana el título. Solo usa lo que se sabía antes de
-jugar: los resultados anteriores y las bajas ya conocidas. No es un pronóstico seguro: que gane un equipo con un 20 % es
+jugar: los resultados anteriores y las bajas que se deducen de los partidos ya jugados; una anunciada el mismo día no la
+conoce. No es un pronóstico seguro: que gane un equipo con un 20 % es
 normal una de cada cinco veces. Hay simulaciones de 1947-48 a 2025-26, desde el inicio de los playoffs o desde un
 partido concreto.
 

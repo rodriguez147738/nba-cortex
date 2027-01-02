@@ -74,7 +74,8 @@ def create_app(gold_db: Path | None = None, ml_dir: Path | None = None,
     app = FastAPI(title="NBA Cortex API", version="1.0.0", lifespan=lifespan,
                   description="API de solo lectura sobre Gold. Contrato: docs/contratos_api.md")
     origins = [o.strip() for o in os.environ.get("NBA_CORTEX_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()]
-    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["*"])
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["*"],
+                       expose_headers=["Retry-After"])  # sin esto, la web no puede leer cuánto esperar
     for module in (seasons, games, players, teams, franchises, playoffs, odds, leaders, career_leaders, season_highs,
                    game_highs, draft, award_winners, selections, chat):
         app.include_router(module.router, prefix=PREFIX)

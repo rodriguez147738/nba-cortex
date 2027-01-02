@@ -9,6 +9,7 @@ herramientas: docs/contratos_api.md.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import nullcontext
 from pathlib import Path
@@ -60,6 +61,17 @@ ROUND_ROBIN = ("Round Robin fue una liguilla de dos grupos de tres: su probabili
                "de cada grupo), no la de ganar el grupo.")
 MISSING_ROOKIES_SEASON = 1989
 MISSING_ROOKIES = "Falta el segundo quinteto de novatos de 1988-89: existió, pero no está en los datos."
+
+API_URL = "http://api"  # no sale del proceso: el nombre da igual
+
+
+def _hide_own_queries(record: logging.LogRecord) -> bool:
+    """httpx2 escribe en el registro (nivel INFO) la URL de cada petición, y las de aquí llevan lo que pregunta el
+    usuario."""
+    return API_URL not in record.getMessage()
+
+
+logging.getLogger("httpx2").addFilter(_hide_own_queries)
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 
@@ -474,7 +486,7 @@ def create_server(gold_db: Path | None = None, ml_dir: Path | None = None, app: 
         api_app = app or create_app(gold_db, ml_dir, agent=None)
         transport = httpx2.ASGITransport(app=api_app, raise_app_exceptions=False)
         running = nullcontext() if app else api_app.router.lifespan_context(api_app)
-        async with running, httpx2.AsyncClient(transport=transport, base_url="http://api") as api:
+        async with running, httpx2.AsyncClient(transport=transport, base_url=API_URL) as api:
             yield {"api": api}
 
     # mask_error_details: de un fallo inesperado, el modelo solo ve que ha fallado (ni rutas ni SQL)

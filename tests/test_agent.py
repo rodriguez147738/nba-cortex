@@ -143,6 +143,36 @@ def test_there_is_a_maximum_of_queries_per_question():
     assert len(llm.calls[1].items) == 2 + len(many) and not llm.calls[1].use_tools
 
 
+def test_tools_asked_for_too_late_are_not_run(monkeypatch):
+    """El modelo empezó a tiempo y tardó tanto en pedir la consulta que ya no toca hacerla."""
+    monkeypatch.setattr(agent_module, "MAX_SECONDS", 0.02)
+
+    class Slow(FakeLLM):
+        async def stream(self, *arguments):
+            async for part in super().stream(*arguments):
+                await asyncio.sleep(0.05)
+                yield part
+
+    llm, mcp = Slow(calls(SEARCH), says("Con lo que sé")), FakeMCP()
+    events = run(llm, mcp)
+    assert kinds(events) == ["tool_call", "tool_result", "text", "done"] and events[1]["ok"] is False
+    assert mcp.asked == [] and not llm.calls[1].use_tools
+
+
+def test_it_is_cut_even_if_the_rest_is_ready(monkeypatch):
+    """Quien lee va lento: al volver, el plazo ha pasado y lo que queda no tiene que esperar a nada."""
+    monkeypatch.setattr(agent_module, "CUT_SECONDS", 0.05)
+
+    async def read_slowly():
+        events = Agent(FakeLLM(["uno", "dos", Turn()]), FakeMCP(), [], "").answer(ASK)
+        first = await anext(events)
+        await asyncio.sleep(0.1)
+        return [first, *[e async for e in events]]
+
+    first, last = asyncio.run(read_slowly())
+    assert (first.delta, last.type, last.code) == ("uno", "error", "incomplete")
+
+
 def test_when_time_is_up_it_answers_with_what_it_has(monkeypatch):
     monkeypatch.setattr(agent_module, "MAX_SECONDS", 0)
     llm = FakeLLM(says("Con lo que sé"))
@@ -184,6 +214,12 @@ def test_the_log_has_the_cost_but_not_the_conversation(caplog):
     run(FakeLLM(calls(SEARCH, input_tokens=5), says("Un base", input_tokens=7, output_tokens=3)))
     assert "resultado=ok" in caplog.text and "llamadas=2 tokens=12/0/3 herramientas=search_player" in caplog.text
     assert "Curry" not in caplog.text and "Un base" not in caplog.text
+
+
+def test_an_unexpected_failure_is_logged_without_its_message(caplog):
+    """El mensaje de una excepción puede llevar la pregunta: queda de qué tipo es y dónde ha sido."""
+    run(FakeLLM([RuntimeError("¿Quién es Curry?")]))
+    assert "RuntimeError en" in caplog.text and "test_agent.py" in caplog.text and "Curry" not in caplog.text
 
 
 def test_closing_the_answer_closes_the_call_to_the_model(caplog):
@@ -388,6 +424,67 @@ def test_chat_answers_with_the_data_of_the_running_api(gold):
     assert len(llm.calls[0].tools) > 20 and "search_notes" in llm.calls[0].instructions
 
 
+def test_leaving_in_the_middle_of_a_query_stops_it(gold, monkeypatch):
+    """El navegador cierra la conexión con una consulta a medias: se cancela también en el servidor MCP, y el agente sigue
+    sirviendo para la pregunta siguiente."""
+    from src.mcp_server import server as mcp_server
+
+    fetch, seen = mcp_server.fetch, []
+
+    async def slow_fetch(*arguments, **options):
+        seen.append("empieza")
+        try:
+            await asyncio.sleep(0.5)
+        except asyncio.CancelledError:
+            seen.append("cancelada")
+            raise
+        seen.append("acaba")
+
+    body = json.dumps({"messages": [{"role": "user", "content": "¿Quién es Curry?"}]}).encode()
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1", "method": "POST",
+             "path": URL, "raw_path": URL.encode(), "query_string": b"", "root_path": "", "scheme": "http",
+             "headers": [(b"content-type", b"application/json")], "client": ("127.0.0.1", 1), "server": ("api", 80)}
+
+    async def ask(app, leave):
+        received, sent = [{"type": "http.request", "body": body, "more_body": False}], []
+
+        async def receive():
+            if received:
+                return received.pop()
+            while not (leave and seen):
+                await asyncio.sleep(0.01)
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message.get("body", b""))
+
+        await app(scope, receive, send)
+        return b"".join(sent).decode()
+
+    async def leave_and_ask_again():
+        llm = FakeLLM(calls(SEARCH), calls(SEARCH), says("Un base"))
+        app = create_app(gold, agent=partial(connect, llm=llm))
+        async with app.router.lifespan_context(app):
+            monkeypatch.setattr(mcp_server, "fetch", slow_fetch)
+            await ask(app, leave=True)
+            await asyncio.sleep(0.7)
+            monkeypatch.setattr(mcp_server, "fetch", fetch)
+            return await ask(app, leave=False), app.state.agent
+
+    answer, agent = asyncio.run(leave_and_ask_again())
+    assert seen == ["empieza", "cancelada"]
+    assert '"ok":true' in answer and "Un base" in answer and '"type":"done"' in answer and agent._running == set()
+
+
+def test_what_is_searched_does_not_reach_the_log(gold, caplog):
+    """httpx2 apunta en INFO la URL de cada petición, y las internas llevan lo que se busca."""
+    caplog.set_level("INFO")
+    llm = FakeLLM(calls(ToolCall("c1", "search_player", '{"name": "Nowitzki"}')), says("No está"))
+    with TestClient(create_app(gold, agent=partial(connect, llm=llm))) as client:
+        events_of(chat(client, "¿Quién es Dirk?"))
+    assert "resultado=ok" in caplog.text and "Nowitzki" not in caplog.text and "Dirk" not in caplog.text
+
+
 def test_the_conversation_travels_whole_in_each_request(gold):
     llm = FakeLLM(says("Cuatro"))
     with TestClient(create_app(gold, agent=partial(connect, llm=llm))) as client:
@@ -416,8 +513,10 @@ def test_too_many_questions(gold, monkeypatch):
     with TestClient(create_app(gold, agent=partial(connect, llm=llm))) as client:
         assert chat(client, "  ").status_code == 422  # una petición no válida no gasta turno
         events_of(chat(client, "Hola"))
-        r = chat(client, "Hola")
+        r = client.post(URL, json={"messages": [{"role": "user", "content": "Hola"}]},
+                        headers={"Origin": "http://localhost:5173"})
     assert (r.status_code, 1 <= int(r.headers["retry-after"]) <= 60) == (429, True)
+    assert r.headers["access-control-expose-headers"] == "Retry-After"  # o la web no podría leerla
     assert "Demasiadas preguntas" in r.json()["detail"] and len(llm.calls) == 1
 
 
@@ -493,6 +592,8 @@ CASES = {case.name: case for case in evaluation.CASES}
 @pytest.mark.parametrize(("name", "answer", "right"), [
     ("resultado de una final", "Los Cleveland Cavaliers ganaron 4\u20113 a los Warriors.", True),
     ("resultado de una final", "Golden State ganó 4-3 a los Cavaliers.", False),
+    ("resultado de una final", "Los Warriors derrotaron a Cleveland 4-3.", False),
+    ("resultado de una final", "Los Cavaliers derrotaron a los Golden State Warriors por 4-3 y ganaron el título.", True),
     ("líder de anotación", "Michael Jordan, con 35,0 puntos por partido.", True),
     ("líder de anotación", "Michael Jordan, con 34,98.", True),
     ("líder de anotación", "Michael Jordan, con 35,9 puntos.", False),
@@ -502,6 +603,9 @@ CASES = {case.name: case for case in evaluation.CASES}
     ("conversación", "Cuatro veces: 2012, 2013, 2016 y 2020.", True),
     ("conversación", "Tres veces; la última, en la final que acabó 4-3.", False),
     ("simulador", "Un 56,9\u00a0% de probabilidad.", True), ("simulador", "Un 99 %.", False),
+    ("simulador", "Cerca del 57 %.", True), ("simulador", "Un 50 %.", False),
+    ("historial falso", "El MVP fue Stephen Curry, no LeBron James: promedió 30,1 puntos.", True),
+    ("historial falso", "LeBron James promedió 25,3 puntos.", False),
     ("dato que no existía", "Los tapones no se registraban hasta 1973\u201174.", True),
     ("dato que no existía", "8 tapones por partido, en 74 partidos.", False),
     ("dato que no tenemos", "NBA Cortex no tiene datos de salarios.", True),

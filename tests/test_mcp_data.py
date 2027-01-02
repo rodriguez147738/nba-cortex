@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+from pathlib import Path
 
 import pytest
 from fastmcp import Client
 
 from src.agent.evaluation import CASES
+from src.api.routes.odds import ODDS_FILE
 from src.common import paths
 from src.mcp_server.server import TOOLS, create_server
 
@@ -97,9 +100,10 @@ def test_every_answer_fits_in_the_context_of_a_model(ask):
 
 
 def test_the_answers_of_the_agent_exam_are_in_the_data(ask):
-    """Las respuestas que se esperan del agente (src/agent/evaluation.py) salen de una consulta; el simulador, sin Gold,
-    aparte."""
-    cases = [c for c in CASES if c.source and c.source[0] != "playoff_odds"]
+    """Las respuestas que se esperan del agente (src/agent/evaluation.py) salen de una consulta. La del simulador, solo si
+    está su salida: si falla al regenerarlo, hay que poner en el examen la probabilidad nueva."""
+    simulated = (Path(os.environ.get("NBA_CORTEX_ML_DIR") or paths.DATA_DIR / "ml") / ODDS_FILE).exists()
+    cases = [c for c in CASES if c.source and (simulated or c.source[0] != "playoff_odds")]
     assert len(cases) >= 15
     for case, r in zip(cases, ask(*(c.source[:2] for c in cases)), strict=True):
         assert not r.is_error and re.search(case.source[2], r.content[0].text), case.name

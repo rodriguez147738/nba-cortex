@@ -26,6 +26,7 @@ from src.api.routes.leaders import (
     FULL_SEASON,
     FULL_SEASON_MIN_GAMES,
     OTHER_SEASONS_PERCENT,
+    PLAYOFF_MIN_GAMES,
     RATE_MINUTES_PER_GAME,
     SHORT_SEASONS_MIN_GAMES,
     STATS,
@@ -501,11 +502,14 @@ def test_a_note_ends_where_the_next_title_starts():
 def test_the_glossary_says_the_same_minimums_as_the_leaders():
     """Los mínimos están en el código y el agente los cuenta con el glosario: si cambian, hay que cambiar los dos."""
     minimums = next(n.text for n in notes.search("mínimos para liderar") if n.title.startswith("Mínimos"))
+    minimums = " ".join(minimums.split())
     assert f"{FULL_SEASON_MIN_GAMES} partidos en las temporadas de {FULL_SEASON}" in minimums
     for season, games in SHORT_SEASONS_MIN_GAMES.items():
         assert f"{season - 1}-{season % 100:02}" in minimums and f"{games} en" in minimums
     assert f"{OTHER_SEASONS_PERCENT} %" in minimums and f"{RATE_MINUTES_PER_GAME} por cada partido" in minimums
     assert f"{RATE_MINUTES_PER_GAME * FULL_SEASON_MIN_GAMES} en una temporada de {FULL_SEASON}" in minimums
+    assert f"En playoffs, {PLAYOFF_MIN_GAMES} partidos" in minimums
+    assert f"El On-Off de playoffs pide también {RATE_MINUTES_PER_GAME * PLAYOFF_MIN_GAMES} minutos" in minimums
 
 
 def test_notes_with_nothing_alike(server):

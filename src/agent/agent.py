@@ -11,8 +11,10 @@ import datetime as dt
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator, Awaitable, Sequence
+import traceback
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import aclosing
+from functools import partial
 from typing import TYPE_CHECKING, Any, Self
 
 from src.agent.llm import LLM, Item, LLMError, Message, TextDelta, Tool, ToolCall, ToolOutput, Turn, Usage
@@ -57,16 +59,19 @@ def parse(arguments: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-async def _until[T](deadline: float, work: Awaitable[T]) -> T:
-    """Espera a `work`, pero no más allá de `deadline` (TimeoutError). Se pone en cada espera y no alrededor del bucle:
-    un límite de tiempo no puede quedarse abierto mientras un generador está parado en un `yield`."""
+async def _until[T](deadline: float, work: Callable[[], Awaitable[T]]) -> T:
+    """Hace `work`, pero no más allá de `deadline` (TimeoutError). Se pone en cada espera y no alrededor del bucle: un
+    límite de tiempo no puede quedarse abierto mientras un generador está parado en un `yield`."""
+    if asyncio.get_running_loop().time() >= deadline:  # timeout_at no corta lo que ya está listo y no espera a nada
+        raise TimeoutError
     async with asyncio.timeout_at(deadline):
-        return await work
+        return await work()
 
 
 class Agent:
     def __init__(self, llm: LLM, mcp: Client, tools: Sequence[Tool], data_rules: str) -> None:
         self._llm, self._mcp, self._tools, self._data_rules = llm, mcp, tools, data_rules
+        self._running: set[asyncio.Task[Any]] = set()  # asyncio no guarda las tareas: sin esto podrían desaparecer
 
     @classmethod
     async def create(cls, llm: LLM, mcp: Client) -> Self:
@@ -90,7 +95,7 @@ class Agent:
                                      and time.monotonic() - started < MAX_SECONDS)
                     turn, wrote = Turn(), False
                     async with aclosing(self._llm.stream(prompt, items, self._tools, may_use_tools)) as parts:
-                        while (part := await _until(cut, anext(parts, None))) is not None:
+                        while (part := await _until(cut, partial(anext, parts, None))) is not None:
                             if isinstance(part, TextDelta):
                                 wrote = wrote or bool(part.text.strip())
                                 yield ChatText(type="text", delta=part.text)
@@ -104,10 +109,11 @@ class Agent:
                         used.append(call.name)
                         yield ChatToolCall(type="tool_call", id=call.id, name=call.name,
                                            arguments=parse(call.arguments) or {})
-                    # las que pasan del tope no se hacen, pero se contestan: el modelo espera una respuesta por llamada
-                    allowed = len(turn.tool_calls) - max(0, len(used) - MAX_TOOL_CALLS) if may_use_tools else 0
-                    results = await _until(cut, asyncio.gather(
-                        *(self._run(call, i < allowed) for i, call in enumerate(turn.tool_calls))))
+                    # las que pasan de un tope no se hacen, pero se contestan: el modelo espera una respuesta por
+                    # llamada. El tiempo se mira otra vez, porque el modelo puede haber tardado en pedirlas
+                    in_time = may_use_tools and time.monotonic() - started < MAX_SECONDS
+                    allowed = len(turn.tool_calls) - max(0, len(used) - MAX_TOOL_CALLS) if in_time else 0
+                    results = await _until(cut, partial(self._run_all, turn.tool_calls, allowed))
                     items += [turn, *(output for output, _ in results)]
                     for call, (_, ok) in zip(turn.tool_calls, results, strict=True):
                         yield ChatToolResult(type="tool_result", id=call.id, ok=ok)
@@ -118,8 +124,11 @@ class Agent:
                 error = failure.code
             except TimeoutError:
                 error = "incomplete"
-            except Exception:
-                logger.exception("Fallo inesperado del agente")
+            except Exception as failure:  # noqa: BLE001
+                # sin el mensaje ni la traza, que pueden llevar la pregunta
+                *_, place = traceback.extract_tb(failure.__traceback__)
+                logger.error("Fallo inesperado del agente: %s en %s:%s", type(failure).__name__, place.filename,
+                             place.lineno)
                 error = "unavailable"
             if error:
                 yield ChatError(type="error", code=error, message=MESSAGES[error])
@@ -134,12 +143,30 @@ class Agent:
                         self._llm.model, result, time.monotonic() - started, steps, usage.input_tokens,
                         usage.cached_tokens, usage.output_tokens, ",".join(used) or "-")
 
+    async def _run_all(self, calls: Sequence[ToolCall], allowed: int) -> list[tuple[ToolOutput, bool]]:
+        """Ejecuta a la vez las `allowed` primeras y contesta a todas, en su orden.
+
+        Si se corta, cancela las que queden una sola vez y sin esperarlas. Con `gather` no llegaba al servidor MCP:
+        cuando el cliente se va, AnyIO repite la cancelación sin parar, y eso interrumpía también el aviso de que
+        pare."""
+        tasks = [asyncio.create_task(self._run(call, i < allowed)) for i, call in enumerate(calls)]
+        for task in tasks:
+            self._running.add(task)
+            task.add_done_callback(self._running.discard)
+        try:
+            await asyncio.wait(tasks)
+            return [task.result() for task in tasks]
+        finally:
+            for task in tasks:
+                task.cancel()  # a las acabadas no les hace nada
+
     async def _run(self, call: ToolCall, allowed: bool) -> tuple[ToolOutput, bool]:
         """Ejecuta una herramienta. Un error no para al agente: vuelve al modelo, que puede corregir la llamada o decir
         que no lo sabe."""
         arguments = parse(call.arguments)
         if not allowed:
-            return ToolOutput(call.id, "No quedan consultas: responde con lo que ya tienes y di qué ha faltado."), False
+            return ToolOutput(call.id, "No quedan consultas o tiempo: responde con lo que ya tienes y di qué ha "
+                                       "faltado."), False
         if call.name not in {t.name for t in self._tools}:
             return ToolOutput(call.id, f"No existe la herramienta {call.name}."), False
         if arguments is None:
