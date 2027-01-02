@@ -19,7 +19,7 @@ python -m src.ml.series_importance
 python -m src.ml.series_validation
 ```
 
-El primer comando genera los tres [Parquet de F8](contratos_ml.md#datamlseries_importanceplayer_seriesparquet-f8).
+El primer comando genera los cuatro [Parquet de F8](contratos_ml.md#datamlseries_importanceplayer_seriesparquet-f8).
 El segundo rehace el cálculo en memoria y muestra los diagnósticos. El premio
 de MVP de las Finales solo se lee en el segundo comando.
 
@@ -37,7 +37,7 @@ en el box score, que suman 1.196,5 de 2.245.395 posesiones de jugador (0,053 %).
 Estas apariciones cuentan en los marcadores y en los datos de pista, pero quedan
 fuera de la suma individual de estadísticas y posesiones para el ranking.
 En 132 casos el jugador no tiene otra aparición con minutos positivos en la serie.
-Las 464 series anteriores a 1997 quedan pendientes de otra metodología.
+Las 464 series anteriores a 1997 se describen en el [estudio histórico](estudio_series_historicas.md).
 
 ## Del nivel de regular a la contribución
 
@@ -212,7 +212,9 @@ la primera ronda en 2 casos, las semifinales de conferencia en 8, las finales
 de conferencia en 7 y las Finales en 13. En 2014 San Antonio tuvo el mayor
 peso ante Dallas (4-3, 1,175) y un peso de 0,911 ante Miami en las Finales (4-1).
 
-Frente al acumulado simple cambian 38 puestos de 398 en 15 temporadas.
+Frente al acumulado simple cambian 38 puestos de 398 en 15 temporadas. Ese contraste mezcla
+la normalización por posesiones del equipo con el efecto de los pesos. Si mantenemos la misma
+escala y comparamos con `unweighted_per100_team`, los pesos cambian 54 puestos en 14 temporadas.
 **En ninguna de las 30 cambia el primero.** Frente a v2 cambian 57 puestos y tampoco cambia ningún líder. James en 2016
 pasa de 12,67 con pesos iguales a 12,98 puntos por 100 del equipo. Jokić en 2023
 pasa de 13,71 a 13,76.

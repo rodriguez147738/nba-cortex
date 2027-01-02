@@ -40,11 +40,11 @@ def load(con):
         YEARS,
     ).df()
     teams = con.execute(
-        """SELECT o.season,o.team_abbr,o.srs,o.win_pct,avg(t.pts-t.opp_pts) net
+        """SELECT o.season,o.team_abbr,o.srs,o.win_pct,o.pace,avg(t.pts-t.opp_pts) net
            FROM obt_team_season o JOIN fact_team_game t USING(season,team_abbr)
            WHERE o.season BETWEEN ? AND ? AND o.season_complete AND t.season_type='regular'
            GROUP BY ALL""",
-        YEARS,
+        [1963, YEARS[1]],
     ).df()
     series = con.execute(
         """WITH boxes AS (SELECT DISTINCT game_id FROM fact_player_game WHERE season_type='playoffs')
@@ -116,11 +116,7 @@ def game_inputs(data):
     return tuple(frame.merge(data.games, on="game_id", validate="m:1") for frame in (teams, players, box))
 
 
-def aggregate(games, regular_teams, parity=None):
-    """El tiempo fuera de pista incluye también los partidos que el jugador no disputó."""
-    teams, players, box = games
-    if parity is not None:
-        teams, players, box = (f[f.game_number % 2 == parity] for f in games)
+def team_context(teams, regular_teams):
     t = teams.groupby(["season", *TEAM, "opponent"], as_index=False).agg(
         **{c: (c, "sum") for c in COUNTS}, team_games=("game_id", "size")
     )
@@ -134,6 +130,15 @@ def aggregate(games, regular_teams, parity=None):
     t["team_possessions"] = (t.own_poss + t.opponent_poss) / 2
     opp = net.reindex(pd.MultiIndex.from_frame(t[["season", "opponent"]])).to_numpy()
     t["series_net"] = (t.margin + t.team_games * opp + 5 * own) / (t.team_games + 5)
+    return t
+
+
+def aggregate(games, regular_teams, parity=None):
+    """El tiempo fuera de pista incluye también los partidos que el jugador no disputó."""
+    teams, players, box = games
+    if parity is not None:
+        teams, players, box = (f[f.game_number % 2 == parity] for f in games)
+    t = team_context(teams, regular_teams)
     totals = box.groupby(["season", *PLAYER, "nba_person_id"], as_index=False).agg(
         **{c: (c, "sum") for c in [*STATS, "possessions", "minutes"]},
         games=("game_id", "size"),

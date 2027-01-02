@@ -1,12 +1,22 @@
-"""T-22. Regenerar las tres tablas con python -m src.ml.series_importance."""
+"""T-22. Regenerar las cuatro tablas con python -m src.ml.series_importance."""
 
 import duckdb
 import numpy as np
 import pandas as pd
 
 from src.common import paths
-from src.ml import series_data
-from src.ml.schemas import PLAYER_SERIES, SERIES, SERIES_METHOD, SERIES_VERSION, TITLE_RUNS
+from src.ml import series_data, series_history
+from src.ml.schemas import (
+    HISTORICAL_STATS,
+    HISTORY_VERSION,
+    PLAYER_SERIES,
+    SERIES,
+    SERIES_ERRORS,
+    SERIES_METHOD,
+    SERIES_VERSION,
+    TITLE_RUNS,
+    series_method,
+)
 from src.ml.series_data import STATS, TEAM, YEARS
 
 OUTPUT = paths.DATA_DIR / "ml" / "series_importance"
@@ -117,7 +127,7 @@ def adjustments(f, offense, defense):
     return missing.reindex(own).to_numpy() / 10, -missing.reindex(rival).to_numpy() / 10
 
 
-def estimate(frame, *, prior="B", young=True):
+def estimate(frame, *, prior="B", young=True, error=ERROR):
     f = frame.copy()
     f["prior_off"] = f.off_rapm if prior == "v1" else f.off_corrected
     f["prior_def"] = f[{"v1": "def_rapm", "A": "def_a", "B": "def_b"}[prior]]
@@ -132,7 +142,7 @@ def estimate(frame, *, prior="B", young=True):
     f["impact_def"] = defense + f.adjustment_def
     f["impact"] = f.impact_off + f.impact_def
     f["contribution"] = (f.impact + 2) * f.possessions / 100
-    variance = ERROR**2 + BOX_VARIANCE / (2 * f.regular_minutes).clip(lower=100)
+    variance = error**2 + BOX_VARIANCE / (2 * f.regular_minutes).clip(lower=100)
     f["impact_margin95"] = 1.96 * np.sqrt(variance)
     f["level_margin95"] = 1.96 * np.sqrt(variance + BOX_VARIANCE / f.possessions.clip(lower=1))
     f["margin95"] = f.impact_margin95 * f.possessions / 100
@@ -152,7 +162,7 @@ def rank_players(f):
     f["tied_first"] = tied(
         f.contribution, f.series_id.map(leaders.contribution), f.margin95, f.series_id.map(leaders.margin95)
     )
-    f["v1_rank"] = f.groupby(SID).v1_contribution.rank(method="min", ascending=False).astype(int)
+    f["v1_rank"] = f.groupby(SID).v1_contribution.rank(method="min", ascending=False).astype("Int64")
     return f.sort_values([SID, "series_rank", "nba_person_id"]).reset_index(drop=True)
 
 
@@ -164,6 +174,19 @@ def score(frame, *, young=True):
     f["v1_contribution"] = old.contribution
     f["v1_before_adjustment"] = old.contribution - (old.adjustment_off + old.adjustment_def) * old.possessions / 100
     return rank_players(f)
+
+
+def historical_score(frame):
+    """Cada época tiene su propia dispersión. Los campos exclusivos de RAPM quedan nulos."""
+    f = changes(frame, adjust_rival=True)
+    results = []
+    for method, group in f.groupby(f.season.map(series_method)):
+        scores = estimate(group, error=SERIES_ERRORS[method])
+        constant, slope = deviation_fit(group)
+        scores["vs_expected"] = scores.change / np.sqrt(constant + slope / scores.possessions)
+        scores["low_reliability"] |= scores.minutes_estimated | scores.season.lt(1974)
+        results.append(scores.assign(method=method, v1_contribution=np.nan))
+    return rank_players(pd.concat(results, ignore_index=True))
 
 
 def pre_series_difficulty(series, teams, side, rival):
@@ -188,30 +211,30 @@ def observed_difficulty(series):
 
 def series_table(series, teams):
     table = series.copy()
-    modern = table.season.between(*YEARS)
+    ranked = table.season.between(1963, YEARS[1])
     table["coverage"] = np.select(
         [table.games_with_box == 0, table.games_with_box == table.games], ["none", "full"], "partial"
     )
-    table["method"] = np.where(modern, SERIES_METHOD, "pending")
-    table["winner_pre_difficulty"] = pre_series_difficulty(table[modern], teams, "winner_abbr", "loser_abbr")
-    table["loser_pre_difficulty"] = pre_series_difficulty(table[modern], teams, "loser_abbr", "winner_abbr")
-    table["series_difficulty"] = observed_difficulty(table[modern])
-    champions = table.loc[modern & table.round_num.eq(4)].set_index("season").winner_abbr
+    table["method"] = table.season.map(series_method)
+    table["winner_pre_difficulty"] = pre_series_difficulty(table[ranked], teams, "winner_abbr", "loser_abbr")
+    table["loser_pre_difficulty"] = pre_series_difficulty(table[ranked], teams, "loser_abbr", "winner_abbr")
+    table["series_difficulty"] = observed_difficulty(table[ranked])
+    finals = table.round_num.eq(table.groupby("season").round_num.transform("max"))
+    champions = table.loc[ranked & finals].set_index("season").winner_abbr
     path = table.loc[table.winner_abbr.eq(table.season.map(champions))]
-    if not path.groupby("season").size().eq(4).all():
-        raise ValueError("Se necesitan las cuatro rondas del campeón")
     table["title_weight"] = path.series_difficulty / path.groupby("season").series_difficulty.transform("mean")
-    table["model_version"] = SERIES_VERSION
+    table["model_version"] = np.where(table.season.ge(1997), SERIES_VERSION, HISTORY_VERSION)
     return SERIES.validate(table[list(SERIES.columns)])
 
 
 def title_runs(players, series):
     weights = series.loc[series.title_weight.notna(), [SID, "winner_abbr", "title_weight"]].copy()
-    # Las cuatro rondas forman el denominador aunque el jugador se pierda alguna.
-    weights["share"] = weights.title_weight / 4
+    # Las exenciones del equipo no cuentan. Una ausencia individual sí cuenta.
+    weights["rounds"] = series.loc[weights.index].groupby("season").title_weight.transform("size")
+    weights["share"] = weights.title_weight / weights["rounds"]
     wins = players.merge(weights.rename(columns={"winner_abbr": "team_abbr"}), on=TEAM, validate="m:1")
     wins["weighted"] = wins.contribution_per100_team * wins.share
-    wins["unweighted"] = wins.contribution_per100_team / 4
+    wins["unweighted"] = wins.contribution_per100_team / wins["rounds"]
     runs = wins.groupby(["season", "team_abbr", "nba_person_id", "player_id"], as_index=False).agg(
         weighted_importance=("weighted", "sum"),
         unweighted_per100_team=("unweighted", "sum"),
@@ -220,7 +243,8 @@ def title_runs(players, series):
     )
     for metric, rank in [("weighted_importance", "rank"), ("simple_importance", "simple_rank")]:
         runs[rank] = runs.groupby("season")[metric].rank(ascending=False, method="min")
-    runs["model_version"] = SERIES_VERSION
+    runs["model_version"] = np.where(runs.season.ge(1997), SERIES_VERSION, HISTORY_VERSION)
+    runs["method"] = runs.season.map(series_method)
     return TITLE_RUNS.validate(runs.sort_values(["season", "rank", "nba_person_id"])[list(TITLE_RUNS.columns)])
 
 
@@ -237,9 +261,18 @@ def comparison_metrics(players, series):
     )
 
 
-def tables(players, series, teams):
+def tables(players, series, teams, historical=None):
+    players = players.assign(method=SERIES_METHOD, minutes_estimated=False, box_fields=",".join(STATS))
+    if historical is None:
+        series = series[series.season.between(*YEARS)]
+    else:
+        players = pd.concat([historical, players], ignore_index=True)
     meta = series_table(series, teams)
-    published = comparison_metrics(players, meta).assign(method=SERIES_METHOD, model_version=SERIES_VERSION)
+    if set(players.series_id) != set(meta.loc[meta.method.ne("stats-only"), SID]):
+        raise ValueError("Cobertura incompleta de las series valoradas")
+    published = comparison_metrics(players, meta).assign(
+        model_version=np.where(players.season.ge(1997), SERIES_VERSION, HISTORY_VERSION)
+    )
     published = PLAYER_SERIES.validate(published[list(PLAYER_SERIES.columns)])
     return {"series": meta, "player_series": published, "title_runs": title_runs(published, meta)}
 
@@ -247,10 +280,15 @@ def tables(players, series, teams):
 def run():
     with duckdb.connect(str(paths.GOLD_DB), read_only=True) as con:
         data = series_data.load(con)
+        history = series_history.aggregate(con, data.teams)
+        regular = series_history.regular_data(con)
+        stats = HISTORICAL_STATS.validate(series_history.descriptive(con))
     games = series_data.game_inputs(data)
     agg = series_data.aggregate(games, data.teams)
     frame = components(agg, box_inputs(data.regular, agg), data.prior)
-    results = tables(score(frame), data.series, data.teams)
+    historical = historical_score(series_history.components(history, regular, data.prior))
+    results = tables(score(frame), data.series, data.teams, historical)
+    results["historical_stats"] = stats
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name, table in results.items():
         table.to_parquet(OUTPUT / f"{name}.parquet", index=False)
