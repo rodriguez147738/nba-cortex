@@ -20,7 +20,8 @@ export const to = {
     })
     return `/equipos/${id(teamAbbr)}${query.size > 0 ? `?${query}` : ''}`
   },
-  playoffs: (season: number) => `/playoffs/${season}`,
+  /** El cuadro, con las probabilidades desde el inicio o desde un partido */
+  playoffs: (season: number, fromGame?: string) => `/playoffs/${season}${fromGame ? `?desde=${id(fromGame)}` : ''}`,
   series: (season: number, seriesId: string) => `/playoffs/${season}/${id(seriesId)}`,
   leaders: (season: number, query = '') => `/lideres/${season}${query}`,
   /** Históricos (de carrera, temporada o partido): la portada, los récords de una fase o la lista de una estadística. */
@@ -31,6 +32,7 @@ export const to = {
     })
     return `/historicos${phase ? `/${phase}` : ''}${query.size > 0 ? `?${query}` : ''}`
   },
+  chat: () => '/chat',
   search: (q: string) => `/buscar?${new URLSearchParams({ q })}`,
   /** El draft de ese año (el de junio de 2003 es el draft de 2003, al acabar la temporada 2002-03). */
   draft: (year: number) => `/draft/${year}`,
