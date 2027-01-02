@@ -2,11 +2,13 @@
 
 import duckdb
 import numpy as np
+import pandas as pd
 
 from src.common import paths
 from src.ml import series_data as source
 from src.ml import series_history as history
 from src.ml import series_importance as model
+from src.ml import series_signal
 
 KEY = ["series_id", "player_id"]
 
@@ -44,36 +46,150 @@ def compare(reference, estimated):
     }
 
 
-def emulate(frame, regular, prior, historical, start, end):
-    """Una máscara sorteada por serie, compartida entre ambos equipos."""
+def _draw_profiles(frame, historical, start, end):
+    """Un único sorteo para la cobertura de equipo y los campos de los dos planteles."""
     cohort = historical[historical.season.between(start, end)]
-    masks = [history.available_stats(g, g.season.iloc[0]) for _, g in cohort.groupby("series_id")]
+    groups = cohort.groupby("series_id")
     series = sorted(frame.series_id.unique())
-    sample = np.random.default_rng(42).integers(len(masks), size=len(series))
+    sample = np.random.default_rng(42).integers(groups.ngroups, size=len(series))
+    return groups, series, sample
+
+
+def emulate(frame, regular, prior, historical, start, end, *, enhanced=False):
+    """Una máscara sorteada por serie, compartida entre ambos equipos."""
+    groups, series, sample = _draw_profiles(frame, historical, start, end)
+    masks = [history.available_stats(g, g.season.iloc[0]) for _, g in groups]
     profiles = {sid: masks[i] for sid, i in zip(series, sample, strict=True)}
-    return history.components(frame, regular, prior, emulate=start, profiles=profiles)
+    return history.components(frame, regular, prior, emulate=start, profiles=profiles, enhanced=enhanced)
+
+
+def roster_changes(teams, minutes, priors, start, end):
+    """Compara dos rotaciones valoradas con la misma P de la primera temporada."""
+    keys = ["season", "team_abbr"]
+    sides = ["team_attack", "team_defense"]
+    ratings = ["prior_off", "prior_def"]
+    previous = priors[priors.season.between(start, end)]
+
+    def rotation(offset):
+        roster = minutes[minutes.season.between(start + offset, end + offset)].copy()
+        roster["season"] -= offset
+        x = roster.merge(previous, on=history.KEY, how="left", validate="m:1")
+        x[ratings] = x[ratings].fillna(dict(zip(ratings, history.FALLBACK, strict=True))).mul(x.mp, axis=0)
+        total = x.groupby(keys)[[*ratings, "mp"]].sum()
+        values = 5 * total[ratings].div(total.mp, axis=0)
+        actual = teams.assign(season=teams.season - offset).set_index(keys)[sides]
+        return values.join(actual, how="inner", validate="1:1")
+
+    before = rotation(0)
+    delta = (rotation(1) - before).dropna()
+    delta -= delta.groupby(level="season").transform("mean")
+    # Descontar la regresión a la media en ambas diferencias.
+    x = np.column_stack([np.ones(len(delta)), before.loc[delta.index, sides]])
+    return delta - x @ np.linalg.lstsq(x, delta, rcond=None)[0]
+
+
+def partial_r2(frame, predicted, side):
+    x, y = frame[predicted], frame[side]
+    sums = pd.DataFrame({"xy": x * y, "xx": x * x, "yy": y * y}).groupby(level="season").sum().to_numpy()
+    draws = np.random.default_rng(42).integers(len(sums), size=(2000, len(sums)))
+    xy, xx, yy = np.vstack([sums.sum(axis=0), sums[draws].sum(axis=1)]).T
+    return xy * np.abs(xy) / (xx * yy)
+
+
+def roster_report(baseline, candidate):
+    if not baseline.index.equals(candidate.index):
+        raise ValueError("Equipos distintos en el contraste de plantillas")
+    for side, predicted in [("team_attack", "prior_off"), ("team_defense", "prior_def")]:
+        old, new = partial_r2(baseline, predicted, side), partial_r2(candidate, predicted, side)
+        print(
+            side,
+            len(candidate),
+            "R²",
+            old[0],
+            new[0],
+            "Δ",
+            new[0] - old[0],
+            np.quantile((new - old)[1:], [0.025, 0.975]),
+        )
+
+
+def paired_changes(reference, baseline, candidate):
+    """Cambio relativo del ECM y cambio en primeros puestos, emparejados por temporada."""
+    a, b, c = (x.set_index(KEY).sort_index() for x in (reference, baseline, candidate))
+    if not a.index.is_unique or not a.index.equals(b.index) or not a.index.equals(c.index):
+        raise ValueError("Jugadores distintos entre las variantes")
+    eligible = a.possessions.ge(250)
+    scores = (
+        pd.DataFrame(
+            {
+                "before": (b.impact - a.impact).pow(2).where(eligible, 0),
+                "after": (c.impact - a.impact).pow(2).where(eligible, 0),
+                "leaders": (c.series_rank.eq(1).astype(int) - b.series_rank.eq(1).astype(int)).where(
+                    a.series_rank.eq(1), 0
+                ),
+            }
+        )
+        .groupby(a.season)
+        .sum()
+        .to_numpy()
+    )
+    idx = np.random.default_rng(42).integers(len(scores), size=(2000, len(scores)))
+    before, after, leaders = np.vstack([scores.sum(axis=0), scores[idx].sum(axis=1)]).T
+
+    def interval(x):
+        return np.r_[x[0], np.quantile(x[1:], [0.025, 0.975])].round(3).tolist()
+
+    return {"mse_change_pct": interval(100 * (after / before - 1)), "leader_change": interval(leaders)}
+
+
+def masked_possessions(pace, box, historical, start, end):
+    """Respeta la disponibilidad de posesiones de la misma serie que presta los campos."""
+    groups, series, sample = _draw_profiles(pace, historical, start, end)
+    masks = groups.box_complete.first().to_numpy()
+    selected = np.asarray(series)[masks[sample]]
+    out = pd.concat([pace[~pace.series_id.isin(selected)], box[box.series_id.isin(selected)]], ignore_index=True)
+    teams = out.drop_duplicates(source.TEAM).groupby("season")
+    out["base"] = out.season.map(100 * teams.points.sum() / teams.own_poss.sum())
+    return out
 
 
 def run():
     with duckdb.connect(str(paths.GOLD_DB), read_only=True) as con:
         data = source.load(con)
-        reg = history.regular_data(con)
-        historical = history.aggregate(con, data.teams)
-        control = history.aggregate(con, data.teams, source.YEARS)
+        scale = history.possession_scale(con, data.stints)
+        historical = history.aggregate(con, data.teams, box_scale=scale)
+        pace = history.aggregate(con, data.teams, source.YEARS)
+        box = history.aggregate(con, data.teams, source.YEARS, box_scale=scale)
         incomplete = history.aggregate(con, data.teams, source.YEARS, hide_minutes=0.15)
+        teams, minutes = history.team_inputs(con)
+        reg = series_signal.enhanced_regular(con, data.prior)
+    print("Escala de posesiones", scale)
     agg = source.aggregate(source.game_inputs(data), data.teams)
     full = model.score(model.components(agg, model.box_inputs(data.regular, agg), data.prior))
     reference = model.comparison_metrics(full, data.series)
-    for start, end, frame in [
-        (1984, 1996, control),
-        (1974, 1983, control),
-        (1963, 1973, control),
-        (1963, 1973, incomplete),
-    ]:
-        x = emulate(frame, reg, data.prior, historical, start, end)
-        estimate = model.historical_score(x)
-        result = model.comparison_metrics(estimate, data.series)
-        print(start, end, "minutos ocultos" if frame is incomplete else "", compare(reference, result))
+    ratings = [history.season_priors(reg, data.prior, enhanced=b, years=(1963, 1996)) for b in (False, True)]
+    for start, end in [(1963, 1973), (1974, 1996)]:
+        print("Cambios de plantilla", start, end)
+        roster_report(*(roster_changes(teams, minutes, p, start, end) for p in ratings))
+    for start, end in [(1984, 1996), (1974, 1983), (1963, 1973)]:
+        variants = [("base", pace, False)]
+        if start >= 1974:
+            masked = masked_possessions(pace, box, historical, start, end)
+            variants += [
+                ("box completo", box, False),
+                ("solo box disponible", masked, False),
+                ("solo señal", pace, True),
+                ("señal + box completo", box, True),
+                ("v2", masked, True),
+            ]
+        else:
+            variants += [("v2 equipo y minutos", pace, True), ("v2 minutos ocultos", incomplete, True)]
+        for label, frame, enhanced in variants:
+            x = emulate(frame, reg, data.prior, historical, start, end, enhanced=enhanced)
+            result = model.comparison_metrics(model.historical_score(x), data.series)
+            if label == "base":
+                baseline = result
+            print(start, label, compare(reference, result), paired_changes(reference, baseline, result), flush=True)
 
 
 if __name__ == "__main__":

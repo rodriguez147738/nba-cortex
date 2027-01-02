@@ -116,7 +116,9 @@ renueva: solo memoria y revisiones) · entrega final (web, vídeo y presentació
   la media con pesos iguales y la suma simple de puntos.
 - **Datos**: `fact_player_game` + `fact_game.series_id` + `fact_playoff_series` + `obt_team_season`.
 - **Cobertura.** Separar los rankings de 1997–2026, 1984–1996, 1974–1983 y 1963–1973. En las 366 series
-  anteriores a 1997 con valoración, las posesiones son estimadas y los márgenes orientativos. Señalar minutos
+  anteriores a 1997 con valoración, los márgenes son orientativos. Entre 1974 y 1996 usar posesiones del
+  box score en las series completas y añadir al nivel previo el rendimiento de regular según los minutos de
+  cada jugador. En 1963–1973 usar contexto de equipo y minutos. Señalar minutos
   imputados y baja fiabilidad. En 1963–1973, la API y la web mostrarán el grupo de cabeza de cada serie
   (`tied_first`) sin destacar un número uno. Para 1947–1962 mostrar únicamente estadísticas y cobertura.
   Véanse el [contrato](contratos_ml.md), la [validación moderna](estudio_importancia_series.md) y la

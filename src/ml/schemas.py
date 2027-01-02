@@ -266,7 +266,7 @@ DEFENSE = pa.DataFrameSchema(
 )
 
 SERIES_VERSION = "series-impact-v3"
-HISTORY_VERSION = "series-history-v1"
+HISTORY_VERSION = "series-history-v2"
 SERIES_METHOD = "rapm-box"
 # Mínimos empíricos en líderes estimados, redondeados hacia arriba a una décima.
 # Recalcular con python -m src.ml.series_history_validation al cambiar el método.

@@ -1,11 +1,14 @@
-"""T-22. Regenerar las cuatro tablas con python -m src.ml.series_importance."""
+"""T-22/T-61. Generar en una copia con python -m src.ml.series_importance --output-dir RUTA."""
+
+import argparse
+from pathlib import Path
 
 import duckdb
 import numpy as np
 import pandas as pd
 
 from src.common import paths
-from src.ml import series_data, series_history
+from src.ml import series_data, series_history, series_signal
 from src.ml.schemas import (
     HISTORICAL_STATS,
     HISTORY_VERSION,
@@ -277,23 +280,26 @@ def tables(players, series, teams, historical=None):
     return {"series": meta, "player_series": published, "title_runs": title_runs(published, meta)}
 
 
-def run():
+def run(output_dir=OUTPUT):
     with duckdb.connect(str(paths.GOLD_DB), read_only=True) as con:
         data = series_data.load(con)
-        history = series_history.aggregate(con, data.teams)
-        regular = series_history.regular_data(con)
+        scale = series_history.possession_scale(con, data.stints)
+        history = series_history.aggregate(con, data.teams, box_scale=scale)
+        regular = series_signal.enhanced_regular(con, data.prior)
         stats = HISTORICAL_STATS.validate(series_history.descriptive(con))
     games = series_data.game_inputs(data)
     agg = series_data.aggregate(games, data.teams)
     frame = components(agg, box_inputs(data.regular, agg), data.prior)
-    historical = historical_score(series_history.components(history, regular, data.prior))
+    historical = historical_score(series_history.components(history, regular, data.prior, enhanced=True))
     results = tables(score(frame), data.series, data.teams, historical)
     results["historical_stats"] = stats
-    OUTPUT.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
     for name, table in results.items():
-        table.to_parquet(OUTPUT / f"{name}.parquet", index=False)
+        table.to_parquet(output_dir / f"{name}.parquet", index=False)
         print(f"{name}: {len(table):,}")
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT)
+    run(parser.parse_args().output_dir)

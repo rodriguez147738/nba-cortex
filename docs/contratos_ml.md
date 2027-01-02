@@ -378,11 +378,12 @@ temporada y peso (la web muestra el top 10). `team_abbr = 'TOT'` para los traspa
 
 ### `data/ml/series_importance/player_series.parquet` (F8)
 
-T-22 se regenera con `python -m src.ml.series_importance` a partir de Gold en lectura
+T-22 y T-61 se regeneran con `python -m src.ml.series_importance` a partir de Gold en lectura
 y la [tabla de T-58](#t-57-y-t-58--rapm-de-cierre). Si falta esa tabla, ejecutar antes
-`python -m src.ml.rapm_defense`. Las cuatro salidas tienen contratos Pandera en `src/ml/schemas.py`.
+`python -m src.ml.rapm_defense`. Para probar en una copia añadir `--output-dir RUTA` al
+comando de `series_importance`. Las cuatro salidas tienen contratos Pandera en `src/ml/schemas.py`.
 Las tres tablas de valoraciones y contexto llevan `model_version = series-impact-v3` desde 1997
-y `series-history-v1` antes. Ver el [estudio moderno](estudio_importancia_series.md) y el
+y `series-history-v2` antes. Ver el [estudio moderno](estudio_importancia_series.md) y el
 [histórico](estudio_series_historicas.md). El cálculo es descriptivo y usa información posterior
 a cada serie. Queda fuera de las entradas de los modelos predictivos.
 
@@ -392,18 +393,23 @@ Se incluyen los dos equipos. Separar las clasificaciones por `method`.
 
 | Años | `method` | Series | Referencia de regular |
 |---|---|---:|---|
-| 1963–1973 | `basic-box` | 69 | Estadísticas básicas y ritmo estimado. Solo orientativo. |
-| 1974–1983 | `partial-bpm` | 102 | BPM y estadísticas disponibles en la transición. |
-| 1984–1996 | `full-bpm` | 195 | BPM con cobertura más amplia del box score. |
+| 1963–1973 | `basic-box` | 69 | Estadísticas básicas, equipo y minutos. Solo orientativo. |
+| 1974–1983 | `partial-bpm` | 102 | BPM, señal por partido y estadísticas disponibles. |
+| 1984–1996 | `full-bpm` | 195 | BPM, señal por partido y mayor cobertura del box score. |
 | 1997–2026 | `rapm-box` | 450 | T-58 y quintetos observados. |
 
-Antes de 1997 se estiman las posesiones con 0,97 × ritmo medio de regular de los dos
-equipos × minutos / 48, tanto para el jugador como para la serie con prórrogas. `plus_minus`, `on_off`, `v1_rank` y `v1_contribution` son nulos.
+En 1974–1996, si ambos equipos tienen todos los datos de todos los partidos, se usa por
+partido la media de `fga + 0,44 × fta − orb + tov` multiplicada por el cociente entre
+posesiones observadas y estimadas en los mismos partidos modernos (0,973078). El jugador
+recibe la fracción de ese partido que disputó. Si falta un campo en cualquier partido,
+o antes de 1974, toda la serie usa 0,97 × ritmo medio de regular de ambos equipos × minutos / 48.
+En ambos casos se incluyen prórrogas. Antes de 1997, `plus_minus`, `on_off`, `v1_rank` y
+`v1_contribution` son nulos.
 La posición puede ser `G` o `F` si la fuente no precisa más.
 
 En **1963–1973**, `series_rank` queda para el cálculo y la auditoría. La API y la web
 mostrarán el grupo de cabeza completo (`tied_first = true`) sin declarar un ganador.
-Son 14,2 jugadores de 21,2 por serie de media. No mezclar estos puestos con otros métodos.
+Son 12,2 jugadores de 21,2 por serie de media. No mezclar estos puestos con otros métodos.
 
 | Campos | Contenido |
 |---|---|
@@ -431,6 +437,16 @@ del mismo año. Antes de 1974 se estiman las tasas y sus medias con minutos y ri
 regular, sin aplicarles el factor de playoffs. Desde 1974, si a un veterano le falta
 el BPM anterior, P se estima con una regresión sin ninguno de los dos BPM retardados.
 Los debutantes conservan los retardos a cero. Un cero observado es un dato válido.
+
+**P histórica en T-61.** En 1963–1973 sustituimos el margen del equipo por ataque y defensa
+relativos a la liga, minutos por partido menos 24 y las dos interacciones. Los traspasados
+ponderan los equipos por minutos sin contar la fila de total. En 1974–1996 se conserva el
+margen y se añaden a ambas regresiones dos coeficientes individuales de regular. Una ridge
+con penalización 40 estima el ataque y la defensa que los minutos y la P de v1 dejan sin
+explicar. Usa tres regulares con pesos 1, 0,7 y 0,49, sin penalizar constante ni cancha.
+Se entrena con las mismas variables en 1997–2026. La [validación](estudio_series_historicas.md)
+aparta de cada regresión final desde s−2 hasta s+2, también para v1. Estos cálculos
+retrospectivos quedan fuera del simulador y de la tabla moderna.
 
 Para P se usa el peso `min(1, minutos / 500)` y para R, `minutos / (minutos + 200)`.
 El peso restante va a (−1, −0,5). Se mantienen las ponderaciones internas del BPM

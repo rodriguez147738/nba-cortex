@@ -8,6 +8,7 @@ from pandera.errors import SchemaError
 from src.ml import series_data as source
 from src.ml import series_history as history
 from src.ml import series_importance as model
+from src.ml import series_signal as signal
 from src.ml.schemas import HISTORICAL_STATS, PLAYER_SERIES, SERIES_ERRORS
 from src.ml.series_history_validation import compare, emulate
 
@@ -125,11 +126,10 @@ def test_league_shift_cancels_in_regular_and_series_and_excludes_missing_rates()
     np.testing.assert_allclose(basic[names], expected[names], atol=1e-12)
 
 
-def test_emulation_excludes_evaluated_year_and_its_lag_from_fit():
-    # El objetivo de los dos años apartados no debe cambiar la reconstrucción.
+def test_emulation_excludes_two_seasons_on_each_side_and_1974_uses_bpm():
     reg = pd.DataFrame(
         {
-            "season": [2000, 2001, 2002],
+            "season": [1998, 1999, 2000, 2001, 2002, 2003],
             "player_id": "p",
             "mp": 1000.0,
             "net": 0.0,
@@ -141,9 +141,14 @@ def test_emulation_excludes_evaluated_year_and_its_lag_from_fit():
             "missing_lag": False,
         }
     )
-    prior = reg[history.KEY].assign(off_corrected=[3.0, 20.0, 30.0], def_b=[1.0, 10.0, 20.0])
-    agg = reg.iloc[[1]][history.KEY].assign(series_id="s", ast=0.0, possessions=80.0, regular_net=0.0, series_net=0.0)
-    result = history.components(agg, reg, prior, emulate=1984, profiles={"s": ("ast",)}).iloc[0]
+    reg["ast"] = 1.0
+    for field in history.BASIC:
+        reg[field + "_estimated"] = reg[field]
+    # La media estimada por minutos difiere de la tasa oficial en la temporada de prueba.
+    reg = pd.concat([reg, reg.iloc[[3]].assign(player_id="q", ast_estimated=5.0)], ignore_index=True)
+    prior = reg[history.KEY].assign(off_corrected=[3.0] + [20.0] * 6, def_b=[1.0] + [10.0] * 6)
+    agg = reg.iloc[[3]][history.KEY].assign(series_id="s", ast=0.0, possessions=80.0, regular_net=0.0, series_net=0.0)
+    result = history.components(agg, reg, prior, emulate=1974, profiles={"s": ("ast",)}).iloc[0]
     assert result.off_corrected == pytest.approx(3)
     assert result.def_b == pytest.approx(1)
     assert result.regular_off == pytest.approx((1000 * 2 - 200) / 1200)
@@ -224,6 +229,7 @@ def test_validation_measures_percentile_ranks_top_three_and_estimated_leader_err
     )
     result = compare(a, b)
     assert result["top3"] == 1
+    assert result["slope"] == 0.871
     assert result["rank_corr"] == 0.1
     assert result["estimated_leader_bias"] == -3
     assert result["impact_mse250"] == 5
@@ -242,7 +248,7 @@ def test_validation_draws_one_profile_per_series_in_the_requested_era(monkeypatc
     )
     frame = pd.DataFrame({"series_id": ["y", "x", "x", "y"]})
 
-    def capture(frame, reg, prior, *, emulate, profiles):
+    def capture(frame, reg, prior, *, emulate, profiles, enhanced):
         assert emulate == year
         assert set(profiles) == {"x", "y"}
         assert "ast" not in profiles["x"] and "ast" in profiles["y"]
@@ -261,8 +267,15 @@ def test_history_from_gold_preserves_old_missing_stats_and_won_rounds(gold):
     raw = HISTORICAL_STATS.validate(history.descriptive(gold))
     assert raw.series_id.nunique() == 73 and len(raw) == 1437
     assert raw.minutes.isna().sum() == 991 and raw.trb.isna().sum() == 701
-    agg = history.aggregate(gold, data.teams)
-    regular = history.regular_data(gold)
+    scale = history.possession_scale(gold, data.stints)
+    assert scale == pytest.approx(0.973078, abs=1e-6)
+    agg = history.aggregate(gold, data.teams, box_scale=scale)
+    by_series = agg.drop_duplicates("series_id")
+    assert [
+        by_series[by_series.season.between(a, b)].box_complete.sum()
+        for a, b in [(1963, 1973), (1974, 1983), (1984, 1996)]
+    ] == [0, 8, 182]
+    regular = signal.enhanced_regular(gold, data.prior)
     # Dos asistencias registradas en cinco apariciones no forman un total de serie.
     incomplete = agg[(agg.series_id == "1963-R1-CIN-SYR") & (agg.player_id == "biancal01")].iloc[0]
     assert incomplete.games == 5 and pd.isna(incomplete.ast)
@@ -271,7 +284,14 @@ def test_history_from_gold_preserves_old_missing_stats_and_won_rounds(gold):
         "SELECT pts FROM obt_player_season WHERE season=? AND player_id=?", [1963, "roberos01"]
     ).fetchone()[0]
     assert basic.pts == pytest.approx(100 * pts / (basic.mp / 48 * basic.pace))
-    hist = model.historical_score(history.components(agg, regular, data.prior))
+    hist = model.historical_score(history.components(agg, regular, data.prior, enhanced=True))
+    modern_games = source.aggregate(source.game_inputs(data), data.teams)
+    modern = model.score(model.components(modern_games, model.box_inputs(data.regular, modern_games), data.prior))
+    original = model.tables(modern, data.series, data.teams)
+    combined = model.tables(modern, data.series, data.teams, hist)
+    for name, table in original.items():
+        subset = combined[name].query("season >= 1997").reset_index(drop=True)
+        pd.testing.assert_frame_equal(table.reset_index(drop=True), subset, check_exact=True)
     meta = model.series_table(data.series, data.teams)
     scores = model.comparison_metrics(hist, meta).assign(model_version=model.HISTORY_VERSION)
     players = PLAYER_SERIES.validate(scores[list(PLAYER_SERIES.columns)])
@@ -287,9 +307,9 @@ def test_history_from_gold_preserves_old_missing_stats_and_won_rounds(gold):
     assert players.missing_prior.equals(players.regular_minutes.eq(0))
     assert SERIES_ERRORS == {"basic-box": 3.3, "partial-bpm": 2.5, "full-bpm": 2.3, "rapm-box": 1.9}
     for sid, player, impact, change in [
-        ("1963-R1-CIN-SYR", "roberos01", 5.997117, 0.694449),
-        ("1974-R3-BOS-MIL", "abdulka01", 7.407298, -0.677215),
-        ("1977-R4-POR-PHI", "ervinju01", 9.202389, 1.754939),
+        ("1963-R1-CIN-SYR", "roberos01", 6.058579, 0.526184),
+        ("1974-R3-BOS-MIL", "abdulka01", 7.395924, -0.706487),
+        ("1977-R4-POR-PHI", "ervinju01", 9.046761, 1.746125),
     ]:
         row = players[(players.series_id == sid) & (players.player_id == player)].iloc[0]
         assert row.impact == pytest.approx(impact, abs=1e-6)
@@ -301,14 +321,11 @@ def test_history_from_gold_preserves_old_missing_stats_and_won_rounds(gold):
     assert players.groupby("series_id").team_possessions.nunique().eq(1).all()
     assert players.loc[players.season.lt(1980), "box_fields"].str.contains("fg3").sum() == 0
     assert hist.groupby(source.TEAM).team_games.first().sum() == 2 * 1798
-    # El denominador de 1991 es el ritmo medio de las dos franquicias por el tiempo de juego.
+    # Los dos equipos comparten la estimación por partido, sin multiplicarla por la duración.
     finals = players[players.series_id.eq("1991-R4-CHI-LAL")]
-    pace = gold.execute(
-        """SELECT avg(pace) FROM obt_team_season WHERE season=? AND team_abbr IN (?,?)""", [1991, "LAL", "CHI"]
-    ).fetchone()[0]
-    np.testing.assert_allclose(finals.team_possessions, 0.97 * pace * (5 * 48 + 5) / 48)
+    np.testing.assert_allclose(finals.team_possessions, 439.227947561)
     jordan = finals.set_index("player_id").loc["jordami01"]
-    assert jordan.contribution_per100_team == pytest.approx(15.000716, abs=1e-6)
+    assert jordan.contribution_per100_team == pytest.approx(15.887285, abs=1e-6)
     runs = model.title_runs(players, meta)
     assert len(runs) == 397 and runs.season.nunique() == 34
     assert runs.groupby("season")["rank"].min().eq(1).all()
