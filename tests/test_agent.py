@@ -6,6 +6,7 @@ import asyncio
 import gc
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from functools import partial
@@ -25,7 +26,8 @@ from src.agent.openai_llm import OpenAILLM, to_input
 from src.agent.service import connect, open_agent
 from src.api.limits import DAY, MINUTE, ChatLimits
 from src.api.main import create_app
-from src.api.schemas import MAX_CHAT, MAX_QUESTION, ChatMessage
+from src.api.schemas import MAX_CHAT, MAX_QUESTION, ChatMessage, ChatRequest
+from src.common import paths
 
 URL = "/api/v1/chat"
 ASK = [ChatMessage(role="user", content="¿Quién es Curry?")]
@@ -656,6 +658,20 @@ def test_the_mcp_server_does_not_start_another_agent(gold, monkeypatch):
 
 
 # --- examen ---------------------------------------------------------------------------------------------------------
+def test_the_web_knows_the_limits_and_the_tools():
+    """web/src/lib/chat.ts recorta la conversación a los topes de la API y cuenta en español cada consulta del agente."""
+    from src.api import schemas
+    from src.mcp_server.server import TOOLS
+
+    chat_ts = (paths.PROJECT_ROOT / "web/src/lib/chat.ts").read_text(encoding="utf-8")
+    web = {name: int(value.replace("_", "")) for name, value in re.findall(r"export const (MAX_\w+) = ([\d_]+)", chat_ts)}
+    messages = ChatRequest.model_json_schema()["properties"]["messages"]["maxItems"]
+    answer = ChatMessage.model_json_schema()["properties"]["content"]["maxLength"]
+    assert web == {"MAX_QUESTION": schemas.MAX_QUESTION, "MAX_CHAT": schemas.MAX_CHAT, "MAX_ANSWER": answer,
+                   "MAX_MESSAGES": messages}
+    assert set(re.findall(r"^  (\w+): \(", chat_ts, re.MULTILINE)) == {t.__name__ for t in TOOLS}
+
+
 def test_evaluation_says_what_is_missing_and_what_is_left_over():
     case = evaluation.Case("x", ("¿?",), ("curry", r"\b402\b"), ("millones",))
     assert evaluation.failures(case, "Stephen CURRY metió 402") == []

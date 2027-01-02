@@ -361,3 +361,27 @@ test('equipos: de la lista a una franquicia, sus temporadas, sus líderes y sus 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Oklahoma City Thunder')
   expect(errors).toEqual([])
 })
+
+// Con la respuesta del agente simulada: nunca se pregunta al LLM de verdad, que gasta saldo
+test('chat: una pregunta, lo que consulta y de ahí a la página con esos datos', async ({ page }) => {
+  const errors = watchConsole(page)
+  const events = [
+    { type: 'tool_call', id: 'a', name: 'player_career', arguments: { player_id: 'jamesle01', season_type: 'playoffs' } },
+    { type: 'tool_result', id: 'a', ok: true },
+    { type: 'text', delta: 'LeBron James, **28,4 puntos**.\n\n| Jugador | Puntos |\n|---|---:|\n| LeBron James | 28,4 |' },
+    { type: 'done', model: 'simulado', input_tokens: 1, cached_tokens: 0, output_tokens: 1 },
+  ]
+  await page.route('**/api/v1/chat', (route) => route.fulfill({ contentType: 'text/event-stream',
+    body: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') }))
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Chat' }).click()
+  await page.getByRole('textbox', { name: 'Tu pregunta' }).fill('¿Cuántos puntos mete LeBron en playoffs?')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('cell', { name: '28,4' })).toBeVisible()
+  // el nombre del jugador sale de la API real
+  await page.getByRole('link', { name: 'Carrera de LeBron James en playoffs' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: /LeBron James/ })).toBeVisible()
+  await page.goBack()
+  await expect(page.getByText('28,4 puntos')).toBeVisible()
+  expect(errors).toEqual([])
+})

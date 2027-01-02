@@ -8,11 +8,14 @@ export const API_BASE: string = import.meta.env.VITE_API_BASE ?? '/api/v1'
 /** Error de la API con su código HTTP (0 = sin conexión) y un mensaje para mostrar. */
 export class ApiError extends Error {
   readonly status: number
+  /** Segundos que hay que esperar para volver a pedirlo (429, el tope de preguntas del chat) */
+  readonly retryAfter: number | null
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, retryAfter: number | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.retryAfter = retryAfter
   }
 }
 
@@ -33,18 +36,24 @@ const NO_CONNECTION = 'No se puede conectar con la API. ¿Está arrancada? (uvic
 // Con la API parada, el proxy de Vite (o cualquier pasarela delante de la API) responde 502/503/504 sin JSON.
 const GATEWAY_ERRORS = new Set([502, 503, 504])
 
-export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+/** La respuesta, si es correcta; si no, un ApiError. */
+export async function apiFetch(path: string, init: RequestInit): Promise<Response> {
   let response: Response
   try {
-    response = await fetch(API_BASE + path, { signal, headers: { Accept: 'application/json' } })
+    response = await fetch(API_BASE + path, init)
   } catch (error) {
-    if (signal?.aborted) throw error
+    if (init.signal?.aborted) throw error
     throw new ApiError(0, NO_CONNECTION)
   }
-  if (response.ok) return (await response.json()) as T
+  if (response.ok) return response
   const body: unknown = await response.json().catch(() => null)
   if (body === null && GATEWAY_ERRORS.has(response.status)) throw new ApiError(0, NO_CONNECTION)
-  throw new ApiError(response.status, errorMessage(response.status, body))
+  throw new ApiError(response.status, errorMessage(response.status, body),
+    Number(response.headers.get('Retry-After')) || null)
+}
+
+export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return (await apiFetch(path, { signal, headers: { Accept: 'application/json' } })).json() as Promise<T>
 }
 
 /** Error 422 de FastAPI: la lista de errores de validación (solo se usa `msg`). */

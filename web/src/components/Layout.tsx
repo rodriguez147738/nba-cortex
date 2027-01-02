@@ -42,6 +42,7 @@ export function Layout() {
             <NavLink to={to.awards()}>Premios</NavLink>
             <NavLink to={to.history()}>Históricos</NavLink>
             <NavLink to={to.franchises()}>Equipos</NavLink>
+            <NavLink to={to.chat()}>Chat</NavLink>
           </nav>
           <SearchBox />
         </div>

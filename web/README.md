@@ -37,6 +37,7 @@ por defecto `http://127.0.0.1:8000`).
 | `/historicos/:phase` (`regular` o `playoffs`; `?en=`, `?stat=`, `?desde=`) | Los cinco primeros de cada estadística; con `stat`, la lista completa, de 50 en 50 |
 | `/equipos` | Las franquicias actuales y las que desaparecieron, con sus campeonatos y su balance |
 | `/equipos/:teamAbbr` (`?ver=lideres`, `?ver=premios`; en los líderes, `?fase=playoffs`, `?stat=`, `?desde=`) | La historia de una franquicia (vale cualquiera de sus abreviaturas): títulos, sus temporadas, sus líderes o los premios de sus jugadores |
+| `/chat` | Preguntas al agente (F5): la respuesta según la escribe y cada consulta que hace, con enlace a la página de esos datos. La conversación se conserva al ir a otra página y se pierde al recargar |
 | `/buscar?q=` | Búsqueda de jugadores |
 
 ## Comandos
@@ -65,9 +66,18 @@ del Python del entorno (por defecto usan `python` del PATH) y usan el Edge de Wi
 
 `tests/test_api.py` falla si el fichero no está al día.
 
+## Chat
+
+Necesita la clave del LLM en la API (README de la raíz); sin ella, la página dice que no está configurado. Cada pregunta
+gasta saldo: los tests y las pruebas de Playwright simulan la respuesta y nunca preguntan de verdad.
+
+La respuesta la escribe un modelo, así que se trata como texto no fiable: `ChatTurn.tsx` solo pinta párrafos, listas,
+tablas y énfasis; ni enlaces, ni imágenes, ni HTML. Los enlaces a la web los pone `lib/chat.ts` a partir de las consultas
+que hizo el agente, después de validar sus argumentos.
+
 ## Estructura
 
-- `src/api/`: cliente (`client.ts`), hook con caché (`useApi.ts`) y tipos generados.
+- `src/api/`: cliente (`client.ts`), lectura de la respuesta del chat (`chat.ts`), hook con caché (`useApi.ts`) y tipos generados.
 - `src/pages/`: una página por ruta. `src/components/`: tabla ordenable, enlaces, buscador, estados de carga y error.
 - `src/lib/`: formato en español, etiquetas y lógica sin React (clasificación, cuadro, traspasos…), con sus tests.
 - `src/test/`: preparación de los tests, API simulada y fixtures tipados.

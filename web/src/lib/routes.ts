@@ -31,6 +31,7 @@ export const to = {
     })
     return `/historicos${phase ? `/${phase}` : ''}${query.size > 0 ? `?${query}` : ''}`
   },
+  chat: () => '/chat',
   search: (q: string) => `/buscar?${new URLSearchParams({ q })}`,
   /** El draft de ese año (el de junio de 2003 es el draft de 2003, al acabar la temporada 2002-03). */
   draft: (year: number) => `/draft/${year}`,
