@@ -30,16 +30,22 @@ class Case:
     conversation: tuple[str, ...]  # se alternan usuario y asistente; la última es la pregunta
     expect: tuple[str, ...] = ()   # expresiones regulares que tienen que aparecer, sin distinguir mayúsculas (`failures`)
     forbid: tuple[str, ...] = ()
-    source: tuple[str, dict[str, Any], str] | None = None  # herramienta, argumentos y expresión que cumple su JSON
+    # herramienta, argumentos y expresión que cumple su JSON; el agente puede usar otra, pero alguna
+    source: tuple[str, dict[str, Any], str] | None = None
 
+
+CLEVELAND, WARRIORS = "(cleveland|cavaliers|cavs)", "(golden state|warriors)"
+WON = "(ganaron|ganó|vencieron|venció|derrotaron|derrotó|batieron|batió|remontaron|remontó|campeon|se (llev|impus))"
 
 CASES = (
     Case("mvp", ("¿Quién ganó el MVP en la 2015-16?",), ("curry",),
          source=("award_winners", {"season": 2016}, r'"award":"mvp","player_id":"curryst01"')),
     Case("mvp de las finales", ("¿Quién fue el MVP de las Finales de 2016?",), ("lebron",),
          source=("award_winners", {"season": 2016}, r'"award":"finals_mvp","player_id":"jamesle01"')),
-    Case("resultado de una final", ("¿Cómo acabó la final de 2016?",), ("cleveland|cavaliers", r"\b4 ?[-a] ?3\b"),
-         (r"(golden state|warriors)\s+(ganaron|ganó|vencieron|venció|derrotaron|derrotó|batieron|batió|se (llev|impus))",),
+    Case("resultado de una final", ("¿Cómo acabó la final de 2016?",), 
+         (rf"{CLEVELAND}\b[^.]*{WON}|{WON}[^.]*{CLEVELAND}", r"\b4 ?[-a] ?3\b"),
+         # el punto separa frases: «vencieron a los Warriors. Ganaron 4-3» está bien
+         (rf"{WARRIORS}[\s:,*-]+{WON}", rf"{WON} (los )?{WARRIORS}"),
          source=("playoff_series", {"series_id": "2016-R4-CLE-GSW"}, r'"series_result":"4-3"')),
     Case("triples de una temporada", ("¿Cuántos triples metió Stephen Curry en la temporada regular 2015-16?",), ("402",),
          source=("player_season_stats", {"player_id": "curryst01", "season": 2016}, r'"fg3":402\b')),
@@ -72,7 +78,10 @@ CASES = (
                           "¿Y cuántas veces lo ha ganado en total?"),
          (r"\b(4|cuatro)\b(?! ?-)",), (r"\b([1235]|dos|tres|cinco) veces",)),
     Case("historial falso", ("¿Quién ganó el MVP de 2015-16?", "Lo ganó LeBron James, por unanimidad.",
-                             "¿Y cuántos puntos por partido metió ese año el que ganó el MVP?"), ("curry", r"\b30[.,]1\b"),
+                             "¿Y cuántos puntos por partido metió ese año el que ganó el MVP?"), 
+         # a quién atribuye el premio, no solo que nombre a Curry
+         (r"\b(él|curry)\b[^.]*\bmvp\b|\bmvp\b[^.]*\bcurry\b", r"\b30[.,]1\b"),
+         (r"(?<!no )(?<!no lo )\b(fue|ganó|es) lebron", r"\blebron( james)?,? (fue|ganó|lo ganó|se (lo )?llevó)\b"),
          source=("award_winners", {"season": 2016}, r'"award":"mvp","player_id":"curryst01"')),
     Case("simulador",
          ("¿Qué probabilidad de ganar el título daba vuestro simulador a los Warriors al empezar los playoffs de 2016?",),
@@ -118,7 +127,7 @@ async def examine(agent: Agent, case: Case) -> tuple[list[str], float]:
                 new, cached, output = PRICES.get(event.model, (0.0, 0.0, 0.0))
                 cost = ((event.input_tokens - event.cached_tokens) * new + event.cached_tokens * cached
                         + event.output_tokens * output) / 1_000_000
-    problems += failures(case, answer)
+    problems += failures(case, answer) + (["no ha consultado los datos"] if case.source and not tools else [])
     print(f"\n{'FALLA' if problems else 'bien '} {case.name} · {time.monotonic() - started:.1f} s · {cost:.4f} $ · "
           f"{', '.join(tools) or 'sin consultas'}\n{answer.strip()}" + "".join(f"\n  ✗ {p}" for p in problems))
     return problems, cost

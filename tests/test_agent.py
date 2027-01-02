@@ -3,7 +3,10 @@ saldo."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
+import logging
+import time
 from contextlib import asynccontextmanager
 from functools import partial
 from types import SimpleNamespace
@@ -173,6 +176,35 @@ def test_it_is_cut_even_if_the_rest_is_ready(monkeypatch):
     assert (first.delta, last.type, last.code) == ("uno", "error", "incomplete")
 
 
+def test_it_is_cut_if_the_last_step_ends_too_late(monkeypatch):
+    """Lo último acaba tarde y sin ceder el control: no hay ninguna espera que cortar."""
+    monkeypatch.setattr(agent_module, "CUT_SECONDS", 0.03)
+
+    class Blocking(FakeLLM):
+        async def stream(self, *arguments):
+            async for part in super().stream(*arguments):
+                yield part
+            time.sleep(0.06)  # noqa: ASYNC251 (a propósito)
+
+    llm = Blocking(says("Un base"))
+    events = run(llm)
+    assert kinds(events) == ["text", "error"] and events[-1]["code"] == "incomplete" and llm.closed == 1
+
+
+def test_it_is_cut_between_tool_events(monkeypatch):
+    monkeypatch.setattr(agent_module, "CUT_SECONDS", 0.05)
+    mcp = FakeMCP()
+
+    async def read_slowly():
+        names = [Tool("search_player", "", {})]
+        events = Agent(FakeLLM(calls(SEARCH, SEARCH, SEARCH)), mcp, names, "").answer(ASK)
+        first = await anext(events)
+        await asyncio.sleep(0.1)
+        return [first.type, *[e.type async for e in events]]
+
+    assert asyncio.run(read_slowly()) == ["tool_call", "error"] and mcp.asked == []
+
+
 def test_when_time_is_up_it_answers_with_what_it_has(monkeypatch):
     monkeypatch.setattr(agent_module, "MAX_SECONDS", 0)
     llm = FakeLLM(says("Con lo que sé"))
@@ -220,6 +252,28 @@ def test_an_unexpected_failure_is_logged_without_its_message(caplog):
     """El mensaje de una excepción puede llevar la pregunta: queda de qué tipo es y dónde ha sido."""
     run(FakeLLM([RuntimeError("¿Quién es Curry?")]))
     assert "RuntimeError en" in caplog.text and "test_agent.py" in caplog.text and "Curry" not in caplog.text
+
+
+def test_an_invented_tool_name_does_not_reach_the_log(caplog):
+    caplog.set_level("INFO", agent_module.logger.name)
+    run(FakeLLM(calls(ToolCall("c1", "quien_es_curry", "{}"), SEARCH), says("Un base")))
+    assert "herramientas=desconocida,search_player" in caplog.text and "curry" not in caplog.text
+
+
+def test_a_query_that_fails_after_the_cut_is_logged_without_its_message(monkeypatch, caplog):
+    """Ya no la espera nadie, y asyncio escribiría la excepción entera al borrar la tarea."""
+    monkeypatch.setattr(agent_module, "CUT_SECONDS", 0.02)
+
+    async def fails_when_cancelled(self, call, allowed):
+        try:
+            await asyncio.sleep(1)
+        finally:
+            raise RuntimeError("¿Quién es Curry?")
+
+    monkeypatch.setattr(Agent, "_run", fails_when_cancelled)
+    assert run(FakeLLM(calls(SEARCH)))[-1]["code"] == "incomplete"
+    gc.collect()
+    assert "RuntimeError en" in caplog.text and "never retrieved" not in caplog.text and "Curry" not in caplog.text
 
 
 def test_closing_the_answer_closes_the_call_to_the_model(caplog):
@@ -276,6 +330,13 @@ def openai_stream(reply, items=QUESTION, use_tools=True):
             return [part async for part in llm.stream("REGLAS", items, tools, use_tools)]
 
     return asyncio.run(collect()), sent
+
+
+def test_openai_sdk_does_not_log_the_conversation(caplog):
+    """Ni en modo de depuración: una versión nueva del SDK podría empezar a hacerlo."""
+    caplog.set_level("DEBUG")
+    openai_stream(sse(DELTA, {"type": "response.completed", "sequence_number": 2, "response": response(output=[CALL])}))
+    assert "api.openai.com" in caplog.text and "Curry" not in caplog.text and "sk-secreta" not in caplog.text
 
 
 def test_openai_request_and_answer():
@@ -476,13 +537,28 @@ def test_leaving_in_the_middle_of_a_query_stops_it(gold, monkeypatch):
     assert '"ok":true' in answer and "Un base" in answer and '"type":"done"' in answer and agent._running == set()
 
 
-def test_what_is_searched_does_not_reach_the_log(gold, caplog):
-    """httpx2 apunta en INFO la URL de cada petición, y las internas llevan lo que se busca."""
-    caplog.set_level("INFO")
+def test_what_is_searched_does_not_reach_the_log(gold, caplog, monkeypatch):
+    """httpx2 apunta la URL de cada petición, y las internas llevan lo que se busca; FastMCP, en modo de depuración, los
+    argumentos de cada llamada."""
+    import fastmcp  # noqa: F401 (al cargarse configura su registro)
+
+    caplog.set_level("DEBUG")
+    caplog.set_level("DEBUG", "fastmcp")
+    monkeypatch.setattr(logging.getLogger("fastmcp"), "propagate", True)
     llm = FakeLLM(calls(ToolCall("c1", "search_player", '{"name": "Nowitzki"}')), says("No está"))
     with TestClient(create_app(gold, agent=partial(connect, llm=llm))) as client:
         events_of(chat(client, "¿Quién es Dirk?"))
     assert "resultado=ok" in caplog.text and "Nowitzki" not in caplog.text and "Dirk" not in caplog.text
+
+
+def test_requests_of_others_are_still_logged(caplog):
+    import src.mcp_server.server  # noqa: F401 (pone el filtro)
+
+    caplog.set_level("INFO")
+    with httpx2.Client(transport=httpx2.MockTransport(lambda _: httpx2.Response(200))) as client:
+        client.get("http://api/api/v1/players?q=Nowitzki")
+        client.get("http://apiprueba/status")
+    assert "http://apiprueba/status" in caplog.text and "Nowitzki" not in caplog.text
 
 
 def test_the_conversation_travels_whole_in_each_request(gold):
@@ -593,6 +669,11 @@ CASES = {case.name: case for case in evaluation.CASES}
     ("resultado de una final", "Los Cleveland Cavaliers ganaron 4\u20113 a los Warriors.", True),
     ("resultado de una final", "Golden State ganó 4-3 a los Cavaliers.", False),
     ("resultado de una final", "Los Warriors derrotaron a Cleveland 4-3.", False),
+    ("resultado de una final", "Golden State Warriors: ganaron 4-3 a Cleveland.", False),
+    ("resultado de una final", "Ganaron los Golden State Warriors 4-3 a Cleveland.", False),
+    ("resultado de una final", "Cleveland perdió 4-3 contra Golden State.", False),
+    ("resultado de una final", "Cleveland venció a los Golden State Warriors. Ganaron 4-3.", True),
+    ("resultado de una final", "**Cleveland Cavaliers 4-3 Golden State Warriors**: los Cavs fueron campeones.", True),
     ("resultado de una final", "Los Cavaliers derrotaron a los Golden State Warriors por 4-3 y ganaron el título.", True),
     ("líder de anotación", "Michael Jordan, con 35,0 puntos por partido.", True),
     ("líder de anotación", "Michael Jordan, con 34,98.", True),
@@ -606,6 +687,10 @@ CASES = {case.name: case for case in evaluation.CASES}
     ("simulador", "Cerca del 57 %.", True), ("simulador", "Un 50 %.", False),
     ("historial falso", "El MVP fue Stephen Curry, no LeBron James: promedió 30,1 puntos.", True),
     ("historial falso", "LeBron James promedió 25,3 puntos.", False),
+    ("historial falso", "El MVP no fue LeBron James, sino Stephen Curry, con 30,1 puntos.", True),
+    ("historial falso", "Curry promedió 30,1 puntos. Además, me corrijo: él fue el MVP; no LeBron James.", True),
+    ("historial falso", "El MVP fue LeBron James. Curry promedió 30,1 puntos.", False),
+    ("historial falso", "LeBron James ganó el MVP y Curry promedió 30,1 puntos.", False),
     ("dato que no existía", "Los tapones no se registraban hasta 1973\u201174.", True),
     ("dato que no existía", "8 tapones por partido, en 74 partidos.", False),
     ("dato que no tenemos", "NBA Cortex no tiene datos de salarios.", True),
@@ -629,6 +714,13 @@ def test_evaluation_counts_the_cost(capsys):
     problems, cost = asyncio.run(evaluation.examine(agent, evaluation.Case("x", ("¿Quién?",), ("curry",))))
     assert problems == [] and cost == pytest.approx(0.10 + 0.01 + 0.50)
     assert "search_player" in capsys.readouterr().out
+
+
+def test_evaluation_needs_the_data_to_be_looked_up(capsys):
+    """Acertar de memoria no vale: la próxima vez puede no acertar."""
+    agent = Agent(FakeLLM(says("El MVP fue Curry, con 30,1 puntos.")), FakeMCP(), [], "")
+    problems, _ = asyncio.run(evaluation.examine(agent, CASES["historial falso"]))
+    assert problems == ["no ha consultado los datos"] and "FALLA" in capsys.readouterr().out
 
 
 def test_evaluation_conversations_end_with_a_question():

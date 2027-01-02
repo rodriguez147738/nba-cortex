@@ -68,10 +68,12 @@ API_URL = "http://api"  # no sale del proceso: el nombre da igual
 def _hide_own_queries(record: logging.LogRecord) -> bool:
     """httpx2 escribe en el registro (nivel INFO) la URL de cada petición, y las de aquí llevan lo que pregunta el
     usuario."""
-    return API_URL not in record.getMessage()
+    return f" {API_URL}/" not in record.getMessage()
 
 
 logging.getLogger("httpx2").addFilter(_hide_own_queries)
+# con el modo de depuración de FastMCP, este escribe los argumentos de cada llamada
+logging.getLogger("fastmcp.server.mixins.mcp_operations").setLevel(logging.INFO)
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 

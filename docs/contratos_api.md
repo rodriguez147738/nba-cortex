@@ -130,7 +130,8 @@ hace `GET`: hay que leerla con `fetch`. Las líneas que empiezan por `:` son avi
 | `error` | `code`, `message` | no hay respuesta o está a medias. `busy`: vale la pena reintentar; `unavailable`: no (sin saldo, clave no válida); `incomplete`: demasiado larga o complicada. `message` se puede enseñar tal cual |
 
 El último evento siempre es `done` o `error`; si no llega ninguno, se cortó la conexión. Si el cliente la cierra, el agente
-para.
+para: se cortan la llamada al LLM y las consultas pendientes. La lectura de Gold que ya haya empezado termina, como en
+cualquier otra ruta de la API; la más lenta tarda unas dos décimas de segundo.
 
 **Topes**, para acotar el gasto: por cliente (su IP), 6 preguntas por minuto (`NBA_CORTEX_CHAT_PER_MINUTE`) y 50 al día
 (`NBA_CORTEX_CHAT_PER_CLIENT`); entre todos, 200 al día (`NBA_CORTEX_CHAT_PER_DAY`). Se cuentan en memoria. En cada
