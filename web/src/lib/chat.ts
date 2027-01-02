@@ -130,9 +130,17 @@ const bySeason = (label: string, a: Args, href: (year: number) => string): Descr
   return { label: label + of(year), href: year === null ? null : href(year) }
 }
 
+const awardName = (x: unknown): string => {
+  const code = text(x)
+  return isAwardCode(code) ? awardLabel(code) : isSelectionKind(code) ? SELECTION_NAMES[code] : ''
+}
+
 const franchise = (label: string, a: Args, view?: 'premios'): Description => {
   const abbr = text(a.team_abbr).toUpperCase()
-  return isTeamAbbr(abbr) ? { label: `${label} de ${abbr}`, href: to.franchise(abbr, { view }) } : plain(`${label} de un equipo`)
+  const award = awardName(a.award)
+  return isTeamAbbr(abbr)
+    ? { label: `${label} de ${abbr}${award ? `: ${award}` : ''}`, href: to.franchise(abbr, { view }) }
+    : plain(`${label} de un equipo`)
 }
 
 function records(label: string, scope: Scope, a: Args): Description {
@@ -165,8 +173,10 @@ const TOOLS: Record<string, (a: Args) => Description> = {
   },
   season_leaders: (a) => {
     const [stat, type] = [text(a.stat), phase(a.season_type)]
-    const name = isStat(stat) ? `: ${STATS[stat].label}` : ''
-    const query = isStat(stat) ? leadersQueryString({ stat, type, per: a.per === 'total' ? 'total' : 'game', offset: 0 }) : ''
+    // promedio o total, solo en las de conteo: las avanzadas no cambian
+    const per = isStat(stat) && STATS[stat].kind === 'count' && a.per === 'total' ? 'total' : 'game'
+    const name = isStat(stat) ? `: ${STATS[stat].label}${per === 'total' ? ' (total)' : ''}` : ''
+    const query = isStat(stat) ? leadersQueryString({ stat, type, per, offset: 0 }) : ''
     const found = bySeason(`Líderes${inPlayoffs(a)}`, a, (year) => to.leaders(year, query))
     return { ...found, label: found.label + name }
   },
@@ -182,11 +192,16 @@ const TOOLS: Record<string, (a: Args) => Description> = {
     return year ? { label: `Serie ${teams}${of(season(year))}`, href: to.series(Number(year), text(a.series_id)) }
       : plain('Una serie de playoffs')
   },
-  playoff_odds: (a) => bySeason('Simulador: playoffs', a, to.playoffs),
+  playoff_odds: (a) => {
+    const from = isGameId(text(a.from_game)) ? text(a.from_game) : undefined
+    const found = bySeason('Simulador: playoffs', a, (year) => to.playoffs(year, from))
+    return { ...found, label: found.label + (from ? ', desde un partido' : '') }
+  },
   award_winners: (a) => {
-    const award = text(a.award)
-    return { label: `${isAwardCode(award) ? awardLabel(award) : 'Premios'}${of(season(a.season))}`,
-      href: to.awards(isAwardCode(award) ? award : undefined) }
+    const [award, year] = [text(a.award), season(a.season)]
+    if (isAwardCode(award)) return { label: awardLabel(award) + of(year), href: to.awards(award) }
+    // los de una temporada están en su página
+    return year === null ? { label: 'Premios', href: to.awards() } : { label: `Premios${of(year)}`, href: to.season(year) }
   },
   season_selections: (a) => {
     const [kind, year] = [text(a.kind), season(a.season)]
@@ -195,7 +210,8 @@ const TOOLS: Record<string, (a: Args) => Description> = {
   },
   draft: (a) => {
     const year = season(a.year)
-    return year === null ? plain('Draft') : { label: `Draft de ${year}`, href: to.draft(year) }
+    const round = Number.isInteger(a.round_number) ? `, ronda ${a.round_number}` : ''
+    return year === null ? plain('Draft') : { label: `Draft de ${year}${round}`, href: to.draft(year) }
   },
   search_notes: (a) => plain(text(a.topic) ? `Glosario: ${text(a.topic)}` : 'Glosario'),
 }

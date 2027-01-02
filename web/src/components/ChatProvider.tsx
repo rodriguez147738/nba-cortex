@@ -20,28 +20,32 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let turn = newTurn(question)
     const show = (next: Turn) => {
       turn = next
-      // si mientras tanto se ha empezado otra conversación, esta ya no se enseña
-      if (running.current === controller) setTurns([...previous, turn])
+      if (running.current !== controller) return // mientras tanto se ha empezado otra conversación
+      setTurns([...previous, turn])
+      if (turn.status !== 'running') running.current = null
     }
     show(turn)
     try {
       for await (const event of streamChat(toMessages(previous, question), controller.signal)) show(applyEvent(turn, event))
       if (turn.status === 'running') show(fail(turn, CUT))
     } catch (error) {
-      show(controller.signal.aborted ? { ...turn, status: 'stopped' } : fail(turn, readFailure(error)))
+      // si ya había acabado, da igual que después se rompa la conexión
+      if (turn.status === 'running') {
+        show(controller.signal.aborted ? { ...turn, status: 'stopped' } : fail(turn, readFailure(error)))
+      }
     }
   }
 
-  const busy = turns.at(-1)?.status === 'running'
+  // `running` y no `turns`: dos envíos seguidos llegan antes de que React repinte, y cada pregunta gasta saldo
   const chat = {
     turns,
-    busy,
+    busy: turns.at(-1)?.status === 'running',
     ask: (question: string) => {
-      if (!busy && question.trim()) void send(question.trim(), turns)
+      if (!running.current && question.trim()) void send(question.trim(), turns)
     },
     retry: () => {
       const last = turns.at(-1)
-      if (!busy && last) void send(last.question, turns.slice(0, -1))
+      if (!running.current && last) void send(last.question, turns.slice(0, -1))
     },
     stop: () => running.current?.abort(),
     reset: () => {

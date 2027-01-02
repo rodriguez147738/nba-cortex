@@ -20,7 +20,8 @@ export const to = {
     })
     return `/equipos/${id(teamAbbr)}${query.size > 0 ? `?${query}` : ''}`
   },
-  playoffs: (season: number) => `/playoffs/${season}`,
+  /** El cuadro, con las probabilidades desde el inicio o desde un partido */
+  playoffs: (season: number, fromGame?: string) => `/playoffs/${season}${fromGame ? `?desde=${id(fromGame)}` : ''}`,
   series: (season: number, seriesId: string) => `/playoffs/${season}/${id(seriesId)}`,
   leaders: (season: number, query = '') => `/lideres/${season}${query}`,
   /** Históricos (de carrera, temporada o partido): la portada, los récords de una fase o la lista de una estadística. */

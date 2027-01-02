@@ -1505,6 +1505,10 @@ main.container {
   list-style-type: decimal;
 }
 
+.chat-answer pre {
+  white-space: pre-wrap;
+}
+
 /* las tablas del chat las escribe el modelo: la primera columna no tiene por qué ser un nombre */
 .chat-answer td {
   font-variant-numeric: tabular-nums;

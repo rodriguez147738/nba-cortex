@@ -385,3 +385,19 @@ test('chat: una pregunta, lo que consulta y de ahí a la página con esos datos'
   await expect(page.getByText('28,4 puntos')).toBeVisible()
   expect(errors).toEqual([])
 })
+
+test('chat: parar no envía la pregunta que se está escribiendo', async ({ page }) => {
+  let asked = 0
+  // nunca contesta: la respuesta sigue en marcha hasta que se para
+  await page.route('**/api/v1/chat', () => { asked += 1 })
+  await page.goto('/chat')
+  const box = page.getByRole('textbox', { name: 'Tu pregunta' })
+  await box.fill('La primera')
+  await page.keyboard.press('Enter')
+  await box.fill('La siguiente, a medias')
+  await page.getByRole('button', { name: 'Parar' }).click()
+  await expect(page.getByText('Has parado la respuesta.')).toBeVisible()
+  await expect(box).toHaveValue('La siguiente, a medias')
+  await expect(box).toBeFocused()
+  expect(asked).toBe(1)
+})

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 
 import { ChatTurn } from '../components/ChatTurn'
 import { MAX_QUESTION, type Turn } from '../lib/chat'
@@ -14,15 +14,19 @@ const EXAMPLES = [
 
 const NEAR_THE_END = 120 // píxeles
 
-/** Sigue la respuesta según crece, salvo que se haya subido a leer otra cosa. Devuelve el final, para marcarlo. */
+/** Sigue la respuesta según crece hasta que se sube a leer, y otra vez al volver abajo. Devuelve el final, para marcarlo. */
 function useFollow(turns: Turn[]) {
   const end = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const count = turns.length
 
   useEffect(() => {
+    let last = window.scrollY
     const onScroll = () => {
-      if (end.current) following.current = end.current.getBoundingClientRect().top <= window.innerHeight + NEAR_THE_END
+      const below = (end.current?.getBoundingClientRect().top ?? 0) - window.innerHeight
+      if (window.scrollY < last && below > 1) following.current = false
+      else if (below <= NEAR_THE_END) following.current = true
+      last = window.scrollY
     }
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
@@ -45,8 +49,8 @@ function useFollow(turns: Turn[]) {
 /** Para quien usa un lector de pantalla: en qué está, sin leerle la respuesta a trozos. */
 function announcement(turn: Turn | undefined): string {
   if (!turn) return ''
-  if (turn.status === 'running') return 'Buscando la respuesta'
-  return turn.status === 'done' ? 'Respuesta lista' : ''
+  // los fallos ya se anuncian solos
+  return { running: 'Buscando la respuesta', done: 'Respuesta lista', stopped: 'Respuesta parada', failed: '' }[turn.status]
 }
 
 export function ChatPage() {
@@ -55,6 +59,10 @@ export function ChatPage() {
   const [draft, setDraft] = useState('')
   const input = useRef<HTMLTextAreaElement>(null)
   const end = useFollow(turns)
+
+  // lo que se ha pulsado desaparece, y el foco se iría con ello: al cuadro, para seguir escribiendo
+  const focus = () => input.current?.focus()
+  const retryLast = useCallback(() => { retry(); focus() }, [retry])
 
   function submit(event?: FormEvent) {
     event?.preventDefault()
@@ -75,7 +83,7 @@ export function ChatPage() {
       <header className="page-header section-head">
         <h1>Pregunta a NBA Cortex</h1>
         {turns.length > 0 && (
-          <button type="button" className="button secondary" onClick={() => { reset(); input.current?.focus() }}>
+          <button type="button" className="button secondary" onClick={() => { reset(); focus() }}>
             Nueva conversación
           </button>
         )}
@@ -87,12 +95,12 @@ export function ChatPage() {
             esta web y te enseña de dónde salen.</p>
           <h2 id="ejemplos" className="chat-examples-title">Por ejemplo</h2>
           <ul className="chat-examples">
-            {EXAMPLES.map((q) => <li key={q}><button type="button" onClick={() => ask(q)}>{q}</button></li>)}
+            {EXAMPLES.map((q) => <li key={q}><button type="button" onClick={() => { ask(q); focus() }}>{q}</button></li>)}
           </ul>
         </section>
       ) : (
         <ol className="chat-turns" aria-label="Conversación">
-          {turns.map((t, i) => <ChatTurn key={i} turn={t} onRetry={i === turns.length - 1 ? retry : undefined} />)}
+          {turns.map((t, i) => <ChatTurn key={i} turn={t} onRetry={i === turns.length - 1 ? retryLast : undefined} />)}
         </ol>
       )}
       <p className="visually-hidden" role="status">{announcement(turns.at(-1))}</p>
@@ -101,8 +109,11 @@ export function ChatPage() {
         <div className="chat-box">
           <textarea ref={input} rows={1} value={draft} maxLength={MAX_QUESTION} aria-label="Tu pregunta" autoFocus
             placeholder="Escribe tu pregunta" onChange={(e) => setDraft(e.target.value)} onKeyDown={onKeyDown} />
-          {busy ? <button type="button" className="button secondary" onClick={stop}>Parar</button>
-            : <button type="submit" className="button" disabled={!draft.trim()}>Preguntar</button>}
+          {/* con `key` son dos botones: si React aprovechara el mismo, al pulsar «Parar» se convertiría en «Preguntar» a mitad
+              del clic y enviaría lo que se está escribiendo */}
+          {busy
+            ? <button key="stop" type="button" className="button secondary" onClick={() => { stop(); focus() }}>Parar</button>
+            : <button key="ask" type="submit" className="button" disabled={!draft.trim()}>Preguntar</button>}
         </div>
       </form>
       <p className="chat-note">

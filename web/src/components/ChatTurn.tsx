@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import { Link } from 'react-router'
 import remarkGfm from 'remark-gfm'
@@ -9,11 +10,12 @@ import { withName, type Step, type Turn } from '../lib/chat'
 
 // La respuesta la escribe un modelo con lo que le llega: no se pinta nada que lleve fuera de la web (enlaces, imágenes) ni
 // HTML. De un enlace queda su texto
-const ALLOWED = ['p', 'strong', 'em', 'del', 'code', 'br', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table',
-  'thead', 'tbody', 'tr', 'th', 'td']
+const ALLOWED = ['p', 'strong', 'em', 'del', 'code', 'br', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td', 'section', 'sup']
 
 const heading: Components['h1'] = ({ children }) => <p className="strong">{children}</p>
 const COMPONENTS: Components = {
+  section: () => null, sup: () => null, // las notas al pie, que ponen un título en inglés
   h1: heading, h2: heading, h3: heading, h4: heading, h5: heading, h6: heading,
   table: ({ children }) => (
     <div className="table-scroll" tabIndex={0} role="region" aria-label="Tabla de la respuesta">
@@ -41,7 +43,7 @@ function Steps({ steps, busy }: { steps: Step[]; busy: boolean }) {
         <li key={i} className={s.state === 'running' && !busy ? 'failed' : s.state}>
           {s.state !== 'note' && <span className="step-mark" aria-hidden="true">{STEP_MARKS[s.state]}</span>}
           <StepLabel step={s} />
-          {s.state === 'failed' && <span className="muted"> (sin datos)</span>}
+          {s.state === 'failed' && <span className="muted"> (sin resultado)</span>}
         </li>
       ))}
     </ul>
@@ -53,7 +55,14 @@ function waitingLabel({ steps }: Turn): string {
   return steps.length > 0 ? 'Preparando la respuesta…' : 'Pensando…'
 }
 
-export function ChatTurn({ turn, onRetry }: { turn: Turn; /** Solo en la última */ onRetry?: () => void }) {
+interface Props {
+  turn: Turn
+  /** Solo en la última */
+  onRetry?: () => void
+}
+
+/** `memo`: pintar el Markdown cuesta, y las respuestas anteriores no cambian al escribir ni al llegar más texto. */
+export const ChatTurn = memo(function ChatTurn({ turn, onRetry }: Props) {
   const busy = turn.status === 'running'
   return (
     <li className="chat-turn">
@@ -69,7 +78,7 @@ export function ChatTurn({ turn, onRetry }: { turn: Turn; /** Solo en la última
         {busy && !turn.text && <p className="chat-waiting">{waitingLabel(turn)}</p>}
         {turn.status === 'stopped' && <p className="muted">Has parado la respuesta.</p>}
         {turn.error && (
-          <div className="chat-error" role="alert">
+          <div className="chat-error" role={onRetry && 'alert'}>
             <p>{turn.error.message}</p>
             {turn.error.canRetry && onRetry && (
               <button type="button" className="button secondary" onClick={onRetry}>Volver a intentarlo</button>
@@ -79,4 +88,4 @@ export function ChatTurn({ turn, onRetry }: { turn: Turn; /** Solo en la última
       </div>
     </li>
   )
-}
+})

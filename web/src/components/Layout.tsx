@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 
 import { to } from '../lib/routes'
+import { ErrorBoundary } from './ErrorBoundary'
 import { SearchBox } from './SearchBox'
 
 export function BallIcon() {
@@ -49,7 +50,7 @@ export function Layout() {
       </header>
       {/* key: cada página empieza de cero al cambiar de dirección (pestañas, filtros) */}
       <main id="main" className="container" key={pathname}>
-        <Outlet />
+        <ErrorBoundary><Outlet /></ErrorBoundary>
       </main>
       <footer className="site-footer">
         <div className="container">
