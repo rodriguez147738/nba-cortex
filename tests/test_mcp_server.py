@@ -16,10 +16,24 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError, ValidationError
 from pydantic import ValidationError as PydanticValidationError
 from test_api import CLE, DATA, G7, GSW, _odds, _season_row, make_gold
+from test_api_franchises import DATA as FRANCHISES
+from test_api_history import DATA as HISTORY
 
 from src.api.main import create_app
-from src.api.routes.leaders import STATS
+from src.api.routes.career_leaders import CareerStat
+from src.api.routes.game_highs import GameStat
+from src.api.routes.leaders import (
+    FULL_SEASON,
+    FULL_SEASON_MIN_GAMES,
+    OTHER_SEASONS_PERCENT,
+    PLAYOFF_MIN_GAMES,
+    RATE_MINUTES_PER_GAME,
+    SHORT_SEASONS_MIN_GAMES,
+    STATS,
+)
+from src.api.routes.season_highs import SeasonStat
 from src.common import paths
+from src.mcp_server import notes
 from src.mcp_server.server import TOOLS, ShortArgumentErrors, create_server
 
 FINALS = "2016-R4-CLE-GSW"
@@ -93,7 +107,7 @@ def test_instructions_name_only_tools_that_exist(server, tools):
              *(str(a) for t in tools.values() for a in arguments(t).values())]
     prefixes = {n.split("_")[0] for n in tools}  # palabras con pinta de herramienta: player_career, season_leaders…
     not_tools = {"player_id", "player_name", "series_id", "game_id", "games_with_box", "season_complete", "season_type",
-                 "team_number"}
+                 "team_number", "team_abbr", "games_missing"}
     for text in texts:
         for word in re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", text):
             if word.split("_")[0] in prefixes and word not in not_tools:
@@ -103,7 +117,7 @@ def test_instructions_name_only_tools_that_exist(server, tools):
 def test_ids_have_the_same_pattern_as_in_the_api(tools, tmp_path):
     """Los patrones se repiten aquí para que el modelo los vea en el esquema: no pueden separarse de los de la API."""
     routes = create_app(tmp_path / "gold.duckdb").openapi()["paths"].values()
-    options = [(p["name"], option) for route in routes for p in route["get"].get("parameters", [])
+    options = [(p["name"], option) for route in routes for operation in route.values() for p in operation.get("parameters", [])
                for option in (p["schema"], *p["schema"].get("anyOf", []))]
     api = {name: option["pattern"] for name, option in options if "pattern" in option}
     seen = {}
@@ -117,8 +131,9 @@ def test_ids_have_the_same_pattern_as_in_the_api(tools, tmp_path):
 
 
 def test_stat_is_the_closed_list_of_the_api(tools):
-    stat = arguments(tools["season_leaders"])["stat"]
-    assert sorted(stat["enum"]) == STATS
+    stats = {name: arguments(tool)["stat"]["enum"] for name, tool in tools.items() if "stat" in arguments(tool)}
+    assert sorted(stats.pop("season_leaders")) == STATS
+    assert stats == {"career_leaders": list(CareerStat), "season_records": list(SeasonStat), "game_records": list(GameStat)}
 
 
 # --- seguridad ------------------------------------------------------------------------------------------------------
@@ -368,3 +383,134 @@ def test_awards_selections_and_draft(server):
     second = ask(server, "draft", year=2016, round_number=2)["picks"]
     assert [p["player_name"] for p in second] == ["Second Rounder", "Un Numbered"]
     assert fails(server, "draft", year=2016, round_number=3) == "El draft de 2016 no tuvo ronda 3: hubo 2"
+
+
+# --- históricos y franquicias ---------------------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def history(tmp_path_factory):
+    return create_server(make_gold(tmp_path_factory.mktemp("history") / "gold.duckdb", HISTORY))
+
+
+@pytest.fixture(scope="module")
+def teams(tmp_path_factory):
+    return create_server(make_gold(tmp_path_factory.mktemp("franchises") / "gold.duckdb", FRANCHISES))
+
+
+def test_records_of_a_career_a_season_and_a_game(history):
+    career = ask(history, "career_leaders", stat="pts", limit=1)
+    assert (career["items"][0]["rank"], career["stat"], career["season_type"]) == (1, "pts", "regular")
+    assert {"since", "tied_after"} <= set(career)
+    season = ask(history, "season_records", stat="stl", limit=1)
+    assert (season["items"][0]["value"], season["items"][0]["season"], season["season_type"]) == (1.0, 1999, "regular")
+    game = ask(history, "game_records", stat="pts", limit=1)
+    assert {"game_id", "opp_team_abbr", "team_pts"} <= set(game["items"][0]) and "complete_since" in game
+
+
+def test_leaders_of_a_franchise_only_count_what_they_did_with_it(teams):
+    leaders = ask(teams, "career_leaders", stat="pts", team_abbr="old")["items"]
+    assert [(p["player_name"], p["value"]) for p in leaders[:3]] == [("Ana", 1900.0), ("Caro", 1900.0), ("Bea", 500.0)]
+    assert fails(teams, "career_leaders", stat="pts", team_abbr="XXX") == "No existe la franquicia XXX"
+
+
+def test_franchises_are_counted_with_all_their_names(teams):
+    rows = {f["team_abbr"]: f for f in ask(teams, "franchises")["franchises"]}
+    assert set(rows) == {"NEW", "RIV", "GON"}
+    assert (rows["NEW"]["championships"], rows["NEW"]["conference_titles"], rows["NEW"]["w"]) == (1, 2, 140)
+    assert rows["GON"]["active"] is False
+
+
+def test_franchise_history_has_one_short_line_per_season(teams):
+    team = ask(teams, "franchise_history", team_abbr="NEW")
+    assert (team["championships"], team["conference_titles"], "awards" in team) == ([2001], [2000, 2001], False)
+    seasons = {s["season"]: s for s in team["seasons"]}
+    assert seasons[2000]["team_abbr"] == "OLD"
+    assert seasons[2000]["last_series"] == {"round_name": "Finals", "opponent_abbr": "RIV", "won": False, "series_result": "4-3"}
+    assert "last_series" not in seasons[2003]  # sin playoffs
+    # en la temporada en curso tampoco hay serie, pero no porque se quedara fuera
+    assert seasons[2027]["season_complete"] is False and "season_complete" not in seasons[2003]
+
+
+def test_franchise_awards_are_grouped_by_player(teams):
+    awards = [ask(teams, "franchise_awards", team_abbr="NEW", award=kind) for kind in ("mvp", "all_nba", "all_star", "mip")]
+    assert all(a["team_name"] == "New Team" for a in awards)
+    for a in awards:
+        assert [p["times"] for p in a["players"]] == sorted((len(p["won"]) for p in a["players"]), reverse=True)
+        assert all([w["season"] for w in p["won"]] == sorted(w["season"] for w in p["won"]) for p in a["players"])
+    assert any(a["players"] for a in awards)
+    assert not any("note" in a for a in awards)
+
+
+def test_franchise_awards_carry_the_same_warnings_as_the_other_tools(tmp_path):
+    def team(season, name, franchise):
+        return {"season": season, "team_abbr": name, "team_name": name, "franchise_id": franchise, "season_complete": True}
+
+    gold = make_gold(tmp_path / "gold.duckdb", {
+        "dim_season": [{"season": s, "season_complete": True} for s in (1951, 1989, 2016)],
+        "dim_player": [{"player_id": "oldpick01", "player_name": "Old Pick"}],
+        "dim_franchise": [{"franchise_id": i, "current_abbr": n, "current_name": n, "first_season": a, "last_season": b,
+                           "active": b == 2016} for i, n, a, b in ((1, "OLD", 1951, 2016), (2, "NEW", 2016, 2016))],
+        "dim_team_season": [team(1951, "OLD", 1), team(2016, "OLD", 1), team(2016, "NEW", 2)],
+        "fact_player_season": [_season_row("oldpick01", "Old Pick", "OLD", 60, 900, season=1951)],
+        "fact_award_vote": [{"season": 1951, "award": "roy", "player_id": "oldpick01", "player_name": "Old Pick",
+                             "winner": True}]})
+    server = create_server(gold)
+    early = ask(server, "franchise_awards", team_abbr="OLD", award="roy")
+    assert early["players"][0]["player_name"] == "Old Pick" and "la NBA todavía no entregaba" in early["note"]
+    assert "segundo quinteto" in ask(server, "franchise_awards", team_abbr="OLD", award="all_rookie")["note"]
+    for team_abbr, award in (("NEW", "roy"), ("NEW", "all_rookie"), ("OLD", "mvp")):
+        assert "note" not in ask(server, "franchise_awards", team_abbr=team_abbr, award=award)
+
+
+def test_the_running_api_can_be_shared(tmp_path):
+    """Con `app`, el servidor MCP consulta a esa API y no abre otra: es lo que hace el chat."""
+    app = create_app(make_gold(tmp_path / "gold.duckdb", DATA))
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with Client(create_server(tmp_path / "no_existe.duckdb", app=app)) as client:
+                first = (await client.call_tool("search_player", {"name": "curry"})).structured_content["total"]
+            async with Client(create_server(app=app)) as client:  # la API sigue en marcha al cerrar el servidor
+                return first, (await client.call_tool("search_player", {"name": "curry"})).structured_content["total"]
+
+    assert asyncio.run(run()) == (1, 1)
+
+
+# --- glosario y notas -----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("topic", "title"), [
+    ("¿qué es el TS%?", "TS%"), ("true shooting", "TS%"), ("PER", "PER"), ("vorp", "VORP"), ("RAPM", "RAPM"),
+    ("desde cuando se cuentan los tapones", "1973"), ("mínimo de partidos para ser líder", "ínimo"),
+    ("DPOY", "DPOY"), ("¿Qué es el MIP?", "MIP"), ("salarios", "no se puede consultar"), ("+/-", "+/-"),
+])
+def test_notes_put_the_right_entry_first(topic, title):
+    first = notes.search(topic)[0]
+    assert title in first.title + first.text
+
+
+def test_every_note_of_the_glossary_is_short_and_stands_alone():
+    """Cada ficha llega sola al modelo: sin títulos dentro, sin quedarse vacía y corta, que llegan cuatro a la vez."""
+    found = notes.split(notes.GLOSSARY.read_text(encoding="utf-8"))
+    assert len(found) >= 35 and len({n.title for n in found}) == len(found)
+    for note in found:
+        assert 40 < len(note.text) < 1_500 and "#" not in note.text, note.title
+
+
+def test_a_note_ends_where_the_next_title_starts():
+    text = "# Glosario\n\nIntroducción\n\n## Uno\n\n### A, B\ntexto a\n\notro\n\n## Dos\n\n### C\ntexto c\n"
+    assert notes.split(text) == [notes.Note("A, B", "texto a\n\notro"), notes.Note("C", "texto c")]
+
+
+def test_the_glossary_says_the_same_minimums_as_the_leaders():
+    """Los mínimos están en el código y el agente los cuenta con el glosario: si cambian, hay que cambiar los dos."""
+    minimums = next(n.text for n in notes.search("mínimos para liderar") if n.title.startswith("Mínimos"))
+    minimums = " ".join(minimums.split())
+    assert f"{FULL_SEASON_MIN_GAMES} partidos en las temporadas de {FULL_SEASON}" in minimums
+    for season, games in SHORT_SEASONS_MIN_GAMES.items():
+        assert f"{season - 1}-{season % 100:02}" in minimums and f"{games} en" in minimums
+    assert f"{OTHER_SEASONS_PERCENT} %" in minimums and f"{RATE_MINUTES_PER_GAME} por cada partido" in minimums
+    assert f"{RATE_MINUTES_PER_GAME * FULL_SEASON_MIN_GAMES} en una temporada de {FULL_SEASON}" in minimums
+    assert f"En playoffs, {PLAYOFF_MIN_GAMES} partidos" in minimums
+    assert f"El On-Off de playoffs pide también {RATE_MINUTES_PER_GAME * PLAYOFF_MIN_GAMES} minutos" in minimums
+
+
+def test_notes_with_nothing_alike(server):
+    assert ask(server, "search_notes", topic="zzzz") == {"notes": []}

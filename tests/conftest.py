@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import os
+
 import duckdb
 import pytest
 
 from src.common import paths
+
+os.environ.pop("OPENAI_API_KEY", None)  # ningún test puede gastar saldo del LLM, aunque la clave esté en el entorno
 
 
 @pytest.fixture(scope="session")

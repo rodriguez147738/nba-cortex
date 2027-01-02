@@ -136,7 +136,7 @@ def build_report() -> str:
         "",
         "- Box score individual partido a partido: incompleto antes de ~1983 y en algunos partidos antiguos; los agregados por temporada "
         "(Basketball-Reference) sí están completos desde 1947.",
-        "- Pérdidas y rebotes ofensivos/defensivos: la NBA empezó a registrarlos en 1973-74 (temporada 1974). Los triples, desde 1980.",
+        "- Rebotes ofensivos/defensivos, robos y tapones: desde 1974 (1973-74). Pérdidas de los jugadores: desde 1978. Triples: desde 1980.",
         "- Métricas por 100 posesiones y BPM/VORP: desde 1974. Distribución de tiro y on/off: desde 1997.",
         "- Salarios: desde 1991. Votaciones MVP desde 1956; DPOY/6º hombre desde 1983; MIP desde 1986; Clutch desde 2023.",
         "- Playoffs de 1954: la primera fase fue una liguilla (round robin); se guarda como series `stage = round_robin`, "

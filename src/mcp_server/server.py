@@ -1,18 +1,22 @@
-"""Servidor MCP de NBA Cortex (T-23): las consultas de la API como herramientas de solo lectura para un LLM.
+"""Servidor MCP de NBA Cortex (T-23, T-24): las consultas de la API como herramientas de solo lectura para un LLM.
 
 Cada herramienta llama a la API (`src/api`) dentro del mismo proceso, sin red: hereda su SQL parametrizado, su lista
-cerrada de estadísticas, su validación y Gold en solo lectura. Aquí no hay SQL, ni ninguna herramienta que lo reciba.
-Lo que añade es lo que necesita un modelo: argumentos tipados y descritos, respuestas recortadas para que quepan en su
-contexto (sin los ID internos ni la paginación, y con cuatro decimales) y errores que explican cómo corregir la
-llamada. Lista de herramientas: docs/contratos_api.md.
+cerrada de estadísticas, su validación y Gold en solo lectura. Aquí no hay SQL, ni ninguna herramienta que lo reciba. Lo
+que añade es lo que necesita un modelo: argumentos tipados y descritos, respuestas recortadas para que quepan en su
+contexto (sin los ID internos ni la paginación, y con cuatro decimales) y errores que explican cómo corregir la llamada.
+La única que no llama a la API es `search_notes`, que busca en `docs/glosario.md` (notes.py). Lista de
+herramientas: docs/contratos_api.md.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import httpx2
+from fastapi import FastAPI
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.lifespan import lifespan
@@ -21,9 +25,13 @@ from pydantic import Field
 from pydantic import ValidationError as PydanticValidationError
 
 from src.api.main import PREFIX, create_app
+from src.api.routes.career_leaders import CareerStat
+from src.api.routes.game_highs import GameStat
 from src.api.routes.games import IsoDate
 from src.api.routes.leaders import Stat
-from src.api.schemas import AwardCode, SelectionKind
+from src.api.routes.season_highs import SeasonStat
+from src.api.schemas import AwardCode, AwardKind, SelectionKind
+from src.mcp_server import notes
 
 INSTRUCTIONS = """\
 Estadísticas históricas de la NBA y la BAA desde la temporada 1946-47 (sin la ABA).
@@ -39,8 +47,10 @@ Estadísticas históricas de la NBA y la BAA desde la temporada 1946-47 (sin la 
 - `from_season` cuenta en algunos jugadores sus años en la ABA (1968 a 1976), de los que no hay estadísticas.
 - Las herramientas de jugador piden un `player_id`: búscalo antes con `search_player`, no lo inventes. Igual con
   `series_id` (en `playoff_bracket` o `team_season`) y `game_id` (en `games_on_date` o `playoff_series`).
-- Responde solo con lo que devuelvan las herramientas. Si ninguna da el dato (récords de un partido, clasificaciones
-  de toda la historia, contratos…), dilo en vez de completarlo de memoria.
+- Para saber qué significa una estadística, cómo se calcula, desde cuándo existe o qué límites tienen los datos, usa
+  `search_notes`.
+- Responde solo con lo que devuelvan las herramientas. Si ninguna da el dato (salarios, lesiones de hoy, fichajes, mapas de
+  tiro…), dilo en vez de completarlo de memoria.
 """
 
 # Salvedades que van en la respuesta (`note`), solo cuando se aplican: el modelo las tiene delante al redactar.
@@ -50,7 +60,20 @@ EARLY_ROOKIES = ("Los mejores novatos de antes de 1953 son los que recoge Basket
 ROUND_ROBIN = ("Round Robin fue una liguilla de dos grupos de tres: su probabilidad es la de pasar de fase (los dos primeros "
                "de cada grupo), no la de ganar el grupo.")
 MISSING_ROOKIES_SEASON = 1989
-MISSING_ROOKIES = "Falta el segundo quinteto de esta temporada: existió, pero no está en los datos."
+MISSING_ROOKIES = "Falta el segundo quinteto de novatos de 1988-89: existió, pero no está en los datos."
+
+API_URL = "http://api"  # no sale del proceso: el nombre da igual
+
+
+def _hide_own_queries(record: logging.LogRecord) -> bool:
+    """httpx2 escribe en el registro (nivel INFO) la URL de cada petición, y las de aquí llevan lo que pregunta el
+    usuario."""
+    return f" {API_URL}/" not in record.getMessage()
+
+
+logging.getLogger("httpx2").addFilter(_hide_own_queries)
+# con el modo de depuración de FastMCP, este escribe los argumentos de cada llamada
+logging.getLogger("fastmcp.server.mixins.mcp_operations").setLevel(logging.INFO)
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 
@@ -68,7 +91,7 @@ GameId = Annotated[str, Field(pattern=r"^\d{10}$",
 SeriesId = Annotated[str, Field(pattern=r"^\d{4}-(R\d|RR)-[A-Z0-9]{2,4}-[A-Z0-9]{2,4}$",
                                 description="ID de la serie, de playoff_bracket o team_season (2016-R4-CLE-GSW)")]
 TeamAbbr = Annotated[str, Field(pattern=r"^[A-Za-z]{2,4}$",
-                                description="Abreviatura de Basketball-Reference en esa temporada (GSW, BRK, CHO)")]
+                                description="Abreviatura de Basketball-Reference en esa temporada (GSW, BRK, CHO, PHO)")]
 SeasonType = Annotated[Literal["regular", "playoffs"], Field(description="Temporada regular o playoffs")]
 
 
@@ -115,7 +138,7 @@ class ShortArgumentErrors(Middleware):
             raise ToolError(f"Argumentos no válidos. {'; '.join(reasons)}".strip()) from None
 
 
-async def fetch(ctx: Context, path: str, **params: Any) -> dict[str, Any]:
+async def fetch(ctx: Context, path: str, **params: Any) -> Any:
     """GET a la API; los errores vuelven al modelo como ToolError, para que corrija la llamada."""
     api: httpx2.AsyncClient = ctx.lifespan_context["api"]
     response = await api.get(PREFIX + path, params={k: v for k, v in params.items() if v is not None})
@@ -130,6 +153,10 @@ def has_early_rookie(awards: list[dict[str, Any]]) -> bool:
 
 async def is_complete(ctx: Context, season: int) -> bool:
     return (await fetch(ctx, f"/seasons/{season}"))["season_complete"]
+
+
+def without_nulls(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in row.items() if v is not None}
 
 
 # --- jugadores ------------------------------------------------------------------------------------------------------
@@ -215,8 +242,8 @@ async def game_box_score(ctx: Context, game_id: GameId) -> dict[str, Any]:
 # --- temporadas y equipos -------------------------------------------------------------------------------------------
 async def champions(ctx: Context) -> dict[str, Any]:
     """Campeón, subcampeón y resultado de la final de todas las temporadas, de la más reciente a la primera. Los equipos
-    son la abreviatura de su época: para contar títulos de una franquicia suma las de sus nombres anteriores (Lakers:
-    LAL y MNL)."""
+    son la abreviatura de su época (los Lakers de Minneapolis, MNL): para los títulos de una franquicia, usa
+    franchises."""
     seasons = await fetch(ctx, "/seasons", limit=500)
     return {"seasons": [pick(s, "season", "champion_abbr", "runner_up_abbr", "finals_result", "season_complete")
                         for s in seasons["items"]]}
@@ -250,6 +277,101 @@ async def season_leaders(
     quién lideró."""
     leaders = await fetch(ctx, f"/leaders/{season}", stat=stat.value, per=per, season_type=season_type, limit=limit)
     return {"season_complete": await is_complete(ctx, season), **leaders}
+
+
+# --- históricos -----------------------------------------------------------------------------------------------------
+TopTen = Annotated[int, Field(ge=1, le=50)]
+
+
+async def career_leaders(
+        ctx: Context,
+        stat: Annotated[CareerStat, Field(description="Total que se suma: pts, trb, ast, g (partidos), wins (partidos "
+                                                      "ganados), triple_doubles…")],
+        season_type: SeasonType = "regular",
+        team_abbr: TeamAbbr | None = None,
+        limit: TopTen = 10) -> dict[str, Any]:
+    """Los jugadores con más puntos, rebotes, victorias… de la historia: la suma de toda su carrera en temporada regular
+    o en playoffs, nunca juntas. Con `team_abbr`, solo lo que hizo con esa franquicia, con cualquiera de sus nombres.
+    Solo NBA y BAA (sin la ABA), con la temporada en curso contada hasta hoy. `since`: desde qué temporada se registra;
+    lo de antes no cuenta. `games_missing`: partidos suyos en los que no se sabe, así que puede tener más. `tied_after`:
+    cuántos empatan con el último de la lista y se han quedado fuera. No hay promedios de carrera: el de un jugador está
+    en player_career."""
+    where = f"/franchises/{team_abbr}/leaders" if team_abbr else "/career-leaders"
+    return await fetch(ctx, f"{where}/{season_type}/{stat.value}", limit=limit)
+
+
+async def season_records(
+        ctx: Context,
+        stat: Annotated[SeasonStat, Field(description="Estadística por partido; triple_doubles y double_doubles son cuántos "
+                                                      "hizo en la temporada")],
+        season_type: SeasonType = "regular", limit: TopTen = 10) -> dict[str, Any]:
+    """Los mejores promedios por partido de un jugador en una sola temporada, de toda la historia (los 50,4 puntos de
+    Wilt Chamberlain en 1961-62). Solo temporadas terminadas y, los promedios, con el mínimo de partidos de
+    season_leaders. `tied_after`: cuántos empatan con el último de la lista y se han quedado fuera. Para los líderes de
+    una temporada concreta, season_leaders."""
+    return await fetch(ctx, f"/season-highs/{season_type}/{stat.value}", limit=limit)
+
+
+async def game_records(
+        ctx: Context, stat: Annotated[GameStat, Field(description="Estadística del partido")],
+        season_type: SeasonType = "regular", limit: TopTen = 10) -> dict[str, Any]:
+    """Las mejores marcas de un jugador en un solo partido, de toda la historia (los 100 puntos de Wilt Chamberlain),
+    con la fecha, el rival, el marcador y el `game_id`. `complete_since`: desde esa temporada constan todos los
+    partidos; antes puede faltar alguna marca. Muchas están empatadas (`rank` igual, y `tied_after` las que siguen): no
+    digas que es la única."""
+    return await fetch(ctx, f"/game-highs/{season_type}/{stat.value}", limit=limit)
+
+
+# --- franquicias ----------------------------------------------------------------------------------------------------
+async def franchises(ctx: Context) -> dict[str, Any]:
+    """Todas las franquicias de la historia, las 30 actuales y las 15 que desaparecieron (`active` false): campeonatos
+    (`championships`), finales de conferencia ganadas (`conference_titles`) y balance de siempre en temporada regular,
+    con la que está en curso contada hasta hoy. Cada una incluye su historia con otros nombres (los Lakers, la de
+    Minneapolis). Para comparar equipos o saber quién tiene más títulos."""
+    teams = await fetch(ctx, "/franchises")
+    return {"franchises": [{**pick(f, "team_abbr", "team_name", "active", "first_season"),
+                            "championships": len(f["championships"]), "conference_titles": len(f["conference_titles"]),
+                            **pick(f, "n_playoffs", "w", "l", "win_pct")} for f in teams]}
+
+
+async def franchise_history(ctx: Context, team_abbr: TeamAbbr) -> dict[str, Any]:
+    """La historia de una franquicia con todos sus nombres: en qué temporadas ganó el título y la final de conferencia,
+    su balance de siempre y, de cada temporada, el balance y la última serie de playoffs que jugó (`last_series`: ronda,
+    rival, si la ganó y resultado; no sale si no jugó los playoffs). La temporada en curso lleva `season_complete:
+    false`: su balance es el de hoy y aún no hay playoffs. Los premios de sus jugadores están en franchise_awards y sus
+    líderes, en career_leaders con `team_abbr`."""
+    detail = await fetch(ctx, f"/franchises/{team_abbr}")
+    seasons = [without_nulls({**pick(s, "season", "team_abbr", "w", "l"),
+                              "season_complete": None if s["season_complete"] else False,
+                              "last_series": s["last_series"] and pick(s["last_series"], "round_name", "opponent_abbr",
+                                                                       "won", "series_result")})
+               for s in detail["seasons"]]
+    return {**{k: v for k, v in detail.items() if k not in ("seasons", "awards")}, "seasons": seasons}
+
+
+async def franchise_awards(
+        ctx: Context, team_abbr: TeamAbbr,
+        award: Annotated[AwardKind, Field(description="Un premio (mvp, finals_mvp, dpoy, roy, smoy, mip, clutch_poy), un "
+                                                      "quinteto (all_nba, all_defense, all_rookie) o all_star")],
+) -> dict[str, Any]:
+    """Los jugadores que ganaron un premio, o fueron elegidos para un quinteto o el All-Star, jugando en una franquicia,
+    con sus temporadas, de quien más veces a quien menos. Un premio que se vota por toda la temporada cuenta para los
+    dos equipos de un traspasado (`teams` los dice)."""
+    detail = await fetch(ctx, f"/franchises/{team_abbr}")
+    players: dict[str, dict[str, Any]] = {}
+    for a in reversed(detail["awards"]):  # de la primera a la última
+        if a["kind"] == award:
+            player = players.setdefault(a["player_id"], {**pick(a, "player_id", "player_name"), "times": 0, "won": []})
+            player["times"] += 1
+            player["won"].append(without_nulls({**pick(a, "season", "team_number"),
+                                                "teams": a["teams"] if len(a["teams"]) > 1 else None}))
+    note = None
+    if award == "roy" and any(w["season"] < FIRST_OFFICIAL_ROOKIE for p in players.values() for w in p["won"]):
+        note = EARLY_ROOKIES
+    elif award == "all_rookie" and detail["first_season"] <= MISSING_ROOKIES_SEASON <= detail["last_season"]:
+        note = MISSING_ROOKIES
+    return without_nulls({"note": note, **pick(detail, "team_abbr", "team_name"), "award": award,
+                          "players": sorted(players.values(), key=lambda p: -p["times"])})
 
 
 # --- playoffs -------------------------------------------------------------------------------------------------------
@@ -338,20 +460,35 @@ async def draft(
                       for p in chosen]}
 
 
+# --- glosario y notas de datos --------------------------------------------------------------------------------------
+async def search_notes(
+        topic: Annotated[str, Field(min_length=2, max_length=200,
+                                    description="Lo que se quiere saber, con el nombre o las siglas de la estadística "
+                                                "(qué es el TS%, triples desde cuándo)")],
+) -> dict[str, Any]:
+    """Busca en el glosario y las notas de datos de NBA Cortex: qué significa cada estadística y cómo se calcula, desde
+    cuándo se registra, los mínimos para liderar, los premios, cómo funciona el simulador, las fuentes y los límites de
+    los datos. Son explicaciones, no resultados: las cifras de jugadores y equipos están en las demás herramientas.
+    Devuelve los apartados que más se parecen, aunque no traten de lo mismo: si ninguno responde, dilo."""
+    return {"notes": [pick(vars(n), "title", "text") for n in notes.search(topic)]}
+
+
 TOOLS = (search_player, player_profile, player_career, player_season_stats, games_on_date, game_box_score, champions,
-         season_standings, team_season, season_leaders, playoff_bracket, playoff_series, playoff_odds, award_winners,
-         season_selections, draft)
+         season_standings, team_season, season_leaders, career_leaders, season_records, game_records, franchises,
+         franchise_history, franchise_awards, playoff_bracket, playoff_series, playoff_odds, award_winners, season_selections,
+         draft, search_notes)
 
 
-def create_server(gold_db: Path | None = None, ml_dir: Path | None = None) -> FastMCP:
-    """Sin rutas, las mismas que la API: NBA_CORTEX_GOLD_DB y NBA_CORTEX_ML_DIR o, si no están, las de `data/`."""
+def create_server(gold_db: Path | None = None, ml_dir: Path | None = None, app: FastAPI | None = None) -> FastMCP:
+    """Sin rutas, las mismas que la API: NBA_CORTEX_GOLD_DB y NBA_CORTEX_ML_DIR o, si no están, las de `data/`. Con
+    `app`, usa esa API, que ya está en marcha (la del chat), en vez de arrancar una."""
 
     @lifespan
     async def api_client(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
-        app = create_app(gold_db, ml_dir)
-        transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
-        async with (app.router.lifespan_context(app),
-                    httpx2.AsyncClient(transport=transport, base_url="http://api") as api):
+        api_app = app or create_app(gold_db, ml_dir, agent=None)
+        transport = httpx2.ASGITransport(app=api_app, raise_app_exceptions=False)
+        running = nullcontext() if app else api_app.router.lifespan_context(api_app)
+        async with running, httpx2.AsyncClient(transport=transport, base_url=API_URL) as api:
             yield {"api": api}
 
     # mask_error_details: de un fallo inesperado, el modelo solo ve que ha fallado (ni rutas ni SQL)

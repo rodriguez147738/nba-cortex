@@ -37,8 +37,10 @@ def ts_type(schema: dict[str, Any]) -> str:
     """Tipo de TypeScript de un esquema JSON de OpenAPI 3.1."""
     if "$ref" in schema:
         return ref_name(schema["$ref"])
-    if "anyOf" in schema:
-        return " | ".join(dict.fromkeys(ts_type(s) for s in schema["anyOf"]))
+    if "anyOf" in schema or "discriminator" in schema:  # un oneOf solo es una unión si un campo dice cuál es
+        return " | ".join(dict.fromkeys(ts_type(s) for s in schema.get("anyOf") or schema["oneOf"]))
+    if "const" in schema:
+        return json.dumps(schema["const"])
     if "enum" in schema:
         return " | ".join(json.dumps(v) for v in schema["enum"])
     kind = schema.get("type")
@@ -88,7 +90,7 @@ def render(openapi: dict[str, Any]) -> str:
         blocks.append("export interface Page<T> {\n  items: T[];\n  total: number;\n}")
     for name in sorted(set(schemas) - set(pages)):
         schema = schemas[name]
-        if "enum" in schema:
+        if "enum" in schema or "discriminator" in schema:
             blocks.append(f"export type {name} = {ts_type(schema)};")
         else:
             blocks.append(interface(name, schema))
